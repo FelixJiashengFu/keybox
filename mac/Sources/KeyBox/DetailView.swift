@@ -81,8 +81,12 @@ struct DetailView: View {
                         if model.testing { ProgressView().controlSize(.small) }
                         testText
                     }
-                    Text("仅在点击测试后发送 Key。使用自定义地址或识别信息不一致时，需要再次核对目标。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if KeyTester.canTest(entry) {
+                        let target = entry.baseUrl.isEmpty ? (Providers.find(entry.provider)?.baseUrl ?? "") : entry.baseUrl
+                        let action = entry.provider == "DeepSeek" ? "点击后发送 Key 并查询余额" : "点击后发送 Key"
+                        Text(verbatim: action + "  ·  " + target)
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                 }
 
                 Text(meta).font(.caption).foregroundStyle(.tertiary).padding(.leading, 4)

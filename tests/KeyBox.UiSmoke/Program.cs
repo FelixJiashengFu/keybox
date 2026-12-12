@@ -77,7 +77,7 @@ static class Program
             }
             else
             {
-                WinClipboard.SetText($"export DEEPSEEK_API_KEY='{deepseekKey}'");
+                WriteClipboard($"export DEEPSEEK_API_KEY='{deepseekKey}'");
                 Invoke(w, "PasteButton");
                 Check("single paste opens an unsaved masked draft", Must(w, "KeyInput").Current.IsPassword
                     && WaitText(w, "CountText", t => t == "1 个"));
@@ -129,12 +129,12 @@ static class Program
             if (!skipClipboard)
             {
                 Invoke(w, "CopyKeyButton");
-                Check("fresh copy before lock", WinClipboard.GetText() == deepseekKey);
+                Check("fresh copy before lock", ReadClipboard() == deepseekKey);
             }
             Invoke(w, "AddButton");
             Set(w, "KeyInput", "sk-proj-unsaved-test-draft");
             Invoke(w, "LockButton");
-            if (!skipClipboard) Check("lock clears the active copy immediately", WinClipboard.GetText() != deepseekKey);
+            if (!skipClipboard) Check("lock clears the active copy immediately", ReadClipboard() != deepseekKey);
             Check("lock hides editor, details and paste", Find(w, "MasterBox") is not null
                 && Find(w, "KeyInput", 200) is null && Find(w, "KeyText", 200) is null && Find(w, "PasteButton", 200) is null);
             Shot(w, "07-locked");
@@ -213,28 +213,43 @@ static class Program
         ScrollTo(w, "DetailView", 0);
     }
 
+    // The desktop service may briefly hold the clipboard after a write, especially on hosted runners.
+    // Never interpret a failed read as successful expiry.
+    static T RetryClipboard<T>(Func<T> op)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try { return op(); }
+            catch (ExternalException ex) when (ex.ErrorCode == unchecked((int)0x800401D0) && attempt < 20)
+            { Thread.Sleep(50); }
+        }
+    }
+
+    static string ReadClipboard() => RetryClipboard(() => WinClipboard.GetText());
+    static void WriteClipboard(string text) => RetryClipboard(() => { WinClipboard.SetText(text); return true; });
+
     static void CheckClipboard(AutomationElement w, string key)
     {
         Invoke(w, "CopyKeyButton");
-        Check("copy puts the key on the clipboard", WinClipboard.GetText() == key);
-        var formats = WinClipboard.GetDataObject()?.GetFormats() ?? [];
+        Check("copy puts the key on the clipboard", WaitFor(() => ReadClipboard() == key ? w : null, 2200) != null);
+        var formats = RetryClipboard(() => WinClipboard.GetDataObject()?.GetFormats() ?? Array.Empty<string>());
         Check("copy opts out of history and cloud", formats.Contains("CanIncludeInClipboardHistory")
             && formats.Contains("CanUploadToCloudClipboard") && formats.Contains("ExcludeClipboardContentFromMonitorProcessing"));
         Check("toast confirms the copy", WaitText(w, "ToastText", t => t.Contains("已复制")));
-        Check("clipboard cleared after 3 s", WaitFor(() => WinClipboard.GetText() != key ? w : null, 6000) is not null);
+        Check("clipboard cleared after 3 s", WaitFor(() => ReadClipboard() != key ? w : null, 6000) is not null);
         Invoke(w, "CopyKeyButton");
-        Check("second copy succeeds", WinClipboard.GetText() == key);
+        Check("second copy succeeds", ReadClipboard() == key);
         const string replacement = "synthetic-clipboard-replacement";
-        WinClipboard.SetText(replacement);
+        WriteClipboard(replacement);
         Thread.Sleep(4000);
-        Check("expired copy cannot erase a newer clipboard item", WinClipboard.GetText() == replacement);
+        Check("expired copy cannot erase a newer clipboard item", ReadClipboard() == replacement);
     }
 
     static void CheckBatchPaste(Process app, AutomationElement w, string stored)
     {
         const string github = "ghp_fake_for_batch_123456";
         const string hf = "hf_fake_for_batch_456789";
-        WinClipboard.SetText($"""
+        WriteClipboard($"""
             GITHUB_TOKEN={github}
             HF_TOKEN={hf}
             GH_TOKEN={github}
@@ -257,7 +272,7 @@ static class Program
         Shot(preview, "05b-batch");
         Invoke(preview, "ImportButton");
         Check("only approved rows saved", WaitText(w, "CountText", t => t == "4 个"));
-        WinClipboard.SetText("GITHUB_TOKEN=" + github);
+        WriteClipboard("GITHUB_TOKEN=" + github);
         Invoke(w, "PasteButton");
         Check("duplicate paste locates existing entry", WaitText(w, "ToastText", t => t.Contains("已定位"))
             && WaitText(w, "CountText", t => t == "4 个"));

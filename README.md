@@ -1,101 +1,87 @@
 # 密钥匣 KeyBox
 
-一个只做一件事的小软件：把你的 API Key 加密存在本机，要用时一键复制。有 **Windows** 版（`src/`）和 **Mac** 版（`mac/`），两边的 `vault.json` 格式完全一样——复制过去，用同一个主密码就能打开。
+KeyBox 是 Windows 和 macOS 上的本地 API 密钥库。把一个 Key 或一段配置粘贴进来，核对识别结果，再保存。两端沿用相同的 `vault.json` 格式，可以用同一个主密码打开。
 
-![图标](src/KeyBox/Assets/KeyBox.png)
+**1.1.0** 包含 52 个服务商预设、43 种前缀和 17 个内置连接测试。完整清单见 [Providers.cs](src/KeyBox/Core/Providers.cs)。[下载已发布版本](../../releases)时请核对版本号，也可直接从本分支构建。
 
-## Mac 版
+## 先试一次智能粘贴
 
-在 [Releases](../../releases) 下载 `KeyBox-mac.zip`，解压后把「密钥匣」拖进「应用程序」。支持 macOS 13 及以上，Apple 芯片和 Intel 都能用。
+解锁后，Windows 按 **Ctrl+Shift+V**，Mac 按 **⇧⌘V**。也可以在新增或编辑页的 Key 栏粘贴一条记录。以下均为示例值。
 
-它没有经过 Apple 公证（那要付费的开发者账号），所以**第一次**打开会被拦住：
+```dotenv
+export DEEPSEEK_API_KEY='demo-deepseek'
+$env:GITHUB_TOKEN = 'demo-github'
+TAVILY_API_KEY=demo-tavily
+```
 
-- macOS 15 及以上：双击一次，看到提示后去「系统设置 → 隐私与安全性」，在下面点「仍要打开」；
-- macOS 13–14：在「应用程序」里按住 Control 点「密钥匣」，选「打开」；
-- 或者在「终端」里运行一次 `xattr -dr com.apple.quarantine /Applications/密钥匣.app`。
+- **单条**打开未保存的草稿。可用原始 Key、环境变量赋值、`Authorization: Bearer …`、`x-api-key: …`、`x-goog-api-key: …`、`api-key: …`。也可粘贴形如 `{"HF_TOKEN":"demo-hf"}` 的扁平 JSON 对象。
+- **多条**先显示掩码、变量名和服务商。相同值只保留一份，已保存的 Key 不能再次导入。检查勾选项后点「导入所选」。粘贴单个已保存的 Key 会直接定位到它。
+- **自动填充**会参考密钥前缀、变量名、所选服务商和手动填写的官方 HTTPS 主机，补齐名称、Base URL、变量名和控制台网址。手动修改的字段会保留。普通 `sk-` 无法区分多家服务商，建议一起粘贴变量名。信息冲突时请核对目标。
+- **解析范围**为单行可见 ASCII 密钥，每条最长 16 KiB，每批不超过 256 KiB、500 项。只解析字面量，跳过命令、变量展开、非密钥变量及不支持的内容。不会执行粘贴的脚本，也不会采纳粘贴配置中的地址。若要使用自定义地址，请手动填写。
+- **从环境变量导入**会在你点击后扫描 Windows 用户环境变量，或 Mac 的常用 shell 配置文件和进程环境。导入不会删除原来的明文配置。
 
-和 Windows 版的区别：
+## 使用已保存的 Key
 
-| | Windows | Mac |
+| 操作 | Windows | macOS |
 | --- | --- | --- |
-| 数据位置 | `%APPDATA%\KeyBox` | `~/Library/Application Support/KeyBox` |
-| 免密解锁 | Windows DPAPI | Touch ID / Mac 登录密码（解密钥匙放在钥匙串里） |
-| 导入 / 写入环境变量 | Windows 用户环境变量 | `~/.zshrc`、`~/.zprofile` 等 shell 配置文件 |
-| 剪贴板 | 不进 Win+V 历史和云剪贴板 | 标记为「隐藏内容」，剪贴板管理工具不记录 |
-| 自动锁定 | 空闲、Windows 锁屏 | 空闲、屏幕锁定、睡眠、切换用户 |
+| 新增 / 保存 / 取消 | Ctrl+N / Ctrl+S / Esc | ⌘N / ⌘S / Esc |
+| 智能粘贴 | Ctrl+Shift+V | ⇧⌘V |
+| 复制 | 搜索框按 Enter 或双击 | 搜索框按 Return、双击或 ⇧⌘C |
+| 立即锁定 | Ctrl+L | ⌘L |
+| 写入持久变量 | Windows 用户环境变量 | `~/.zshrc` |
+| 免密解锁（可选） | Windows DPAPI | Touch ID 或 Mac 登录密码、钥匙串 |
+| 数据目录 | `%APPDATA%\KeyBox` | `~/Library/Application Support/KeyBox` |
 
-快捷键：`⌘N` 新增、`⌘S` 保存、`Esc` 取消、`⇧⌘C` 复制选中的 Key、`⌘E` 编辑、`⌘L` 锁定、`⌘,` 设置；搜索框里按 Return 复制当前选中的 Key，列表里双击也能复制。
+**仅本次使用**可在 Windows 详情页点「临时 PowerShell」。确认后打开一个不加载用户配置的新终端，直接设置所选的环境变量。Key 不经过命令行参数、剪贴板或注册表。该终端和它启动的程序都能读取变量，锁定密钥匣不会撤销已传出的值。用完请关闭这些进程。
 
-Mac 版每次推送到 `mac/` 都由 GitHub Actions（`.github/workflows/mac.yml`）在 macOS 上编译成通用二进制、跑单元测试（含打开 Windows 版写的样本密钥库）、用 `--ui-snapshot` 模式把主要界面走一遍并截图，最后打包 `KeyBox-mac.zip`。本地有 Xcode 的话：
+**复制配置**可生成 Bash 和 .env 行，Windows 另有 PowerShell 行。粘贴命令可能在终端历史中留下明文。写入用户环境变量或 shell 配置也会留下明文，Mac 更新时还会备份原文件到 `.zshrc.keybox.bak`。仅密钥类变量名（例如 `MY_API_KEY`、`MY_TOKEN`、`MY_SECRET`）启用这些操作。
+
+**连接测试**只在你点击时发送 Key。17 个预设提供内置测试，包括 OpenAI、Anthropic、DeepSeek、Gemini、GitHub 和 Cerebras。其他预设支持保存和填充。自定义的 OpenAI 兼容服务可填写 HTTPS Base URL。测试列出模型、查询账号或验证令牌，DeepSeek 成功后还会查询余额。成功仅表示接口返回了预期格式，不能证明所有权限或额度可用。
+
+## 安全和备份
+
+- 新库使用 AES-256-GCM 和 PBKDF2-HMAC-SHA256（60 万次迭代）。请使用独立的长主密码，至少 8 位。应用不保存主密码，没有找回功能。
+- 解锁前检查文件大小、算法参数、盐和随机数长度。加密文件上限 16 MiB，迭代次数允许 10 万至 500 万。
+- 保存时通过临时文件替换主文件，通常上一版保存在 `vault.json.bak`。**成功修改主密码时**，自动备份也换成用新密码加密的当前快照。自行复制到其他地方的旧备份仍可用旧密码打开。跨设备迁移时请关闭应用，只复制加密的 `vault.json`，保留原件直到验证成功。
+- 默认空闲 5 分钟后锁定，系统锁屏、睡眠或断开会话时也会锁定。Key 编辑时隐藏，临时显示在切换应用或 30 秒后取消。
+- 复制 Key 默认 30 秒后清除，锁定或退出也会尝试清除本次复制的内容。Windows 请求排除系统剪贴板历史与云同步，Mac 标记为隐藏和临时内容。其他进程或剪贴板工具仍可能读取它。应用不会在后台监听剪贴板。
+- 内置连接测试拒绝重定向、账号密码式 URL、查询参数和片段。HTTP 仅允许 `localhost`、`127.0.0.1`、`[::1]`。更换预设地址、使用自定义地址或检测到服务商不一致时，每次都需确认接收方。响应上限 2 MiB，界面不回显原始错误正文。
+- Windows 免密解锁默认关闭。用同一 Windows 用户身份运行的程序也可能使用 DPAPI 解开保存在本机的密钥。锁定无法保护已经交给其他程序的明文。
+
+## 安装和开发
+
+### Windows x64
+
+从源码构建需要 .NET 10 SDK。普通包需要 .NET 10 Desktop Runtime，自包含包可单独运行。
+
+```powershell
+dotnet run --project tests/KeyBox.Tests
+./build.ps1 -SelfContained
+./install.ps1
+```
+
+安装前先关闭旧版。安装脚本会更新 `%LOCALAPPDATA%\Programs\KeyBox\KeyBox.exe` 和快捷方式，不替换密钥库。运行 `./install.ps1 -Uninstall` 卸载，保留密钥库。
+
+```powershell
+# 使用独立临时库，保留本机剪贴板
+dotnet run --project tests/KeyBox.UiSmoke -- dist/KeyBox.exe shots --skip-clipboard
+```
+
+CI 在隔离的 Windows 桌面上运行完整界面检查，包含剪贴板读写、导入预览、自定义地址确认和空闲锁定。应用本身可用 `KeyBox.exe --data <目录>` 指定独立数据目录。
+
+### macOS 13+
 
 ```bash
 cd mac
 swift test
-scripts/build-app.sh          # -> dist/release/密钥匣.app 和 dist/KeyBox-mac.zip
+scripts/build-app.sh
 ```
 
-## Windows 版安装
+将 `mac/dist/KeyBox-mac.zip` 解压，把「密钥匣」拖进「应用程序」。通用包包含 Apple 芯片和 Intel 二进制，仅做了本地签名，未经 Apple 公证。请核对下载来源。macOS 26 在支持的 SDK 下使用 [SwiftUI Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views)，旧版使用系统材质。Windows 采用 WPF 绘制玻璃风格，关闭系统透明效果时切换为实色。
 
-```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1             # 安装 / 更新
-powershell -ExecutionPolicy Bypass -File install.ps1 -Uninstall  # 卸载（不删密钥库）
-```
+### 维护提供商清单
 
-程序装到 `%LOCALAPPDATA%\Programs\KeyBox\KeyBox.exe`，桌面和开始菜单各有一个「密钥匣」快捷方式。重新打包后再运行一次 `install.ps1` 就更新了（运行前先关掉密钥匣）。
-
-## Windows 版用法
-
-双击桌面上的「密钥匣」。
-
-1. **第一次打开**：设置主密码（至少 8 位）。主密码不会存在任何地方，忘了就打不开，请记牢。
-2. **新增**：粘贴 Key。认得出前缀的（`sk-ant-`、`sk-or-`、`sk-proj-`、`ghp_`、`hf_`、`AIza`、`sk_live_`…）会自动填好服务商、Base URL、环境变量名和控制台网址；也可以从下拉框挑服务商（OpenAI、Anthropic、DeepSeek、Gemini、OpenRouter、Kimi、通义千问、智谱、硅基流动、xAI、Mistral、Groq、Hugging Face、GitHub、Stripe、Cloudflare），或者直接输入任何名字。
-3. **导入环境变量**：把 Windows 用户环境变量里已有的 `*_API_KEY` / `*_TOKEN` / `*_SECRET` 一次收进来（环境变量本身不动）。
-4. **用**：
-   - 「复制」：复制 Key，30 秒后自动从剪贴板清除，而且不进 Win+V 剪贴板历史和云剪贴板。
-   - 在搜索框里输几个字然后按 **Enter**，直接复制当前选中的 Key；列表里**双击**也能复制，右键有菜单。
-   - 「复制 PowerShell 行 / Bash 行 / .env 行」：直接得到 `$env:DEEPSEEK_API_KEY = '…'` 这类可以粘贴的命令。
-   - 「写入用户环境变量」：把 Key 写进 Windows 用户环境变量（会先提醒你那是明文）。
-   - 「测试这个 Key」：只在你点击时，向那个服务商发一次只读请求（列模型 / 查账号），看 Key 还能不能用；DeepSeek 会顺便显示余额。自定义服务商只要填了 OpenAI 兼容的 Base URL 也能测。
-
-快捷键：`Ctrl+F` 搜索、`Ctrl+N` 新增、`Ctrl+S` 保存、`Esc` 取消、`Ctrl+L` 锁定。
-
-## 安全
-
-- 数据在 `%APPDATA%\KeyBox\vault.json`，整个条目列表用 **AES-256-GCM** 加密，密钥由主密码经 **PBKDF2-HMAC-SHA256（60 万次迭代）** 派生；文件头也参与认证，任何改动都会被发现。
-- 每次保存先写临时文件再替换，上一版留作 `vault.json.bak`。备份就复制整个文件夹。
-- 空闲 5 分钟（可改）自动锁定；Windows 锁屏时一起锁；锁定和退出时会清掉它复制到剪贴板的 Key。
-- 设置里可以开「在这台电脑上免密解锁」：用 Windows DPAPI 保护一份解密钥匙。方便，但你这个 Windows 账户下的程序也能借此解开密钥匣，所以默认关闭。
-- 不联网。唯一的网络请求是你点「测试这个 Key」时发给那个服务商的那一次。
-
-## 开发
-
-需要 .NET 10 SDK（运行 exe 只需要 .NET 10 Desktop Runtime）。
-
-```powershell
-# 核心检查（加解密、篡改检测、改密码、免密解锁、导入识别、连接测试）
-dotnet run --project tests\KeyBox.Tests
-
-# 测试 + 打包成 dist\KeyBox.exe（约 0.3 MB；加 -SelfContained 则自带运行时，可在没装 .NET 的电脑上用）
-powershell -ExecutionPolicy Bypass -File build.ps1
-
-# 界面冒烟测试：用 UI Automation 真的操作 exe（新建、新增、复制、搜索、锁定、删除、重启、空闲锁定）并截图
-dotnet build tests\KeyBox.UiSmoke
-tests\KeyBox.UiSmoke\bin\Debug\net10.0-windows\KeyBox.UiSmoke.exe dist\KeyBox.exe shots
-```
-
-`KeyBox.exe --data <文件夹>` 可以换一个数据文件夹（测试就是这样做的，不会碰你的真实密钥库）。图标（含 Mac 的 `AppIcon.iconset`）由 `tools\make-icon.ps1` 生成。
-
-`tests/fixtures/` 里是两边互相验证用的样本密钥库：`windows-vault.json` 由 `KeyBox.Tests --write-fixture tests\fixtures` 生成、Mac 测试负责打开；`mac-vault.json` 来自 Mac CI，Windows 测试负责打开。
-
-| 文件 | 作用 |
-| --- | --- |
-| `src/KeyBox/Core/Vault.cs` | 加密文件格式、解锁、保存、改密码 |
-| `src/KeyBox/Core/Providers.cs` | 服务商预设、按 Key 前缀 / 变量名识别 |
-| `src/KeyBox/Core/KeyTester.cs` | 「测试这个 Key」 |
-| `src/KeyBox/Core/SecureClipboard.cs` | 不进剪贴板历史的复制 + 定时清除 |
-| `src/KeyBox/Core/DeviceUnlock.cs` | DPAPI 免密解锁 |
-| `src/KeyBox/Core/EnvScanner.cs` | 从用户环境变量导入 |
-| `src/KeyBox/MainWindow.xaml` | 解锁页、列表、详情、编辑 |
+在 `src/KeyBox/Core/Providers.cs` 中编辑预设，然后运行 `python tools/sync-providers.py` 更新 Swift。运行 `python tools/sync-providers.py --check` 检查两端是否一致。两端都使用 [测试样本](tests/fixtures) 验证旧密钥库兼容性，连接测试使用模拟响应。
 
 ## 许可证
 

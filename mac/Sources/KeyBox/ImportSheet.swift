@@ -14,7 +14,7 @@ struct ImportSheet: View {
 
     init(request: ImportRequest) {
         summary = request.summary
-        _rows = State(initialValue: request.candidates.map { Row(candidate: $0, checked: !$0.alreadyStored && !$0.conflict) })
+        _rows = State(initialValue: request.candidates.map { Row(candidate: $0, checked: !$0.alreadyStored && !$0.conflict && $0.guess != nil) })
     }
 
     var body: some View {

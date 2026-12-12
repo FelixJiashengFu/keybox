@@ -424,7 +424,8 @@ public partial class MainWindow : Window
     void CopySecret(ApiEntry entry, string text, string what)
     {
         if (vault is null || !entries.Contains(entry)) return;
-        SecureClipboard.Copy(text, settings.ClipboardSeconds);
+        try { SecureClipboard.Copy(text, settings.ClipboardSeconds); }
+        catch (ExternalException) { ShowToast("无法写入剪贴板，请重试。"); return; }
         var previous = entry.LastCopied;
         entry.LastCopied = DateTime.Now;
         if (!TryPersist(entries.ToList())) entry.LastCopied = previous;
@@ -639,8 +640,8 @@ public partial class MainWindow : Window
     {
         if (vault is null || draft != null) return;
         SmartPaste paste;
-        try { paste = SmartPaste.Parse(Clipboard.GetText(TextDataFormat.UnicodeText), entries); }
-        catch (COMException) { ShowToast("剪贴板暂时不可用，请重试。"); return; }
+        try { paste = SmartPaste.Parse(SecureClipboard.ReadPaste(), entries); }
+        catch (ExternalException) { ShowToast("剪贴板暂时不可用，请重试。"); return; }
         if (vault is null) return;
         if (paste.Error != null) { ShowToast(paste.Error); return; }
         if (paste.Candidates.Count == 1 && paste.Repeated + paste.Skipped == 0)

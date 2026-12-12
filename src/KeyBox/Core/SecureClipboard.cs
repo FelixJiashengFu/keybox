@@ -41,6 +41,13 @@ public static class SecureClipboard
         timer.Start();
     }
 
+    public static string ReadPaste()
+    {
+        var text = "";
+        Retry(() => text = Clipboard.GetText(TextDataFormat.UnicodeText));
+        return text;
+    }
+
     /// <summary>Ordinary copy for things that are not secret (a Base URL).</summary>
     public static void CopyPlain(string text) => Retry(() => Clipboard.SetDataObject(text, copy: true));
 
@@ -84,7 +91,7 @@ public static class SecureClipboard
         for (int attempt = 0; ; attempt++)
         {
             try { action(); return; }
-            catch (COMException) when (attempt < 5) { Thread.Sleep(40); }
+            catch (ExternalException ex) when (ex.ErrorCode == unchecked((int)0x800401D0) && attempt < 12) { Thread.Sleep(40); }
         }
     }
 }
