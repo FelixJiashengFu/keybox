@@ -35,6 +35,8 @@ public struct VaultData: Codable {
 /// the header is bound to the ciphertext as associated data.
 public final class Vault {
     public static let defaultIterations = 600_000
+    static let validIterations = 100_000...5_000_000
+    static let maxFileSize = 16 * 1024 * 1024
     static let formatName = "keybox-vault", cipherName = "AES-256-GCM", kdfName = "PBKDF2-HMAC-SHA256"
     static let saltSize = 16, keySize = 32, nonceSize = 12, tagSize = 16
 
@@ -59,10 +61,11 @@ public final class Vault {
 
     public static func create(at url: URL, password: String, iterations: Int = defaultIterations) throws -> Vault {
         if exists(at: url) { throw VaultError.alreadyExists }
+        guard validIterations.contains(iterations) else { throw VaultError.corrupt("参数异常") }
         let salt = randomBytes(saltSize)
         let vault = Vault(fileURL: url, key: deriveKey(password, salt: salt, iterations: iterations),
                           salt: salt, iterations: iterations, data: VaultData())
-        try vault.save()
+        try vault.write(creating: true)
         return vault
     }
 
@@ -80,8 +83,14 @@ public final class Vault {
     public func exportKey() -> Data { key }
 
     public func save() throws {
+        try write()
+    }
+
+    private func write(creating: Bool = false, rekeying: Bool = false) throws {
         guard isOpen else { throw VaultError.locked }
-        let plaintext = try Vault.jsonEncoder().encode(data)
+        var plaintext = try Vault.jsonEncoder().encode(data)
+        defer { plaintext.resetBytes(in: 0..<plaintext.count) }
+        guard plaintext.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MiB") }
         let nonce = Vault.randomBytes(Vault.nonceSize)
         let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: key),
                                       nonce: AES.GCM.Nonce(data: nonce),
@@ -90,8 +99,10 @@ public final class Vault {
                             nonce: nonce.base64EncodedString(),
                             data: (sealed.ciphertext + sealed.tag).base64EncodedString())
         let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted]
-        try Vault.writeKeepingBackup(try encoder.encode(header), to: fileURL)
+        encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
+        let encoded = try encoder.encode(header)
+        guard encoded.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MiB") }
+        try Vault.writeKeepingBackup(encoded, to: fileURL, creating: creating, rekeying: rekeying)
     }
 
     public struct PendingKey: Sendable {
@@ -104,13 +115,25 @@ public final class Vault {
         return PendingKey(key: deriveKey(newPassword, salt: salt, iterations: defaultIterations), salt: salt, iterations: defaultIterations)
     }
 
+    /// Snapshot the derivation inputs on the owning thread so a lock can close the vault safely.
+    public func prepareChange(current: String, new: String) -> Task<PendingKey?, Never> {
+        Task.detached { [key, salt, iterations] in
+            guard !key.isEmpty, Vault.deriveKey(current, salt: salt, iterations: iterations) == key else { return nil }
+            return Vault.prepareKey(new)
+        }
+    }
+
     /// Re-encrypts the vault under a key from prepareKey.
     public func rekey(_ next: PendingKey) throws {
         guard isOpen else { throw VaultError.locked }
+        let previous = (key, salt, iterations)
         key = next.key
         salt = next.salt
         iterations = next.iterations
-        try save()
+        do { try write(rekeying: true) } catch {
+            (key, salt, iterations) = previous
+            throw error
+        }
     }
 
     public func changePassword(_ newPassword: String) throws { try rekey(Vault.prepareKey(newPassword)) }
@@ -142,23 +165,42 @@ public final class Vault {
         var salt: String
     }
 
+    private static func readBounded(_ url: URL) throws -> Data {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var bytes = Data()
+        while bytes.count <= maxFileSize,
+              let chunk = try file.read(upToCount: maxFileSize + 1 - bytes.count), !chunk.isEmpty {
+            bytes.append(chunk)
+        }
+        guard !bytes.isEmpty, bytes.count <= maxFileSize else {
+            throw VaultError.corrupt("文件为空或超过 16 MiB")
+        }
+        return bytes
+    }
+
     static func readHeader(_ url: URL) throws -> Header {
+        let bytes = try readBounded(url)
         let header: Header
-        do { header = try JSONDecoder().decode(Header.self, from: try Data(contentsOf: url)) }
-        catch let error as DecodingError { throw VaultError.corrupt(String(describing: error)) }
+        do { header = try JSONDecoder().decode(Header.self, from: bytes) }
+        catch { throw VaultError.corrupt("文件头解析失败") }
         guard header.format == formatName, header.version == 1, header.kdf.name == kdfName, header.cipher == cipherName
         else { throw VaultError.corrupt("不认识的密钥库格式") }
-        guard header.kdf.iterations >= 100_000 else { throw VaultError.corrupt("参数异常") }
+        guard validIterations.contains(header.kdf.iterations),
+              Data(base64Encoded: header.kdf.salt)?.count == saltSize,
+              Data(base64Encoded: header.nonce)?.count == nonceSize
+        else { throw VaultError.corrupt("参数异常") }
         return header
     }
 
     static func decrypt(_ url: URL, header: Header, key: Data) throws -> Vault {
-        guard let salt = Data(base64Encoded: header.kdf.salt),
+        guard key.count == keySize,
+              let salt = Data(base64Encoded: header.kdf.salt),
               let nonce = Data(base64Encoded: header.nonce),
               let blob = Data(base64Encoded: header.data),
               blob.count >= tagSize
         else { throw VaultError.corrupt("base64") }
-        let plaintext: Data
+        var plaintext: Data
         do {
             let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce),
                                             ciphertext: blob.prefix(blob.count - tagSize),
@@ -168,9 +210,10 @@ public final class Vault {
         } catch CryptoKitError.authenticationFailure {
             throw VaultError.wrongPassword
         }
+        defer { plaintext.resetBytes(in: 0..<plaintext.count) }
         let data: VaultData
         do { data = try jsonDecoder().decode(VaultData.self, from: plaintext) }
-        catch { throw VaultError.corrupt(String(describing: error)) }
+        catch { throw VaultError.corrupt("条目解析失败") }
         return Vault(fileURL: url, key: key, salt: salt, iterations: header.kdf.iterations, data: data)
     }
 
@@ -199,13 +242,24 @@ public final class Vault {
     }
 
     /// Writes atomically (temp file + rename), keeping the previous version as vault.json.bak.
-    static func writeKeepingBackup(_ content: Data, to url: URL) throws {
+    static func writeKeepingBackup(_ content: Data, to url: URL, creating: Bool, rekeying: Bool) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if fm.fileExists(atPath: url.path) {
-            let backup = url.appendingPathExtension("bak")
-            try? fm.removeItem(at: backup)
-            try fm.copyItem(at: url, to: backup)
+        if creating {
+            let temp = url.deletingLastPathComponent().appendingPathComponent(".keybox-\(UUID().uuidString).tmp")
+            try content.write(to: temp, options: .withoutOverwriting)
+            do { try fm.moveItem(at: temp, to: url) } catch {
+                try? fm.removeItem(at: temp)
+                throw error
+            }
+            return
+        }
+        let backup = url.appendingPathExtension("bak")
+        if rekeying {
+            // A successful password change must not leave a copy readable with the old password.
+            try content.write(to: backup, options: .atomic)
+        } else {
+            try readBounded(url).write(to: backup, options: .atomic)
         }
         try content.write(to: url, options: .atomic)
     }

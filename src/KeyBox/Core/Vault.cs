@@ -11,7 +11,7 @@ public sealed class WrongPasswordException() : Exception("主密码错误");
 /// <summary>Everything inside the encrypted blob.</summary>
 public sealed class VaultData
 {
-    public List<ApiEntry> Entries { get; set; } = [];
+    [JsonRequired] public List<ApiEntry> Entries { get; set; } = [];
 }
 
 /// <summary>
@@ -22,13 +22,16 @@ public sealed class VaultData
 public sealed class Vault
 {
     public const int DefaultIterations = 600_000;
-    const int SaltSize = 16, KeySize = 32, NonceSize = 12, TagSize = 16;
+    internal const int SaltSize = 16, KeySize = 32;
+    const int NonceSize = 12, TagSize = 16, MaxFileSize = 16 * 1024 * 1024;
 
     public static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        RespectNullableAnnotations = true,
+        AllowDuplicateProperties = false,
     };
 
     public string FilePath { get; }
@@ -47,79 +50,137 @@ public sealed class Vault
     }
 
     public byte[] Salt => (byte[])salt.Clone();
-    public bool IsOpen => key.Length > 0;
+    public bool IsOpen => key.Length == KeySize;
 
     public static bool Exists(string filePath) => File.Exists(filePath);
 
     public static Vault Create(string filePath, string password, int iterations = DefaultIterations)
     {
-        if (File.Exists(filePath)) throw new IOException("密钥库已存在：" + filePath);
+        if (File.Exists(filePath)) throw new IOException("密钥库已存在");
+        ValidateIterations(iterations);
         var salt = RandomNumberGenerator.GetBytes(SaltSize);
         var vault = new Vault(filePath, DeriveKey(password, salt, iterations), salt, iterations, new VaultData());
-        vault.Save();
-        return vault;
+        try
+        {
+            // The final rename must also refuse a file created while PBKDF2 was running.
+            AppFile.Write(filePath, vault.Encrypt(vault.key, salt, iterations), createOnly: true);
+            return vault;
+        }
+        catch
+        {
+            vault.Close();
+            throw;
+        }
     }
 
     public static Vault Open(string filePath, string password)
     {
         var header = ReadHeader(filePath);
-        var salt = Convert.FromBase64String(header.Kdf.Salt);
-        var key = DeriveKey(password, salt, header.Kdf.Iterations);
-        return Decrypt(filePath, header, key);
+        return Decrypt(filePath, header, DeriveKey(password, header.Kdf.Salt, header.Kdf.Iterations));
     }
 
     /// <summary>Opens with an already-derived key (quick unlock). Throws WrongPasswordException if it no longer fits.</summary>
     public static Vault OpenWithKey(string filePath, byte[] key)
     {
-        var header = ReadHeader(filePath);
-        return Decrypt(filePath, header, (byte[])key.Clone());
+        if (key is not { Length: KeySize }) throw new InvalidDataException("密钥长度异常");
+        return Decrypt(filePath, ReadHeader(filePath), (byte[])key.Clone());
     }
 
-    public byte[] ExportKey() => (byte[])key.Clone();
+    public byte[] ExportKey() => IsOpen ? (byte[])key.Clone() : throw new InvalidOperationException("密钥库已锁定");
 
     public void Save()
     {
         if (!IsOpen) throw new InvalidOperationException("密钥库已锁定");
-        var plaintext = JsonSerializer.SerializeToUtf8Bytes(Data, Json);
-        var nonce = RandomNumberGenerator.GetBytes(NonceSize);
-        var blob = new byte[plaintext.Length + TagSize];
-        using (var aes = new AesGcm(key, TagSize))
-            aes.Encrypt(nonce, plaintext, blob.AsSpan(0, plaintext.Length), blob.AsSpan(plaintext.Length), Aad(iterations, salt));
-        CryptographicOperations.ZeroMemory(plaintext);
-
-        var header = new VaultHeader
-        {
-            Kdf = new KdfParams { Iterations = iterations, Salt = Convert.ToBase64String(salt) },
-            Nonce = Convert.ToBase64String(nonce),
-            Data = Convert.ToBase64String(blob),
-        };
-        WriteAtomically(FilePath, JsonSerializer.SerializeToUtf8Bytes(header, Json));
+        AppFile.Write(FilePath, Encrypt(key, salt, iterations), backup: FilePath + ".bak");
     }
 
-    public sealed record PendingKey(byte[] Key, byte[] Salt, int Iterations);
+    byte[] Encrypt(byte[] encryptionKey, byte[] encryptionSalt, int rounds)
+    {
+        if (Data.Entries is null || Data.Entries.Any(e => e is null)) throw new InvalidDataException("密钥库条目异常");
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(Data, Json);
+        try
+        {
+            // Base64 adds at least a third, plus the JSON envelope. Check the exact size below.
+            if (plaintext.Length > MaxFileSize * 3 / 4 - TagSize) throw new InvalidDataException("密钥库超过 16 MiB");
+            var nonce = RandomNumberGenerator.GetBytes(NonceSize);
+            var blob = new byte[plaintext.Length + TagSize];
+            using var aes = new AesGcm(encryptionKey, TagSize);
+            aes.Encrypt(nonce, plaintext, blob.AsSpan(0, plaintext.Length), blob.AsSpan(plaintext.Length), Aad(rounds, encryptionSalt));
+            var header = new VaultHeader
+            {
+                Kdf = new KdfParams { Iterations = rounds, Salt = encryptionSalt },
+                Nonce = nonce,
+                Data = blob,
+            };
+            var encoded = JsonSerializer.SerializeToUtf8Bytes(header, Json);
+            if (encoded.Length > MaxFileSize) throw new InvalidDataException("密钥库超过 16 MiB");
+            return encoded;
+        }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
+
+    /// <summary>A single-use key. Dispose it if the window closes or locks during derivation.</summary>
+    public sealed class PendingKey : IDisposable
+    {
+        internal byte[] Salt { get; } = RandomNumberGenerator.GetBytes(SaltSize);
+        byte[] key;
+
+        internal PendingKey(string password) => key = DeriveKey(password, Salt, DefaultIterations);
+
+        internal byte[] Take()
+        {
+            if (key.Length == 0) throw new InvalidOperationException("新密钥已失效");
+            var result = key;
+            key = [];
+            return result;
+        }
+
+        public void Dispose()
+        {
+            CryptographicOperations.ZeroMemory(key);
+            key = [];
+        }
+    }
 
     /// <summary>The slow half of a password change (PBKDF2); safe to run off the UI thread.</summary>
-    public static PendingKey PrepareKey(string newPassword)
-    {
-        var newSalt = RandomNumberGenerator.GetBytes(SaltSize);
-        return new(DeriveKey(newPassword, newSalt, DefaultIterations), newSalt, DefaultIterations);
-    }
+    public static PendingKey PrepareKey(string newPassword) => new(newPassword);
 
-    /// <summary>Re-encrypts the vault under a key from <see cref="PrepareKey"/>.</summary>
     public void Rekey(PendingKey next)
     {
         if (!IsOpen) throw new InvalidOperationException("密钥库已锁定");
+        var newKey = next.Take();
+        try
+        {
+            // Write a recoverable snapshot under the new password first. A failure at either
+            // step leaves the old primary and its in-memory key intact. Never copy it to .bak.
+            var snapshot = Encrypt(newKey, next.Salt, DefaultIterations);
+            AppFile.Write(FilePath + ".bak", snapshot);
+            AppFile.Write(FilePath, snapshot);
+        }
+        catch
+        {
+            CryptographicOperations.ZeroMemory(newKey);
+            throw;
+        }
         CryptographicOperations.ZeroMemory(key);
-        key = next.Key;
+        key = newKey;
         salt = next.Salt;
-        iterations = next.Iterations;
-        Save();
+        iterations = DefaultIterations;
     }
 
-    public void ChangePassword(string newPassword) => Rekey(PrepareKey(newPassword));
+    public void ChangePassword(string newPassword)
+    {
+        using var pending = PrepareKey(newPassword);
+        Rekey(pending);
+    }
 
-    public bool CheckPassword(string password) =>
-        CryptographicOperations.FixedTimeEquals(DeriveKey(password, salt, iterations), key);
+    public bool CheckPassword(string password)
+    {
+        if (!IsOpen) return false;
+        var candidate = DeriveKey(password, salt, iterations);
+        try { return CryptographicOperations.FixedTimeEquals(candidate, key); }
+        finally { CryptographicOperations.ZeroMemory(candidate); }
+    }
 
     public void Close()
     {
@@ -128,36 +189,47 @@ public sealed class Vault
         Data = new VaultData();
     }
 
+    // Owns the supplied key, including on every error path.
     static Vault Decrypt(string filePath, VaultHeader header, byte[] key)
     {
-        var salt = Convert.FromBase64String(header.Kdf.Salt);
-        var nonce = Convert.FromBase64String(header.Nonce);
-        var blob = Convert.FromBase64String(header.Data);
-        if (blob.Length < TagSize) throw new InvalidDataException("密钥库文件已损坏");
-        var plaintext = new byte[blob.Length - TagSize];
+        byte[] plaintext = [];
         try
         {
+            var blob = header.Data;
+            plaintext = new byte[blob.Length - TagSize];
             using var aes = new AesGcm(key, TagSize);
-            aes.Decrypt(nonce, blob.AsSpan(0, plaintext.Length), blob.AsSpan(plaintext.Length), plaintext, Aad(header.Kdf.Iterations, salt));
+            aes.Decrypt(header.Nonce, blob.AsSpan(0, plaintext.Length), blob.AsSpan(plaintext.Length), plaintext,
+                Aad(header.Kdf.Iterations, header.Kdf.Salt));
+            var data = JsonSerializer.Deserialize<VaultData>(plaintext, Json);
+            // RespectNullableAnnotations doesn't cover root values or collection elements.
+            if (data?.Entries is null || data.Entries.Any(e => e is null)) throw new InvalidDataException("密钥库条目异常");
+            var opened = new Vault(filePath, key, header.Kdf.Salt, header.Kdf.Iterations, data);
+            key = []; // ownership transferred to the open vault
+            return opened;
         }
-        catch (AuthenticationTagMismatchException)
+        catch (AuthenticationTagMismatchException) { throw new WrongPasswordException(); }
+        catch (JsonException) { throw new InvalidDataException("密钥库条目异常"); }
+        finally
         {
+            CryptographicOperations.ZeroMemory(plaintext);
             CryptographicOperations.ZeroMemory(key);
-            throw new WrongPasswordException();
         }
-        var data = JsonSerializer.Deserialize<VaultData>(plaintext, Json) ?? new VaultData();
-        CryptographicOperations.ZeroMemory(plaintext);
-        return new Vault(filePath, key, salt, header.Kdf.Iterations, data);
     }
 
     static VaultHeader ReadHeader(string filePath)
     {
-        var header = JsonSerializer.Deserialize<VaultHeader>(File.ReadAllBytes(filePath), Json)
-            ?? throw new InvalidDataException("密钥库文件为空");
+        var header = AppFile.Read<VaultHeader>(filePath, MaxFileSize);
         if (header.Format != VaultHeader.FormatName || header.Version != 1 || header.Kdf.Name != KdfParams.Pbkdf2 || header.Cipher != VaultHeader.CipherName)
             throw new InvalidDataException("不认识的密钥库格式");
-        if (header.Kdf.Iterations < 100_000) throw new InvalidDataException("密钥库参数异常");
+        ValidateIterations(header.Kdf.Iterations);
+        if (header.Kdf.Salt.Length != SaltSize || header.Nonce.Length != NonceSize || header.Data.Length < TagSize)
+            throw new InvalidDataException("密钥库参数异常");
         return header;
+    }
+
+    static void ValidateIterations(int count)
+    {
+        if (count is < 100_000 or > 5_000_000) throw new InvalidDataException("密钥库参数异常");
     }
 
     static byte[] DeriveKey(string password, byte[] salt, int iterations)
@@ -168,38 +240,71 @@ public sealed class Vault
     }
 
     static byte[] Aad(int iterations, byte[] salt) =>
-        Encoding.UTF8.GetBytes($"{VaultHeader.FormatName}|1|{KdfParams.Pbkdf2}|{iterations}|{Convert.ToBase64String(salt)}|{VaultHeader.CipherName}");
-
-    /// <summary>Write to a temp file, then swap it in, keeping the previous version as .bak.</summary>
-    static void WriteAtomically(string path, byte[] content)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-        var tmp = path + ".tmp";
-        using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
-        {
-            fs.Write(content);
-            fs.Flush(flushToDisk: true);
-        }
-        if (File.Exists(path)) File.Replace(tmp, path, path + ".bak", ignoreMetadataErrors: true);
-        else File.Move(tmp, path);
-    }
+        Encoding.UTF8.GetBytes(FormattableString.Invariant($"{VaultHeader.FormatName}|1|{KdfParams.Pbkdf2}|{iterations}|{Convert.ToBase64String(salt)}|{VaultHeader.CipherName}"));
 
     sealed class VaultHeader
     {
         public const string FormatName = "keybox-vault", CipherName = "AES-256-GCM";
-        public string Format { get; set; } = FormatName;
-        public int Version { get; set; } = 1;
-        public KdfParams Kdf { get; set; } = new();
-        public string Cipher { get; set; } = CipherName;
-        public string Nonce { get; set; } = "";
-        public string Data { get; set; } = "";
+        [JsonRequired] public string Format { get; set; } = FormatName;
+        [JsonRequired] public int Version { get; set; } = 1;
+        public required KdfParams Kdf { get; set; }
+        [JsonRequired] public string Cipher { get; set; } = CipherName;
+        public required byte[] Nonce { get; set; }
+        public required byte[] Data { get; set; }
     }
 
     sealed class KdfParams
     {
         public const string Pbkdf2 = "PBKDF2-HMAC-SHA256";
-        public string Name { get; set; } = Pbkdf2;
-        public int Iterations { get; set; }
-        public string Salt { get; set; } = "";
+        [JsonRequired] public string Name { get; set; } = Pbkdf2;
+        public required int Iterations { get; set; }
+        public required byte[] Salt { get; set; }
+    }
+}
+
+/// <summary>Bounded JSON reads and same-directory atomic writes for KeyBox's local files.</summary>
+internal static class AppFile
+{
+    public static T Read<T>(string path, int limit) where T : class
+    {
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var length = fs.Length;
+        if (length <= 0 || length > limit) throw new InvalidDataException("文件为空或超过大小限制");
+        var bytes = new byte[(int)length];
+        fs.ReadExactly(bytes);
+        var json = bytes.AsSpan();
+        if (json.StartsWith(Encoding.UTF8.Preamble)) json = json[3..];
+        try { return JsonSerializer.Deserialize<T>(json, Vault.Json) ?? throw new InvalidDataException("文件为空"); }
+        catch (JsonException) { throw new InvalidDataException("文件格式异常"); }
+    }
+
+    public static void Write(string path, byte[] content, bool createOnly = false, string? backup = null)
+    {
+        var dir = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        Directory.CreateDirectory(dir);
+        var tmp = Path.Combine(dir, Path.GetRandomFileName());
+        bool created = false;
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                created = true;
+                fs.Write(content);
+                fs.Flush(flushToDisk: true);
+            }
+            // Preserve the existing file permissions when replacing a file. Never overwrite
+            // a competing creation if the destination appears after the existence check.
+            if (!createOnly && File.Exists(path)) File.Replace(tmp, path, backup);
+            else File.Move(tmp, path);
+            created = false;
+        }
+        finally
+        {
+            if (created)
+            {
+                try { File.Delete(tmp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
     }
 }

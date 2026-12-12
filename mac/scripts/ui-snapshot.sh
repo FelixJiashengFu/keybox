@@ -15,11 +15,6 @@ GUARD=$!
 wait "$PID"
 CODE=$?
 kill "$GUARD" 2>/dev/null
-screencapture -x "$SHOTS/zz-whole-screen.png" 2>/dev/null || true
-if [ "$CODE" -ne 0 ]; then
-  # show where it crashed
-  REPORT="$(ls -t ~/Library/Logs/DiagnosticReports/KeyBox* 2>/dev/null | head -1)"
-  [ -n "$REPORT" ] && { echo "--- $REPORT"; head -c 12000 "$REPORT"; cp "$REPORT" "$SHOTS/"; }
-fi
+# Only upload the app's own synthetic test windows, never the desktop or crash dumps.
 rm -rf "$DATA"
 exit "$CODE"

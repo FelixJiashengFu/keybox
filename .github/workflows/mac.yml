@@ -2,25 +2,30 @@ name: mac
 
 on:
   push:
-    branches: [main]
-    paths: ["mac/**", "tests/fixtures/**", ".github/workflows/mac.yml"]
+    branches: [main, "feature/**"]
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 40
     defaults:
       run:
         working-directory: mac
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Toolchain
         run: |
           sw_vers
           xcodebuild -version
           swift --version
+          python3 ../tools/sync-providers.py --check
 
       - name: Temporary keychain for the keychain tests
         run: |

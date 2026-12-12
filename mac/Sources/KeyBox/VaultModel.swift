@@ -6,6 +6,7 @@ import SwiftUI
 struct ImportRequest: Identifiable {
     let id = UUID()
     let candidates: [EnvCandidate]
+    var summary: String? = nil
 }
 
 /// Everything the window shows, and every action its buttons take. Mirrors MainWindow.xaml.cs.
@@ -27,6 +28,7 @@ final class VaultModel: ObservableObject {
     @Published private(set) var editingID: String?
     @Published var editError: String?
     @Published var keyGuessHint: String?
+    var draftConflict: Bool { fill.conflict }
 
     @Published var lockMessage: String?
     @Published var lockError: String?
@@ -39,7 +41,8 @@ final class VaultModel: ObservableObject {
     @Published var importRequest: ImportRequest?
     @Published private(set) var shellRevision = 0
 
-    private var draftPreset: ProviderPreset?
+    private var fill = DraftFill(ApiEntry())
+    private var lockGeneration = UUID()
     private var failedAttempts = 0
     private var lastActivity = Date()
     private var idleTimer: Timer?
@@ -84,7 +87,8 @@ final class VaultModel: ObservableObject {
     // MARK: lock / unlock
 
     func create(password: String, confirm: String) async {
-        guard !busy else { return }
+        guard !busy, !isUnlocked else { return }
+        let generation = lockGeneration
         if password.count < 8 { lockError = "主密码至少 8 位。可以用一句只有你知道的话。"; return }
         if password != confirm { lockError = "两次输入的主密码不一样。"; return }
         busy = true
@@ -93,6 +97,7 @@ final class VaultModel: ObservableObject {
         do {
             let opened = try await Task.detached { try Vault.create(at: url, password: password) }.value
             busy = false
+            guard generation == lockGeneration else { opened.close(); return }
             didUnlock(opened)
             showToast("密钥匣已创建，开始添加你的第一个 Key 吧")
         } catch {
@@ -102,7 +107,8 @@ final class VaultModel: ObservableObject {
     }
 
     func unlock(password: String) async {
-        guard !busy else { return }
+        guard !busy, !isUnlocked else { return }
+        let generation = lockGeneration
         if password.isEmpty { lockError = "请输入主密码。"; return }
         busy = true
         lockError = nil
@@ -110,6 +116,7 @@ final class VaultModel: ObservableObject {
         do {
             let opened = try await Task.detached { try Vault.open(at: url, password: password) }.value
             busy = false
+            guard generation == lockGeneration else { opened.close(); return }
             failedAttempts = 0
             didUnlock(opened)
         } catch VaultError.wrongPassword {
@@ -124,6 +131,10 @@ final class VaultModel: ObservableObject {
     }
 
     func quickUnlock() async {
+        guard !busy, !isUnlocked, quickUnlockReady else { return }
+        let generation = lockGeneration
+        busy = true
+        defer { busy = false }
         let ctx = LAContext()
         ctx.localizedCancelTitle = "输入主密码"
         do {
@@ -131,6 +142,7 @@ final class VaultModel: ObservableObject {
         } catch {
             return // cancelled, or no Touch ID / password available
         }
+        guard generation == lockGeneration else { return }
         guard let opened = KeychainUnlock.open(paths) else {
             settings.quickUnlock = false
             lockError = "免密解锁已失效（主密码可能改过），请输入主密码。"
@@ -150,15 +162,18 @@ final class VaultModel: ObservableObject {
     }
 
     func lock(_ reason: String? = nil) {
+        lockGeneration = UUID()
         guard let v = vault else { return }
         cancelTest()
         SecureClipboard.clearIfOurs()
-        draft = nil
-        editingID = nil
+        cancelEdit()
         importRequest = nil
+        revealTask?.cancel()
+        toastTask?.cancel()
         v.close()
         vault = nil
         entries = []
+        search = ""
         selection = nil
         revealed = false
         toast = nil
@@ -176,10 +191,16 @@ final class VaultModel: ObservableObject {
 
     // MARK: list
 
-    private func persist() {
-        guard let v = vault else { return }
+    private func persist() -> Bool {
+        guard let v = vault else { return false }
+        let previous = v.data.entries
         v.data.entries = entries
-        do { try v.save() } catch { showToast("保存失败：" + error.localizedDescription) }
+        do { try v.save(); return true } catch {
+            entries = previous
+            v.data.entries = previous
+            showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。")
+            return false
+        }
     }
 
     private func keepSelectionVisible() {
@@ -189,10 +210,10 @@ final class VaultModel: ObservableObject {
     }
 
     func delete(_ e: ApiEntry) {
-        guard isUnlocked else { return }
+        guard isUnlocked, draft == nil, entry(e.id) == e else { return }
         let index = filtered.firstIndex { $0.id == e.id } ?? 0
         entries.removeAll { $0.id == e.id }
-        persist()
+        guard persist() else { return }
         let after = filtered
         selection = after.isEmpty ? nil : after[min(index, after.count - 1)].id
         showToast("已删除「\(e.displayName)」")
@@ -205,16 +226,22 @@ final class VaultModel: ObservableObject {
     func copyDotEnv(_ e: ApiEntry) { copySecret(e, Snippets.dotEnv(e.envVar, e.key), " .env 行") }
 
     private func copySecret(_ e: ApiEntry, _ text: String, _ what: String) {
-        SecureClipboard.copySecret(text, clearAfter: settings.clipboardSeconds)
+        guard isUnlocked, draft == nil, let saved = entry(e.id), saved.key == e.key, saved.envVar == e.envVar else { return }
+        guard !text.isEmpty else { showToast("变量名或值不适合生成该命令。"); return }
+        guard SecureClipboard.copySecret(text, clearAfter: settings.clipboardSeconds) else {
+            showToast("未能写入剪贴板，请重试。")
+            return
+        }
         if let i = entries.firstIndex(where: { $0.id == e.id }) {
             entries[i].lastCopied = Date()
-            persist()
+            if !persist() { showToast("已复制，未能保存复制时间。"); return }
         }
         let s = settings.clipboardSeconds
         showToast(s > 0 ? "已复制\(what)，\(s) 秒后自动从剪贴板清除" : "已复制\(what)")
     }
 
     func copyPlain(_ text: String, _ what: String) {
+        guard isUnlocked else { return }
         SecureClipboard.copyPlain(text)
         showToast("已复制" + what)
     }
@@ -229,12 +256,14 @@ final class VaultModel: ObservableObject {
         }
     }
 
-    func test(_ e: ApiEntry) {
+    func test(_ e: ApiEntry, confirmedOrigin: String? = nil) {
+        guard isUnlocked, selected == e, KeyTester.canTest(e),
+              KeyTester.confirmationTarget(e) == confirmedOrigin else { return }
         cancelTest()
         testing = true
         let id = e.id
         testTask = Task { [weak self] in
-            let result = await KeyTester.test(e)
+            let result = await KeyTester.test(e, confirmedOrigin: confirmedOrigin)
             guard let self, !Task.isCancelled, self.selection == id else { return }
             self.testResult = result
             self.testing = false
@@ -254,12 +283,14 @@ final class VaultModel: ObservableObject {
 
     func zshrcStatus(_ e: ApiEntry) -> String {
         _ = shellRevision
-        guard Snippets.isValidName(e.envVar) else { return "变量名不合规（只能用英文字母、数字和下划线）" }
+        guard EnvScanner.isSecretName(e.envVar) else { return "仅允许将密钥变量（如 *_API_KEY、*_TOKEN）写入 ~/.zshrc" }
         guard let current = ShellProfile.value(of: e.envVar, in: zshrcURL) else { return "~/.zshrc 里还没有 \(e.envVar)" }
         return current == e.key ? "✓ ~/.zshrc 里的 \(e.envVar) 就是这个 Key" : "~/.zshrc 里的 \(e.envVar) 是另一个值"
     }
 
     func writeToZshrc(_ e: ApiEntry) {
+        guard isUnlocked, let current = selected, current.id == e.id,
+              current.key == e.key, current.envVar == e.envVar else { return }
         do {
             try ShellProfile.set(e.envVar, to: e.key, in: zshrcURL)
             shellRevision += 1
@@ -284,49 +315,62 @@ final class VaultModel: ObservableObject {
 
     private func startEdit(_ e: ApiEntry, editing id: String?) {
         cancelTest()
+        revealed = false
         editingID = id
-        draftPreset = Providers.find(e.provider)
+        fill = DraftFill(e)
         editError = nil
         keyGuessHint = nil
         draft = e
     }
 
     func cancelEdit() {
+        fill = DraftFill(ApiEntry())
         draft = nil
         editingID = nil
         editError = nil
         keyGuessHint = nil
     }
 
-    /// Fill the fields that are empty or still hold the previous provider's defaults.
-    func draftProviderChanged() {
-        guard var d = draft else { return }
-        let preset = Providers.find(d.provider)
-        guard preset != draftPreset else { return }
-        func fill(_ current: String, _ old: String?, _ new: String?) -> String {
-            let t = current.trimmed
-            return t.isEmpty || t == old ? (new ?? "") : current
+    /// Called only by field setters. Filling other fields must not mark them as manual edits.
+    func draftChanged(_ field: DraftFill.Field, value: String, paste: Bool = false) {
+        guard var d = draft, isUnlocked else { return }
+        editError = nil
+        var variable: String?
+        switch field {
+        case .key:
+            let replaced = value.count > 1 && !d.key.contains(value) && !value.hasPrefix(d.key)
+            if paste || value.utf8.count > d.key.utf8.count + 1 || replaced {
+                do {
+                    let item = try KeyPaste.single(value)
+                    d.key = item.key
+                    variable = item.variable
+                } catch {
+                    d.key = ""
+                    editError = error.localizedDescription
+                }
+            } else { d.key = value }
+        case .name: d.name = value
+        case .provider: d.provider = value
+        case .baseUrl: d.baseUrl = value
+        case .envVar: d.envVar = value
+        case .consoleUrl: d.consoleUrl = value
         }
-        d.baseUrl = fill(d.baseUrl, draftPreset?.baseUrl, preset?.baseUrl)
-        d.envVar = fill(d.envVar, draftPreset?.envVar, preset?.envVar)
-        d.consoleUrl = fill(d.consoleUrl, draftPreset?.consoleUrl, preset?.consoleUrl)
-        draftPreset = preset
+        keyGuessHint = fill.update(&d, changed: field, variable: variable)
         draft = d
     }
 
-    func draftKeyChanged() {
-        guard let d = draft, d.provider.trimmed.isEmpty, let guess = Providers.guess(fromKey: d.key) else { return }
-        draft?.provider = guess.name
-        draftProviderChanged()
-        keyGuessHint = "根据 Key 的前缀认出是 \(guess.name)，已自动填好服务商和常用地址"
+    func pasteKey() {
+        guard isUnlocked, draft != nil else { return }
+        guard let text = NSPasteboard.general.string(forType: .string) else { editError = "剪贴板里没有文本。"; return }
+        draftChanged(.key, value: text, paste: true)
     }
 
     func validate(_ d: ApiEntry) -> String? {
         let key = d.key.trimmed
         if key.isEmpty { return "API Key 不能为空。" }
-        if key.contains(where: { $0.isWhitespace }) { return "Key 中间有空格或换行，请检查是不是粘贴完整了。" }
-        if !d.baseUrl.trimmed.isEmpty && !Self.isWebURL(d.baseUrl) { return "Base URL 要以 http:// 或 https:// 开头。" }
-        if !d.consoleUrl.trimmed.isEmpty && !Self.isWebURL(d.consoleUrl) { return "控制台网址要以 http:// 或 https:// 开头。" }
+        if !Snippets.isKey(key) { return "Key 仅支持非空格的可见 ASCII 字符，最长 16 KiB。" }
+        if !d.baseUrl.trimmed.isEmpty && !Self.isWebURL(d.baseUrl) { return "请使用 HTTPS Base URL 或本机地址，去掉账号、查询参数和片段。" }
+        if !d.consoleUrl.trimmed.isEmpty && !Self.isWebURL(d.consoleUrl) { return "请使用 HTTPS 控制台网址，去掉账号、查询参数和片段。" }
         if !d.envVar.trimmed.isEmpty && !Snippets.isValidName(d.envVar.trimmed) {
             return "环境变量名只能包含英文字母、数字和下划线，且不能以数字开头。"
         }
@@ -352,7 +396,7 @@ final class VaultModel: ObservableObject {
             entries.append(fresh)
             saved = fresh
         }
-        persist()
+        guard persist() else { return }
         cancelEdit()
         if !filtered.contains(where: { $0.id == saved.id }) { search = "" }
         selection = saved.id
@@ -360,23 +404,54 @@ final class VaultModel: ObservableObject {
     }
 
     static func isWebURL(_ s: String) -> Bool {
-        guard let u = URL(string: s.trimmed), let scheme = u.scheme?.lowercased(), u.host != nil else { return false }
-        return scheme == "https" || scheme == "http"
+        let url = s.trimmed
+        guard url.utf8.count <= 2048, !url.contains(where: { $0.isWhitespace || "\\\"@?#".contains($0) }),
+              url.rangeOfCharacter(from: .controlCharacters) == nil, let u = URL(string: url),
+              let scheme = u.scheme?.lowercased(), let host = u.host?.lowercased(), !host.isEmpty,
+              u.user == nil, u.password == nil, u.query == nil, u.fragment == nil else { return false }
+        return scheme == "https" || (scheme == "http" && ["localhost", "127.0.0.1", "[::1]", "::1"].contains(host))
     }
 
     // MARK: import / settings
 
-    func openImport() {
-        guard isUnlocked, draft == nil else { return }
-        importRequest = ImportRequest(candidates: EnvScanner.scan(home: homeDir, environment: ProcessInfo.processInfo.environment, stored: entries))
+    func openImport(environment: [String: String] = ProcessInfo.processInfo.environment) {
+        guard isUnlocked, draft == nil, importRequest == nil else { return }
+        importRequest = ImportRequest(candidates: EnvScanner.scan(home: homeDir, environment: environment, stored: entries))
+    }
+
+    func openPaste() {
+        guard isUnlocked, draft == nil, importRequest == nil else { return }
+        guard let text = NSPasteboard.general.string(forType: .string) else { showToast("剪贴板里没有文本。"); return }
+        do {
+            let preview = try KeyPaste.preview(text, stored: entries)
+            guard !preview.candidates.isEmpty else { showToast("没有可导入的 Key，请检查变量名和格式。"); return }
+            if preview.candidates.count == 1, preview.skipped == 0, preview.repeated == 0,
+               let item = preview.candidates.first {
+                if let existing = entries.first(where: { $0.key.trimmed == item.value }) {
+                    search = ""
+                    selection = existing.id
+                    showToast("这个 Key 已保存，已定位到原条目。")
+                } else {
+                    beginAdd()
+                    draftChanged(.key, value: text, paste: true)
+                }
+                return
+            }
+            let summary = "识别 \(preview.candidates.count) 项，忽略 \(preview.skipped) 项，合并 \(preview.repeated) 项重复值。请核对后勾选导入。"
+            importRequest = ImportRequest(candidates: preview.candidates, summary: summary)
+        } catch { showToast(error.localizedDescription) }
     }
 
     func importSelected(_ list: [EnvCandidate]) {
-        importRequest = nil
-        guard isUnlocked, !list.isEmpty else { return }
-        let added = list.map(EnvScanner.toEntry)
+        guard isUnlocked, let request = importRequest, !list.isEmpty else { return }
+        let available = Set(request.candidates.map(\.id))
+        var seen = Set(entries.map { $0.key.trimmed })
+        let added = list.filter { available.contains($0.id) && !$0.alreadyStored && seen.insert($0.value).inserted }
+            .map(EnvScanner.toEntry)
+        guard !added.isEmpty else { return }
         entries.append(contentsOf: added)
-        persist()
+        guard persist() else { return }
+        importRequest = nil
         search = ""
         selection = added.first?.id
         showToast("已导入 \(added.count) 个 Key")
@@ -399,12 +474,18 @@ final class VaultModel: ObservableObject {
         if new.count < 8 { return ("新主密码至少 8 位。", false) }
         if new != again { return ("两次输入的新主密码不一样。", false) }
         if new == current { return ("新主密码和当前的一样。", false) }
-        let pending = await Task.detached { v.checkPassword(current) ? Vault.prepareKey(new) : nil }.value
+        let pending = await v.prepareChange(current: current, new: new).value
+        guard vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
         guard let pending else { return ("当前主密码不对。", false) }
-        guard v.isOpen else { return ("密钥匣已锁定。", false) }
         do {
             try v.rekey(pending)
-            if settings.quickUnlock { try? KeychainUnlock.store(v, paths: paths) }
+            if settings.quickUnlock {
+                do { try KeychainUnlock.store(v, paths: paths) } catch {
+                    settings.quickUnlock = false
+                    KeychainUnlock.remove(paths)
+                    return ("主密码已修改。钥匙串更新失败，已关闭免密解锁。", true)
+                }
+            }
             return ("主密码已修改。下次解锁请用新密码。", true)
         } catch {
             return ("保存失败：" + error.localizedDescription, false)

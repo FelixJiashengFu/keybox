@@ -3,6 +3,7 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject var model: VaultModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Group {
@@ -16,7 +17,7 @@ struct RootView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.easeOut(duration: 0.2), value: model.toast)
+        .animation(reduceMotion || !model.isUnlocked ? nil : .easeOut(duration: 0.2), value: model.toast)
         .background {
             if #available(macOS 14, *) { SettingsOpener() }
         }
@@ -64,14 +65,15 @@ struct LockView: View {
         VStack(spacing: 0) {
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
-                .frame(width: 96, height: 96)
+                .frame(width: 78, height: 78)
+                .accessibilityHidden(true)
             Text("密钥匣")
-                .font(.system(size: 30, weight: .semibold))
-                .padding(.top, 8)
+                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .padding(.top, 4)
             Text(model.lockMessage ?? (creating ? "第一次使用：先设置一个主密码" : "输入主密码解锁"))
                 .foregroundStyle(.secondary)
                 .padding(.top, 4)
-                .padding(.bottom, 26)
+                .padding(.bottom, 20)
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("主密码").font(.caption).foregroundStyle(.secondary)
@@ -95,7 +97,7 @@ struct LockView: View {
                     Text(model.busy ? (creating ? "正在创建…" : "正在解锁…") : (creating ? "创建密钥匣" : "解锁"))
                         .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(.borderedProminent)
+                .modifier(VaultAction())
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
                 .disabled(model.busy)
@@ -108,6 +110,7 @@ struct LockView: View {
                         Label("用 \(model.biometryName) 解锁", systemImage: "touchid").frame(maxWidth: .infinity)
                     }
                     .controlSize(.large)
+                    .disabled(model.busy)
                 }
                 if creating {
                     Text("主密码只用来在这台 Mac 上加密你的 Key（AES-256-GCM），不会保存在任何地方。忘记它就再也打不开密钥匣，请记牢。")
@@ -119,8 +122,12 @@ struct LockView: View {
             }
             .frame(width: 320)
         }
-        .padding(.bottom, 40)
+        .padding(.horizontal, 34)
+        .padding(.vertical, 25)
+        .modifier(VaultSurface(radius: 30))
+        .shadow(color: .black.opacity(0.12), radius: 28, y: 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(VaultBackdrop())
         .onAppear {
             focused = true
             // Offer Touch ID right away when the app opens (not again after a manual lock).
@@ -157,7 +164,7 @@ struct MainView: View {
                 EditView(draft: Binding(get: { model.draft ?? ApiEntry() },
                                         set: { if model.draft != nil { model.draft = $0 } }))
             } else if let entry = model.selected {
-                DetailView(entry: entry)
+                DetailView(entry: entry).id(entry.id)
             } else {
                 EmptyStateView()
             }
@@ -171,6 +178,9 @@ struct MainView: View {
                 Button { model.beginAdd() } label: { Label("新增", systemImage: "plus") }
                     .help("新增 API Key（⌘N）")
                     .disabled(model.draft != nil)
+                Button { model.openPaste() } label: { Label("粘贴导入", systemImage: "doc.on.clipboard") }
+                    .help("粘贴 Key、请求头、.env 或 JSON，预览后导入（⇧⌘V）")
+                    .disabled(model.draft != nil)
                 Button { model.openImport() } label: { Label("从环境变量导入", systemImage: "square.and.arrow.down") }
                     .help("把 ~/.zshrc 等文件里已有的 Key 收进来（⇧⌘I）")
                     .disabled(model.draft != nil)
@@ -180,13 +190,14 @@ struct MainView: View {
             }
         }
         .sheet(item: $model.importRequest) { request in
-            ImportSheet(candidates: request.candidates)
+            ImportSheet(request: request)
         }
     }
 }
 
 struct SidebarView: View {
     @EnvironmentObject var model: VaultModel
+    @State private var deletion: ApiEntry?
 
     var body: some View {
         List(model.filtered, selection: $model.selection) { entry in
@@ -197,11 +208,15 @@ struct SidebarView: View {
                 Button("复制 API Key") { model.copyKey(e) }
                 Button("编辑") { model.beginEdit(e) }
                 Divider()
-                Button("删除", role: .destructive) { model.delete(e) }
+                Button("删除", role: .destructive) { deletion = e }
             }
         } primaryAction: { ids in
             if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
         }
+        .confirmationDialog("删除「\(deletion?.displayName ?? "")」？", isPresented: Binding(
+            get: { deletion != nil }, set: { if !$0 { deletion = nil } }), presenting: deletion) { item in
+            Button("删除", role: .destructive) { model.delete(item) }
+        } message: { _ in Text("删除后无法恢复。") }
         .disabled(model.draft != nil)
         .overlay {
             if model.filtered.isEmpty {
@@ -232,7 +247,7 @@ struct EntryRow: View {
                 }
             }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 5)
     }
 }
 
@@ -247,7 +262,7 @@ struct EmptyStateView: View {
             Text(model.entries.isEmpty ? "还没有保存任何 API Key" : "没有选中的 Key")
                 .font(.title3).fontWeight(.semibold)
             Text(model.entries.isEmpty
-                 ? "点「新增」粘贴一个 Key，或者从 ~/.zshrc 等文件导入已经设置过的 Key。"
+                 ? "粘贴单个 Key、请求头、.env 或 JSON。先在本机识别，再由你确认保存。"
                  : "在左边选一个，或者换个搜索词。")
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -255,8 +270,9 @@ struct EmptyStateView: View {
             if model.entries.isEmpty {
                 HStack {
                     Button { model.beginAdd() } label: { Label("新增", systemImage: "plus") }
-                        .buttonStyle(.borderedProminent)
-                    Button { model.openImport() } label: { Label("从环境变量导入", systemImage: "square.and.arrow.down") }
+                        .modifier(VaultAction())
+                    Button { model.openPaste() } label: { Label("粘贴导入", systemImage: "doc.on.clipboard") }
+                    Button { model.openImport() } label: { Label("环境变量", systemImage: "square.and.arrow.down") }
                 }
                 .controlSize(.large)
                 .padding(.top, 6)

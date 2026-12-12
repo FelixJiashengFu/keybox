@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
 using WinClipboard = System.Windows.Forms.Clipboard;
@@ -10,8 +12,8 @@ namespace KeyBox.UiSmoke;
 
 /// <summary>
 /// End-to-end smoke test: starts KeyBox.exe on a throwaway data folder, drives it through
-/// UI Automation (create vault, add, copy, search, lock, delete, restart, idle lock) and
-/// saves screenshots of each screen.
+/// UI Automation and saves screenshots. Use --skip-clipboard on a personal desktop,
+/// since the full clipboard tests replace its contents with synthetic samples.
 /// </summary>
 static class Program
 {
@@ -22,9 +24,12 @@ static class Program
     static int Main(string[] args)
     {
         SetProcessDpiAwarenessContext(-4); // per-monitor v2, so screenshots are at real pixels
-        var exe = Path.GetFullPath(args.Length > 0 ? args[0] : @"..\..\dist\KeyBox.exe");
-        shotDir = Path.GetFullPath(args.Length > 1 ? args[1] : "shots");
+        var paths = args.Where(a => !a.StartsWith("--", StringComparison.Ordinal)).ToArray();
+        var exe = Path.GetFullPath(paths.Length > 0 ? paths[0] : @"..\..\dist\KeyBox.exe");
+        shotDir = Path.GetFullPath(paths.Length > 1 ? paths[1] : "shots");
         bool skipIdle = args.Contains("--skip-idle");
+        bool skipClipboard = args.Contains("--skip-clipboard");
+        if (skipClipboard) Console.WriteLine("  --   skipping clipboard read/write, smart paste and clipboard expiry");
         Directory.CreateDirectory(shotDir);
 
         var data = Path.Combine(Path.GetTempPath(), "keybox-ui-" + Guid.NewGuid().ToString("N")[..8]);
@@ -55,34 +60,44 @@ static class Program
 
             Invoke(w, "AddButton");
             Set(w, "KeyInput", claudeKey);
-            Thread.Sleep(400);
-            Check("provider guessed from sk-ant- prefix", Value(w, "ProviderBox") == "Anthropic");
+            Check("key editor is a password field", Must(w, "KeyInput").Current.IsPassword);
+            Check("provider guessed from sk-ant- prefix", WaitValue(w, "ProviderBox", v => v == "Anthropic"));
+            // ShowDetail checks the stored variable against HKCU. Use a test-only name on personal desktops.
+            if (skipClipboard) Set(w, "EnvInput", "KEYBOX_UI_TEST_ANTHROPIC_API_KEY");
             Shot(w, "03-edit");
             Invoke(w, "SaveButton");
             Check("detail shows the key masked", WaitValue(w, "KeyText", v => v.StartsWith("sk-a") && v.Contains('•') && v.EndsWith("abcd")));
             Shot(w, "04-detail");
 
-            Invoke(w, "AddButton");
-            Set(w, "ProviderBox", "DeepSeek");
-            Set(w, "KeyInput", deepseekKey);
+            if (skipClipboard)
+            {
+                Invoke(w, "AddButton");
+                Set(w, "KeyInput", deepseekKey);
+                Set(w, "EnvInput", "KEYBOX_UI_TEST_DEEPSEEK_API_KEY");
+            }
+            else
+            {
+                WinClipboard.SetText($"export DEEPSEEK_API_KEY='{deepseekKey}'");
+                Invoke(w, "PasteButton");
+                Check("single paste opens an unsaved masked draft", Must(w, "KeyInput").Current.IsPassword
+                    && WaitText(w, "CountText", t => t == "1 个"));
+            }
+            Check("variable identifies the provider despite ambiguous key", WaitValue(w, "ProviderBox", v => v == "DeepSeek"));
+            Check("provider supplies the official base URL", Value(w, "BaseInput") == "https://api.deepseek.com");
             Set(w, "NameInput", "DeepSeek 主账号");
             Invoke(w, "SaveButton");
             Check("two entries listed", WaitText(w, "CountText", t => t == "2 个"));
-            Check("preset filled the env var (env card shown)", Find(w, "WriteEnvButton") is not null);
+            Check("environment actions available", Must(w, "WriteEnvButton").Current.IsEnabled && Must(w, "ShellButton").Current.IsEnabled);
+            ScrollTo(w, "DetailView", 0);
             Shot(w, "05-deepseek");
 
             Invoke(w, "RevealButton");
             Check("reveal shows the full key", WaitValue(w, "KeyText", v => v == deepseekKey));
             Invoke(w, "RevealButton");
+            Check("hide restores masking", WaitValue(w, "KeyText", v => v.Contains('•') && !v.Contains(deepseekKey)));
 
-            Invoke(w, "CopyKeyButton");
-            Thread.Sleep(500);
-            Check("copy puts the key on the clipboard", WinClipboard.ContainsText() && WinClipboard.GetText() == deepseekKey);
-            var formats = WinClipboard.GetDataObject()?.GetFormats() ?? [];
-            Check("copy opts out of clipboard history", formats.Contains("CanIncludeInClipboardHistory") && formats.Contains("ExcludeClipboardContentFromMonitorProcessing"));
-            Check("toast confirms the copy", WaitText(w, "ToastText", t => t.Contains("已复制")));
-            Thread.Sleep(4000);
-            Check("clipboard cleared after 3 s", !WinClipboard.ContainsText() || WinClipboard.GetText() != deepseekKey);
+            CheckCustomTestPrompt(app, w, deepseekKey);
+            if (!skipClipboard) CheckClipboard(w, deepseekKey);
 
             Invoke(w, "AddButton");
             Set(w, "KeyInput", deepseekKey);
@@ -90,8 +105,14 @@ static class Program
             Check("duplicate key is refused", WaitText(w, "EditError", t => t.Contains("已经保存在")));
             Invoke(w, "CancelButton");
 
+            int total = 2;
+            if (!skipClipboard)
+            {
+                CheckBatchPaste(app, w, deepseekKey);
+                total += 2;
+            }
             Set(w, "SearchBox", "deep");
-            Check("search filters the list", WaitText(w, "CountText", t => t == "1 / 2"));
+            Check("search filters the list", WaitText(w, "CountText", t => t == $"1 / {total}"));
             Set(w, "SearchBox", "");
 
             Invoke(w, "SettingsButton");
@@ -104,21 +125,34 @@ static class Program
                 ((WindowPattern)settings.GetCurrentPattern(WindowPattern.Pattern)).Close();
             }
 
+            Set(w, "SearchBox", "deep");
+            if (!skipClipboard)
+            {
+                Invoke(w, "CopyKeyButton");
+                Check("fresh copy before lock", WinClipboard.GetText() == deepseekKey);
+            }
+            Invoke(w, "AddButton");
+            Set(w, "KeyInput", "sk-proj-unsaved-test-draft");
             Invoke(w, "LockButton");
-            Check("lock returns to the password screen", Find(w, "MasterBox") is not null && Find(w, "AddButton", 500) is null);
+            if (!skipClipboard) Check("lock clears the active copy immediately", WinClipboard.GetText() != deepseekKey);
+            Check("lock hides editor, details and paste", Find(w, "MasterBox") is not null
+                && Find(w, "KeyInput", 200) is null && Find(w, "KeyText", 200) is null && Find(w, "PasteButton", 200) is null);
             Shot(w, "07-locked");
             Set(w, "MasterBox", "wrong-password");
             Invoke(w, "UnlockButton");
             Check("wrong password is refused", WaitText(w, "LockError", t => t.Contains("不对"), 8000));
             Set(w, "MasterBox", password);
             Invoke(w, "UnlockButton");
-            Check("unlock brings both entries back", WaitText(w, "CountText", t => t == "2 个", 15000));
+            Check("unlock restores only saved entries", WaitText(w, "CountText", t => t == $"{total} 个", 15000));
+            Check("lock cleared search and discarded draft", Value(w, "SearchBox") == "" && Find(w, "KeyInput", 200) is null
+                && Must(w, "AddButton").Current.IsEnabled);
 
             Invoke(w, "DeleteButton");
             var box = WaitFor(() => OtherWindow(app, w), 5000);
             Check("delete asks for confirmation", box is not null);
             if (box is not null) Invoke(box, "1"); // IDOK
-            Check("entry deleted", WaitText(w, "CountText", t => t == "1 个"));
+            total--;
+            Check("entry deleted", WaitText(w, "CountText", t => t == $"{total} 个"));
 
             app.CloseMainWindow();
             app.WaitForExit(5000);
@@ -126,7 +160,7 @@ static class Program
             w = MainWindow(app);
             Set(w, "MasterBox", password);
             Invoke(w, "UnlockButton");
-            Check("after restart the remaining entry is still there", WaitText(w, "CountText", t => t == "1 个", 15000));
+            Check("remaining entries persist after restart", WaitText(w, "CountText", t => t == $"{total} 个", 15000));
 
             if (!skipIdle)
             {
@@ -141,13 +175,92 @@ static class Program
         }
         finally
         {
-            if (!app.HasExited) app.Kill();
+            if (!app.HasExited) { app.Kill(); app.WaitForExit(5000); }
             Directory.Delete(data, recursive: true);
         }
 
         Console.WriteLine(Failures.Count == 0 ? "\nUI 冒烟测试全部通过" : $"\n{Failures.Count} 项失败：\n  " + string.Join("\n  ", Failures));
         Console.WriteLine("截图：" + shotDir);
         return Failures.Count == 0 ? 0 : 1;
+    }
+
+    static void CheckCustomTestPrompt(Process app, AutomationElement w, string key)
+    {
+        // Even if consent regresses, the only possible target is a socket owned by this test.
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var origin = "http://" + listener.LocalEndpoint;
+        Invoke(w, "EditButton");
+        Check("existing key stays masked in editor", Must(w, "KeyInput").Current.IsPassword);
+        Set(w, "BaseInput", "http://relay.invalid/v1");
+        Invoke(w, "SaveButton");
+        Check("non-local HTTP cannot be saved", WaitText(w, "EditError", s => s.Contains("HTTPS")));
+        Set(w, "BaseInput", origin + "/v1");
+        Check("editing target preserves name and provider", Value(w, "NameInput") == "DeepSeek 主账号"
+            && Value(w, "ProviderBox") == "DeepSeek");
+        Invoke(w, "SaveButton");
+        Check("editing target leaves secret masked", WaitValue(w, "KeyText", v => v.Contains('•') && !v.Contains(key)));
+        ScrollTo(w, "DetailView", 100);
+        Invoke(w, "TestButton");
+        var prompt = WaitFor(() => OtherWindow(app, w), 5000)
+            ?? throw new InvalidOperationException("no confirmation before sending to custom endpoint");
+        var text = string.Join(" ", prompt.FindAll(TreeScope.Descendants,
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Text))
+            .Cast<AutomationElement>().Select(el => el.Current.Name));
+        Check("test prompt shows exact origin without key", text.Contains(origin) && !text.Contains(key));
+        Invoke(prompt, "2"); // IDCANCEL
+        Check("cancelling keeps test idle and sends nothing", Must(w, "TestButton").Current.IsEnabled && !listener.Pending());
+        ScrollTo(w, "DetailView", 0);
+    }
+
+    static void CheckClipboard(AutomationElement w, string key)
+    {
+        Invoke(w, "CopyKeyButton");
+        Check("copy puts the key on the clipboard", WinClipboard.GetText() == key);
+        var formats = WinClipboard.GetDataObject()?.GetFormats() ?? [];
+        Check("copy opts out of history and cloud", formats.Contains("CanIncludeInClipboardHistory")
+            && formats.Contains("CanUploadToCloudClipboard") && formats.Contains("ExcludeClipboardContentFromMonitorProcessing"));
+        Check("toast confirms the copy", WaitText(w, "ToastText", t => t.Contains("已复制")));
+        Check("clipboard cleared after 3 s", WaitFor(() => WinClipboard.GetText() != key ? w : null, 6000) is not null);
+        Invoke(w, "CopyKeyButton");
+        Check("second copy succeeds", WinClipboard.GetText() == key);
+        const string replacement = "synthetic-clipboard-replacement";
+        WinClipboard.SetText(replacement);
+        Thread.Sleep(4000);
+        Check("expired copy cannot erase a newer clipboard item", WinClipboard.GetText() == replacement);
+    }
+
+    static void CheckBatchPaste(Process app, AutomationElement w, string stored)
+    {
+        const string github = "ghp_fake_for_batch_123456";
+        const string hf = "hf_fake_for_batch_456789";
+        WinClipboard.SetText($"""
+            GITHUB_TOKEN={github}
+            HF_TOKEN={hf}
+            GH_TOKEN={github}
+            DEEPSEEK_API_KEY={stored}
+            OPENAI_API_KEY=sk-ant-conflicting-test
+            UNRECOGNIZED_TOKEN=opaque-test-token
+            PATH=not-imported
+            """);
+        Invoke(w, "PasteButton");
+        var preview = WaitFor(() => OtherWindow(app, w), 5000)
+            ?? throw new InvalidOperationException("expected masked batch preview");
+        Check("preview reports unique, repeated and skipped lines",
+            WaitText(preview, "Summary", s => s.Contains("5 个") && s.Contains("重复 1") && s.Contains("跳过 1")));
+        var rows = preview.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox))
+            .Cast<AutomationElement>().ToArray();
+        Check("only unambiguous new entries preselected", rows.Length == 5 && rows.Count(r => !r.Current.IsEnabled) == 1
+            && rows.Count(r => ((TogglePattern)r.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState == ToggleState.On) == 2);
+        Check("preview never exposes full keys", !preview.FindAll(TreeScope.Descendants, Condition.TrueCondition)
+            .Cast<AutomationElement>().Any(el => el.Current.Name.Contains(github) || el.Current.Name.Contains(hf) || el.Current.Name.Contains(stored)));
+        Shot(preview, "05b-batch");
+        Invoke(preview, "ImportButton");
+        Check("only approved rows saved", WaitText(w, "CountText", t => t == "4 个"));
+        WinClipboard.SetText("GITHUB_TOKEN=" + github);
+        Invoke(w, "PasteButton");
+        Check("duplicate paste locates existing entry", WaitText(w, "ToastText", t => t.Contains("已定位"))
+            && WaitText(w, "CountText", t => t == "4 个"));
     }
 
     static Process Launch(string exe, string data) =>
@@ -177,7 +290,9 @@ static class Program
 
     static AutomationElement? OtherWindow(Process p, AutomationElement main)
     {
-        var all = AutomationElement.RootElement.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, p.Id));
+        var all = AutomationElement.RootElement.FindAll(TreeScope.Children, new AndCondition(
+            new PropertyCondition(AutomationElement.ProcessIdProperty, p.Id),
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Window)));
         foreach (AutomationElement el in all)
             if (!Automation.Compare(el, main)) return el;
         // owned dialogs can also appear as children of the main window
@@ -191,8 +306,26 @@ static class Program
             return el is not null && !el.Current.IsOffscreen ? el : null;
         }, timeoutMs);
 
-    static AutomationElement Must(AutomationElement root, string id) =>
-        Find(root, id) ?? throw new InvalidOperationException("element not found: " + id);
+    static void ScrollTo(AutomationElement root, string viewerId, double percent)
+    {
+        var viewer = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, viewerId));
+        if (viewer is not null && viewer.TryGetCurrentPattern(ScrollPattern.Pattern, out var pattern)
+            && pattern is ScrollPattern scroll && scroll.Current.VerticallyScrollable)
+        {
+            scroll.SetScrollPercent(ScrollPattern.NoScroll, percent);
+            Thread.Sleep(150);
+        }
+    }
+
+    static AutomationElement Must(AutomationElement root, string id)
+    {
+        if (Find(root, id, 300) is { } visible) return visible;
+        // WPF clips the bottom of scrollable panels on smaller displays and high DPI.
+        var element = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
+        if (element is not null && element.Current.IsEnabled && element.Current.IsKeyboardFocusable)
+            element.SetFocus();
+        return Find(root, id) ?? throw new InvalidOperationException("element not found: " + id);
+    }
 
     static void Set(AutomationElement root, string id, string value) =>
         ((ValuePattern)Must(root, id).GetCurrentPattern(ValuePattern.Pattern)).SetValue(value);

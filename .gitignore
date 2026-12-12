@@ -7,3 +7,9 @@ shots/
 mac/.build/
 mac/.swiftpm/
 mac/dist/
+.env
+.env.*
+*.pem
+*.key
+vault.json*
+settings.json
