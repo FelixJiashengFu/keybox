@@ -61,9 +61,17 @@ struct LockView: View {
 
     private var creating: Bool { model.isCreating }
 
+    // Requesting NSApp.applicationIconImage can synchronously block the first window on
+    // IconServices. Load our own PNG once and keep swift run usable without a bundle.
+    private static let lockIcon: Image = {
+        if let url = Bundle.main.url(forResource: "VaultIcon", withExtension: "png"),
+           let image = NSImage(contentsOf: url) { return Image(nsImage: image) }
+        return Image(systemName: "key.fill")
+    }()
+
     var body: some View {
         VStack(spacing: 0) {
-            Image(nsImage: NSApp.applicationIconImage)
+            Self.lockIcon
                 .resizable()
                 .frame(width: 78, height: 78)
                 .accessibilityHidden(true)
