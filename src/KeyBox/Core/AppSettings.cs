@@ -15,14 +15,18 @@ public sealed class AppSettings
     {
         try
         {
-            if (File.Exists(path))
-                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path), Vault.Json) ?? new();
+            var settings = AppFile.Read<AppSettings>(path, 64 * 1024);
+            if (settings.AutoLockMinutes is < 0 or > 60) settings.AutoLockMinutes = 5;
+            if (settings.ClipboardSeconds is < 0 or > 120) settings.ClipboardSeconds = 30;
+            return settings;
         }
-        catch (JsonException) { }
-        return new();
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            return new();
+        }
     }
 
-    public void Save(string path) => File.WriteAllText(path, JsonSerializer.Serialize(this, Vault.Json));
+    public void Save(string path) => AppFile.Write(path, JsonSerializer.SerializeToUtf8Bytes(this, Vault.Json));
 }
 
 /// <summary>Where KeyBox keeps its files. Default %APPDATA%\KeyBox; "--data DIR" overrides.</summary>

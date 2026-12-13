@@ -15,6 +15,8 @@ public struct AppSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         autoLockMinutes = try c.decodeIfPresent(Int.self, forKey: .autoLockMinutes) ?? 5
         clipboardSeconds = try c.decodeIfPresent(Int.self, forKey: .clipboardSeconds) ?? 30
+        if !(0...60).contains(autoLockMinutes) { autoLockMinutes = 5 }
+        if !(0...120).contains(clipboardSeconds) { clipboardSeconds = 30 }
         quickUnlock = try c.decodeIfPresent(Bool.self, forKey: .quickUnlock) ?? false
     }
 

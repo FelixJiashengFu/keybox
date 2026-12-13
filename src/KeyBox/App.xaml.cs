@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using KeyBox.Core;
+using Microsoft.Win32;
 
 namespace KeyBox;
 
@@ -14,6 +15,8 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        Glass.Apply(Resources);
+        SystemEvents.UserPreferenceChanged += ThemeChanged;
         var paths = DataPaths.FromArgs(e.Args);
 
         // One window per vault: two instances saving the same file would overwrite each other.
@@ -28,7 +31,7 @@ public partial class App : Application
 
         DispatcherUnhandledException += (_, args) =>
         {
-            MessageBox.Show(args.Exception.Message, "密钥匣出错了", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show("操作未完成。请检查文件权限或稍后重试。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
             args.Handled = true;
         };
 
@@ -36,8 +39,12 @@ public partial class App : Application
         MainWindow.Show();
     }
 
+    void ThemeChanged(object sender, UserPreferenceChangedEventArgs e) =>
+        Dispatcher.BeginInvoke(() => Glass.Apply(Resources));
+
     protected override void OnExit(ExitEventArgs e)
     {
+        SystemEvents.UserPreferenceChanged -= ThemeChanged;
         instanceMutex?.Dispose();
         base.OnExit(e);
     }

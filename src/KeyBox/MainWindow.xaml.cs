@@ -27,7 +27,9 @@ public partial class MainWindow : Window
 
     ApiEntry? editing;          // the stored entry being edited; null while adding a new one
     ApiEntry? draft;            // what the edit form is bound to
-    ProviderPreset? draftPreset;
+    DraftFill? fill;
+    bool settingKey;
+    int lockGeneration;
 
     bool keyRevealed;
     int failedAttempts;
@@ -54,6 +56,8 @@ public partial class MainWindow : Window
 
         InputManager.Current.PreProcessInput += OnAnyInput;
         SystemEvents.SessionSwitch += OnSessionSwitch;
+        SystemEvents.PowerModeChanged += OnPowerMode;
+        Deactivated += (_, _) => HideKey();
         idleTimer.Tick += (_, _) => CheckIdle();
         idleTimer.Start();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
@@ -118,9 +122,11 @@ public partial class MainWindow : Window
         UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = false;
         UnlockButton.Content = creating ? "正在创建…" : "正在解锁…";
         LockError.Visibility = Visibility.Collapsed;
+        var generation = lockGeneration;
         try
         {
             var opened = await Task.Run(() => creating ? Vault.Create(paths.Vault, password) : Vault.Open(paths.Vault, password));
+            if (generation != lockGeneration) { opened.Close(); ShowLockScreen(); return; }
             failedAttempts = 0;
             OnUnlocked(opened);
             if (creating) ShowToast("密钥匣已创建，开始添加你的第一个 Key 吧");
@@ -135,7 +141,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
-            ShowLockError("打不开密钥库文件：" + ex.Message);
+            ShowLockError("无法打开密钥库。请检查文件格式、大小和访问权限。");
         }
         finally
         {
@@ -177,7 +183,8 @@ public partial class MainWindow : Window
 
     void Lock(string? reason = null)
     {
-        if (vault is null) return;
+        lockGeneration++;
+        if (vault is null) { MasterBox.Clear(); ConfirmBox.Clear(); return; }
         CancelTest();
         foreach (var w in OwnedWindows.Cast<Window>().ToList()) w.Close();
         SecureClipboard.ClearIfOurs();
@@ -185,8 +192,10 @@ public partial class MainWindow : Window
         vault.Close();
         vault = null;
         entries.Clear();
+        SearchBox.Clear();
         DetailView.DataContext = null;
         KeyText.Text = "";
+        ToastText.Text = TestResultText.Text = EnvStatus.Text = EditTitle.Text = EditError.Text = "";
         keyRevealed = false;
         revealTimer.Stop();
         Toast.Visibility = Visibility.Collapsed;
@@ -223,15 +232,27 @@ public partial class MainWindow : Window
 
     void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
-        if (e.Reason == SessionSwitchReason.SessionLock)
-            Dispatcher.BeginInvoke(() => Lock("Windows 锁屏时已自动锁定"));
+        if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect)
+            Dispatcher.BeginInvoke(() => Lock("Windows 会话已锁定或断开"), DispatcherPriority.Send);
+    }
+
+    void OnPowerMode(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Suspend)
+            Dispatcher.BeginInvoke(() => Lock("电脑休眠时已自动锁定"), DispatcherPriority.Send);
     }
 
     void OnClosed(object? sender, EventArgs e)
     {
+        lockGeneration++;
+        CancelTest();
+        idleTimer.Stop();
+        revealTimer.Stop();
+        toastTimer.Stop();
         SecureClipboard.ClearIfOurs();
         vault?.Close();
         SystemEvents.SessionSwitch -= OnSessionSwitch;
+        SystemEvents.PowerModeChanged -= OnPowerMode;
         InputManager.Current.PreProcessInput -= OnAnyInput;
     }
 
@@ -240,6 +261,7 @@ public partial class MainWindow : Window
         if (vault is null) return;
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         if (ctrl && e.Key == Key.L) Lock();
+        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.V && draft is null) PasteClick(this, e);
         else if (ctrl && e.Key == Key.F && draft is null) { SearchBox.Focus(); SearchBox.SelectAll(); }
         else if (ctrl && e.Key == Key.N && draft is null) BeginEdit(null);
         else if (ctrl && e.Key == Key.S && draft is not null) SaveEditClick(this, e);
@@ -257,11 +279,20 @@ public partial class MainWindow : Window
 
     // ───────────────────────── list ─────────────────────────
 
-    void Persist()
+    // Commit the encrypted file before updating the list. A failed save must leave no
+    // phantom entry that could be written by an unrelated action such as copying a key.
+    bool TryPersist(List<ApiEntry> next)
     {
-        if (vault is null) return;
-        vault.Data.Entries = entries.ToList();
-        vault.Save();
+        if (vault is null) return false;
+        var previous = vault.Data.Entries;
+        vault.Data.Entries = next;
+        try { vault.Save(); return true; }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException)
+        {
+            vault.Data.Entries = previous;
+            MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
+            return false;
+        }
     }
 
     void RefreshList()
@@ -317,7 +348,7 @@ public partial class MainWindow : Window
         bool none = entries.Count == 0;
         EmptyTitle.Text = none ? "还没有保存任何 API Key" : "没有选中的 Key";
         EmptyText.Text = none
-            ? "点左下角「新增」粘贴一个 Key，或者「从环境变量导入」把电脑里已经设置过的 Key 收进来。"
+            ? "按 Ctrl+Shift+V 粘贴 Key 或整段配置。先预览，再保存到本机加密库。"
             : "在左边选一个，或者换个搜索词。";
     }
 
@@ -333,9 +364,13 @@ public partial class MainWindow : Window
         ConsoleCard.Visibility = Shown(IsWebUrl(entry.ConsoleUrl));
         NotesCard.Visibility = Shown(entry.Notes.Length > 0);
         EnvStatus.Text = EnvStatusText(entry);
+        EnvActions.IsEnabled = EnvScanner.IsSecretName(entry.EnvVar) && Snippets.IsKey(entry.Key);
         bool testable = KeyTester.CanTest(entry);
         TestButton.IsEnabled = testable;
-        TestResultText.Text = testable ? "" : "这个服务商没有内置测试；填上 OpenAI 兼容的 Base URL 就能测。";
+        TestResultText.Text = KeyTester.UnavailableReason(entry) ?? "";
+        TestHint.Text = testable ? "点击后发送 Key" + (entry.Provider == "DeepSeek" ? "并查询余额" : "") + "  ·  "
+            + (entry.BaseUrl.Length > 0 ? entry.BaseUrl : Providers.Find(entry.Provider)?.BaseUrl) : "";
+        TestHint.Visibility = Shown(testable);
         TestResultText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
         UpdateMeta(entry);
         EmptyView.Visibility = EditView.Visibility = Visibility.Collapsed;
@@ -346,7 +381,9 @@ public partial class MainWindow : Window
     static Visibility Shown(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
 
     static bool IsWebUrl(string s) =>
-        Uri.TryCreate(s.Trim(), UriKind.Absolute, out var u) && (u.Scheme == Uri.UriSchemeHttps || u.Scheme == Uri.UriSchemeHttp);
+        s.Trim().Length <= 2048 && !s.Trim().Any(c => char.IsControl(c) || char.IsWhiteSpace(c) || c is '\\' or '"' or '@' or '?' or '#')
+        && Uri.TryCreate(s.Trim(), UriKind.Absolute, out var u) && u.UserInfo.Length == 0 && u.Host.Length > 0
+        && (u.Scheme == Uri.UriSchemeHttps || (u.Scheme == Uri.UriSchemeHttp && u.Host is "localhost" or "127.0.0.1" or "[::1]"));
 
     void UpdateKeyText()
     {
@@ -361,10 +398,19 @@ public partial class MainWindow : Window
 
     static string EnvStatusText(ApiEntry entry)
     {
-        if (!Snippets.IsValidName(entry.EnvVar)) return "变量名不合规（只能用英文字母、数字和下划线）";
+        if (!EnvScanner.IsSecretName(entry.EnvVar) || !Snippets.IsKey(entry.Key))
+            return "请使用密钥变量名（例如 MY_API_KEY 或 MY_TOKEN）和单行 ASCII Key。";
         var current = Environment.GetEnvironmentVariable(entry.EnvVar, EnvironmentVariableTarget.User);
         if (current is null) return $"Windows 用户环境变量里还没有 {entry.EnvVar}";
         return current.Trim() == entry.Key ? $"✓ 用户环境变量 {entry.EnvVar} 就是这个 Key" : $"用户环境变量里的 {entry.EnvVar} 是另一个值";
+    }
+
+    void HideKey()
+    {
+        if (!keyRevealed) return;
+        keyRevealed = false;
+        revealTimer.Stop();
+        UpdateKeyText();
     }
 
     void RevealClick(object sender, RoutedEventArgs e)
@@ -377,9 +423,13 @@ public partial class MainWindow : Window
 
     void CopySecret(ApiEntry entry, string text, string what)
     {
-        SecureClipboard.Copy(text, settings.ClipboardSeconds);
+        if (vault is null || !entries.Contains(entry)) return;
+        try { SecureClipboard.Copy(text, settings.ClipboardSeconds); }
+        catch (ExternalException) { ShowToast("无法写入剪贴板，请重试。"); return; }
+        var previous = entry.LastCopied;
         entry.LastCopied = DateTime.Now;
-        Persist();
+        if (!TryPersist(entries.ToList())) entry.LastCopied = previous;
+        if (vault is null) return;
         if (Current == entry) UpdateMeta(entry);
         ShowToast(settings.ClipboardSeconds > 0 ? $"已复制{what}，{settings.ClipboardSeconds} 秒后自动从剪贴板清除" : $"已复制{what}");
     }
@@ -388,7 +438,23 @@ public partial class MainWindow : Window
     void CopyKeyClick(object sender, RoutedEventArgs e) { if (Current is { } x) CopyKey(x); }
     void CopyPowerShellClick(object sender, RoutedEventArgs e) { if (Current is { } x) CopySecret(x, Snippets.PowerShell(x.EnvVar, x.Key), " PowerShell 命令"); }
     void CopyBashClick(object sender, RoutedEventArgs e) { if (Current is { } x) CopySecret(x, Snippets.Bash(x.EnvVar, x.Key), " Bash 命令"); }
-    void CopyDotEnvClick(object sender, RoutedEventArgs e) { if (Current is { } x) CopySecret(x, Snippets.DotEnv(x.EnvVar, x.Key), " .env 行"); }
+    void CopyDotEnvClick(object sender, RoutedEventArgs e)
+    {
+        if (Current is not { } x) return;
+        try { CopySecret(x, Snippets.DotEnv(x.EnvVar, x.Key), " .env 行"); }
+        catch (ArgumentException) { EnvStatus.Text = "可能触发变量展开，无法安全生成 .env 行。"; }
+    }
+
+    void ShellClick(object sender, RoutedEventArgs e)
+    {
+        if (Current is not { } x || vault is null || !EnvActions.IsEnabled) return;
+        if (MessageBox.Show(this, $"为新的 PowerShell 窗口设置 {x.EnvVar}？\n\n仅该终端及其子进程继承此变量。锁定密钥匣不会撤销它，用完请关闭这些进程。",
+            "临时 PowerShell", MessageBoxButton.OKCancel, MessageBoxImage.Information, MessageBoxResult.Cancel) != MessageBoxResult.OK
+            || Current != x || vault is null) return;
+        try { using var shell = Process.Start(Snippets.TemporaryShell(x.EnvVar, x.Key)); }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or ArgumentException)
+        { EnvStatus.Text = "无法启动系统 PowerShell，请检查系统设置和密钥变量名。"; }
+    }
 
     void CopyBaseUrlClick(object sender, RoutedEventArgs e)
     {
@@ -402,7 +468,7 @@ public partial class MainWindow : Window
         if (Current is not { } entry) return;
         var name = entry.EnvVar;
         var value = entry.Key;
-        if (!Snippets.IsValidName(name))
+        if (!EnvScanner.IsSecretName(name) || !Snippets.IsKey(value))
         {
             MessageBox.Show(this, "环境变量名只能包含英文字母、数字和下划线，且不能以数字开头。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Information);
             return;
@@ -412,17 +478,18 @@ public partial class MainWindow : Window
         var message = $"把「{entry.DisplayName}」的 Key 写入 Windows 用户环境变量 {name}？\n\n{note}"
             + "注意：环境变量以明文存在注册表（HKCU\\Environment）里，你这个 Windows 账户下运行的程序都能读到。"
             + "写入后，新打开的终端和程序才会看到它。";
-        if (MessageBox.Show(this, message, "写入用户环境变量", MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK) return;
+        if (MessageBox.Show(this, message, "写入用户环境变量", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK
+            || Current != entry || vault is null) return;
 
         WriteEnvButton.IsEnabled = false;
         try
         {
             await Task.Run(() => Environment.SetEnvironmentVariable(name, value, EnvironmentVariableTarget.User));
-            ShowToast($"已写入用户环境变量 {name}，新开的终端生效");
+            if (Current == entry) ShowToast($"已写入用户环境变量 {name}，新开的终端生效");
         }
         catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or ArgumentException)
         {
-            MessageBox.Show(this, "写入失败：" + ex.Message, "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (Current == entry) EnvStatus.Text = "写入失败，请检查变量及系统权限。";
         }
         finally
         {
@@ -439,15 +506,20 @@ public partial class MainWindow : Window
 
     async void TestClick(object sender, RoutedEventArgs e)
     {
-        if (Current is not { } entry) return;
+        if (vault is null || Current is not { } entry) return;
+        var snapshot = entry.Clone();
+        var target = KeyTester.ConfirmationTarget(snapshot);
+        if (target != null && MessageBox.Show(this, $"此地址为自定义地址，或识别信息不一致。继续会把完整 Key 发给\n\n{target}\n\n确认信任此目标并仅测试这一次？",
+            "核对接收密钥的服务器", MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK) return;
+        if (vault is null || Current != entry) return;
         CancelTest();
-        var cts = testCts = new CancellationTokenSource();
+        using var cts = testCts = new CancellationTokenSource();
         TestButton.IsEnabled = false;
         TestResultText.Text = "正在测试…";
         TestResultText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
         try
         {
-            var result = await KeyTester.TestAsync(entry.Clone(), cts.Token);
+            var result = await KeyTester.TestAsync(snapshot, cts.Token, confirmedOrigin: target);
             if (cts.IsCancellationRequested) return;
             TestResultText.Text = (result.Ok ? "✓ " : "✗ ") + result.Message;
             TestResultText.SetResourceReference(ForegroundProperty, result.Ok ? "SystemFillColorSuccessBrush" : "SystemFillColorCriticalBrush");
@@ -474,10 +546,10 @@ public partial class MainWindow : Window
     void DeleteEntry(ApiEntry entry)
     {
         if (MessageBox.Show(this, $"删除「{entry.DisplayName}」？删除后无法恢复。", "删除 API Key",
-                MessageBoxButton.OKCancel, MessageBoxImage.Warning) != MessageBoxResult.OK || vault is null) return;
+                MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK || vault is null) return;
         int index = Math.Max(0, view.IndexOf(entry));
+        if (!TryPersist(entries.Where(x => x != entry).ToList())) return;
         entries.Remove(entry);
-        Persist();
         RefreshList();
         if (view.Count > 0) EntryList.SelectedIndex = Math.Min(index, view.Count - 1);
         else ShowEmpty();
@@ -495,7 +567,9 @@ public partial class MainWindow : Window
         CancelTest();
         editing = entry;
         draft = entry?.Clone() ?? new ApiEntry();
-        draftPreset = Providers.Find(draft.Provider);
+        HideKey();
+        fill = new DraftFill(draft);
+        SetPassword(draft.Key);
         draft.PropertyChanged += DraftChanged;
         EditView.DataContext = draft;
         EditTitle.Text = entry is null ? "新增 API Key" : "编辑「" + entry.DisplayName + "」";
@@ -504,40 +578,94 @@ public partial class MainWindow : Window
         EmptyView.Visibility = DetailView.Visibility = Visibility.Collapsed;
         EditView.Visibility = Visibility.Visible;
         EditView.ScrollToTop();
-        Dispatcher.BeginInvoke(() => (entry is null ? KeyInput : NameInput).Focus(), DispatcherPriority.Input);
+        Dispatcher.BeginInvoke(() => (entry is null ? (Control)KeyInput : NameInput).Focus(), DispatcherPriority.Input);
     }
 
     void DraftChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (draft is null || e.PropertyName != nameof(ApiEntry.Provider)) return;
-        var preset = Providers.Find(draft.Provider);
-        if (preset == draftPreset) return;
-        // Fill the fields that are empty or still hold the previous provider's defaults.
-        draft.BaseUrl = Swap(draft.BaseUrl, draftPreset?.BaseUrl, preset?.BaseUrl);
-        draft.EnvVar = Swap(draft.EnvVar, draftPreset?.EnvVar, preset?.EnvVar);
-        draft.ConsoleUrl = Swap(draft.ConsoleUrl, draftPreset?.ConsoleUrl, preset?.ConsoleUrl);
-        draftPreset = preset;
-
-        static string Swap(string current, string? oldDefault, string? newDefault) =>
-            current.Trim().Length == 0 || current.Trim() == oldDefault ? newDefault ?? "" : current;
+        if (fill is null) return;
+        fill.Changed(e.PropertyName);
+        UpdateFillHint();
     }
 
-    void KeyInputChanged(object sender, TextChangedEventArgs e)
+    void UpdateFillHint()
     {
-        if (draft is null || draft.Provider.Trim().Length > 0) return;
-        if (Providers.GuessFromKey(KeyInput.Text) is not { } guess) return;
-        draft.Provider = guess.Name;
-        KeyGuessHint.Text = $"根据 Key 的前缀认出是 {guess.Name}，已自动填好服务商和常用地址";
-        KeyGuessHint.Visibility = Visibility.Visible;
+        if (fill is null) return;
+        KeyGuessHint.Text = fill.Hint;
+        KeyGuessHint.Visibility = Shown(fill.Hint.Length > 0);
+        KeyGuessHint.SetResourceReference(ForegroundProperty,
+            fill.Conflict ? "SystemFillColorCriticalBrush" : "AccentTextFillColorPrimaryBrush");
+    }
+
+    void SetPassword(string value)
+    {
+        settingKey = true;
+        try { KeyInput.Password = value; }
+        finally { settingKey = false; }
+    }
+
+    void KeyInputChanged(object sender, RoutedEventArgs e)
+    {
+        if (settingKey || fill is null) return;
+        fill.SetKey(KeyInput.Password);
+        EditError.Visibility = Visibility.Collapsed;
+        UpdateFillHint();
+    }
+
+    void FillFrom(EnvCandidate item)
+    {
+        if (fill is null) return;
+        SetPassword(item.Value);
+        fill.SetKey(item.Value, item.Name);
+        EditError.Visibility = Visibility.Collapsed;
+        UpdateFillHint();
+    }
+
+    void KeyPasting(object sender, DataObjectPastingEventArgs e)
+    {
+        e.CancelCommand(); // PasswordBox must never silently truncate a batch at its first newline.
+        if (vault is null || draft is null) return;
+        var text = e.DataObject.GetData(DataFormats.UnicodeText, autoConvert: false) as string ?? "";
+        var paste = SmartPaste.Parse(text, entries);
+        if (paste.Error == null && paste.Candidates.Count == 1 && paste.Skipped + paste.Repeated == 0)
+        {
+            FillFrom(paste.Candidates[0]);
+            return;
+        }
+        EditError.Text = paste.Error ?? "检测到多条内容。请退出编辑后按 Ctrl+Shift+V 预览批量导入。";
+        EditError.Visibility = Visibility.Visible;
+    }
+
+    void PasteClick(object sender, RoutedEventArgs e)
+    {
+        if (vault is null || draft != null) return;
+        SmartPaste paste;
+        try { paste = SmartPaste.Parse(SecureClipboard.ReadPaste(), entries); }
+        catch (ExternalException) { ShowToast("剪贴板暂时不可用，请重试。"); return; }
+        if (vault is null) return;
+        if (paste.Error != null) { ShowToast(paste.Error); return; }
+        if (paste.Candidates.Count == 1 && paste.Repeated + paste.Skipped == 0)
+        {
+            var item = paste.Candidates[0];
+            if (item.AlreadyStored)
+            {
+                Select(entries.First(x => x.Key.Trim() == item.Value));
+                ShowToast("这个 Key 已保存，已定位到原条目。");
+                return;
+            }
+            BeginEdit(null);
+            FillFrom(item);
+        }
+        else ReviewImport(paste.Candidates, paste);
     }
 
     string? Validate(ApiEntry d)
     {
         var key = d.Key.Trim();
         if (key.Length == 0) return "API Key 不能为空。";
-        if (key.Any(char.IsWhiteSpace)) return "Key 中间有空格或换行，请检查是不是粘贴完整了。";
-        if (d.BaseUrl.Trim().Length > 0 && !IsWebUrl(d.BaseUrl)) return "Base URL 要以 http:// 或 https:// 开头。";
-        if (d.ConsoleUrl.Trim().Length > 0 && !IsWebUrl(d.ConsoleUrl)) return "控制台网址要以 http:// 或 https:// 开头。";
+        if (!Snippets.IsKey(key)) return "Key 须为单行 ASCII 字符，不能含空格，最长 16 KiB。";
+        if (d.BaseUrl.Trim().Length > 0 && !IsWebUrl(d.BaseUrl)) return "请使用 HTTPS Base URL 或本机地址，去掉账号、查询参数和片段。";
+        if (d.ConsoleUrl.Trim().Length > 0 && !IsWebUrl(d.ConsoleUrl)) return "请使用 HTTPS 控制台网址，去掉账号、查询参数和片段。";
         if (d.EnvVar.Trim().Length > 0 && !Snippets.IsValidName(d.EnvVar.Trim())) return "环境变量名只能包含英文字母、数字和下划线，且不能以数字开头。";
         var twin = entries.FirstOrDefault(x => x != editing && x.Key.Trim() == key);
         if (twin is not null) return $"这个 Key 已经保存在「{twin.DisplayName}」里了。";
@@ -556,20 +684,15 @@ public partial class MainWindow : Window
         if (draft.Name.Trim().Length == 0) draft.Name = draft.DisplayName;
 
         bool isNew = editing is null;
-        ApiEntry saved;
-        if (editing is null)
-        {
-            saved = new ApiEntry();
-            saved.CopyFrom(draft);
-            entries.Add(saved);
-        }
-        else
-        {
-            editing.CopyFrom(draft);
-            editing.Updated = DateTime.Now;
-            saved = editing;
-        }
-        Persist();
+        var saved = draft.Clone();
+        saved.Updated = DateTime.Now;
+        var next = entries.ToList();
+        var index = editing is null ? -1 : next.IndexOf(editing);
+        if (index < 0) next.Add(saved);
+        else next[index] = saved;
+        if (!TryPersist(next)) return;
+        if (index < 0) entries.Add(saved);
+        else entries[index] = saved;
         EndEdit();
         RefreshList();
         Select(saved);
@@ -587,6 +710,9 @@ public partial class MainWindow : Window
     {
         if (draft is not null) draft.PropertyChanged -= DraftChanged;
         draft = null;
+        fill = null;
+        SetPassword("");
+        KeyGuessHint.Text = EditError.Text = "";
         editing = null;
         EditView.DataContext = null;
         EditView.Visibility = Visibility.Collapsed;
@@ -594,18 +720,23 @@ public partial class MainWindow : Window
     }
 
     void SetListEnabled(bool enabled) =>
-        EntryList.IsEnabled = SearchBox.IsEnabled = AddButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
+        EntryList.IsEnabled = SearchBox.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
 
     // ───────────────────────── dialogs ─────────────────────────
 
     void ImportClick(object sender, RoutedEventArgs e)
     {
         if (vault is null) return;
-        var dialog = new ImportWindow(EnvScanner.Scan(entries)) { Owner = this };
+        ReviewImport(EnvScanner.Scan(entries));
+    }
+
+    void ReviewImport(List<EnvCandidate> candidates, SmartPaste? paste = null)
+    {
+        var dialog = new ImportWindow(candidates, paste) { Owner = this };
         if (dialog.ShowDialog() != true || vault is null || dialog.Selected.Count == 0) return;
         var added = dialog.Selected.Select(EnvScanner.ToEntry).ToList();
+        if (!TryPersist([.. entries, .. added])) return;
         foreach (var entry in added) entries.Add(entry);
-        Persist();
         RefreshList();
         Select(added[0]);
         ShowToast($"已导入 {added.Count} 个 Key");

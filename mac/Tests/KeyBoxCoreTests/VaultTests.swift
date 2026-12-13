@@ -99,8 +99,44 @@ final class VaultTests: XCTestCase {
         try v.changePassword("a brand new secret")
         XCTAssertEqual(try Vault.open(at: file, password: "a brand new secret").data.entries.count, 1)
         XCTAssertThrowsError(try Vault.open(at: file, password: "correct horse 电池"))
+        let backup = file.appendingPathExtension("bak")
+        XCTAssertThrowsError(try Vault.open(at: backup, password: "correct horse 电池"))
+        XCTAssertEqual(try Vault.open(at: backup, password: "a brand new secret").data.entries.count, 1)
         let header = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
         XCTAssertEqual((header["kdf"] as? [String: Any])?["iterations"] as? Int, Vault.defaultIterations)
+    }
+
+    func testUntrustedHeaderLimits() throws {
+        XCTAssertThrowsError(try Vault.create(at: file, password: "example", iterations: Int.max))
+        _ = try makeVault()
+        for field in ["iterations", "salt", "nonce"] {
+            let bad = try mutateHeader { json in
+                var kdf = json["kdf"] as! [String: Any]
+                switch field {
+                case "iterations": kdf["iterations"] = 5_000_001
+                case "salt": kdf["salt"] = "AQ=="
+                default: json["nonce"] = "AQ=="
+                }
+                json["kdf"] = kdf
+            }
+            XCTAssertThrowsError(try Vault.open(at: bad, password: "example")) {
+                guard case .corrupt? = $0 as? VaultError else { return XCTFail("bad header must be refused before deriving") }
+            }
+        }
+        XCTAssertThrowsError(try Vault.open(at: file, key: Data(count: 16)))
+    }
+
+    func testOversizeVaultAndFailedRekey() throws {
+        let v = try makeVault()
+        let original = try Data(contentsOf: file)
+        v.data.entries[0].notes = String(repeating: "a", count: Vault.maxFileSize * 3 / 4)
+        XCTAssertThrowsError(try v.save())
+        XCTAssertThrowsError(try v.changePassword("other password"))
+        XCTAssertTrue(v.checkPassword("correct horse 电池"))
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        let large = dir.appendingPathComponent("large.json")
+        try Data(count: Vault.maxFileSize + 1).write(to: large)
+        XCTAssertThrowsError(try Vault.open(at: large, password: "example"))
     }
 
     func testOpenWithExportedKey() throws {

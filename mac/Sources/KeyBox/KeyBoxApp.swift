@@ -12,6 +12,7 @@ struct KeyBoxApp: App {
             RootView()
                 .environmentObject(model)
                 .onAppear { delegate.attach(model) }
+                .onDisappear { model.lock() }
         }
         .defaultSize(width: 1060, height: 700)
         .commands { KeyBoxCommands(model: model) }
@@ -34,6 +35,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        model?.revealed = false
+    }
 
     func applicationWillTerminate(_ notification: Notification) {
         SecureClipboard.clearIfOurs()
@@ -78,6 +83,9 @@ struct KeyBoxCommands: Commands {
             Button("从环境变量导入…") { model.openImport() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(!model.isUnlocked || model.draft != nil)
+            Button("粘贴导入…") { model.openPaste() }
+                .keyboardShortcut("v", modifiers: [.command, .shift])
+                .disabled(!model.isUnlocked || model.draft != nil || model.importRequest != nil)
         }
         CommandMenu("密钥") {
             Button("复制 API Key") { if let e = model.selected { model.copyKey(e) } }

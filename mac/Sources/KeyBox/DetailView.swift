@@ -1,11 +1,14 @@
 import KeyBoxCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct DetailView: View {
     @EnvironmentObject var model: VaultModel
     let entry: ApiEntry
     @State private var confirmDelete = false
     @State private var confirmZshrc = false
+    @State private var confirmTest = false
+    @State private var pendingOrigin: String?
 
     var body: some View {
         ScrollView {
@@ -16,14 +19,14 @@ struct DetailView: View {
                     HStack(spacing: 10) {
                         Text(model.revealed ? entry.key : entry.maskedKey)
                             .font(.system(size: 14, design: .monospaced))
-                            .textSelection(.enabled)
+                            .privacySensitive()
                             .frame(maxWidth: .infinity, alignment: .leading)
                         Button { model.toggleReveal() } label: {
                             Image(systemName: model.revealed ? "eye.slash" : "eye")
                         }
                         .help(model.revealed ? "隐藏" : "显示 30 秒")
                         Button { model.copyKey(entry) } label: { Label("复制", systemImage: "doc.on.doc") }
-                            .buttonStyle(.borderedProminent)
+                            .modifier(VaultAction())
                             .help("复制 Key（⇧⌘C）")
                     }
                 }
@@ -45,8 +48,8 @@ struct DetailView: View {
                             Button { model.copyExport(entry) } label: { Label("复制 export 行", systemImage: "terminal") }
                             Button { model.copyDotEnv(entry) } label: { Label("复制 .env 行", systemImage: "doc.plaintext") }
                             Button { confirmZshrc = true } label: { Label("写入 ~/.zshrc", systemImage: "square.and.pencil") }
-                                .disabled(!Snippets.isValidName(entry.envVar))
                         }
+                        .disabled(!EnvScanner.isSecretName(entry.envVar) || !Snippets.isKey(entry.key))
                         .padding(.top, 4)
                         Text(model.zshrcStatus(entry)).font(.caption).foregroundStyle(.secondary)
                     }
@@ -66,13 +69,24 @@ struct DetailView: View {
 
                 Card("连接测试") {
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Button { model.test(entry) } label: { Label("测试这个 Key", systemImage: "bolt") }
+                        Button {
+                            if let origin = KeyTester.confirmationTarget(entry) {
+                                pendingOrigin = origin
+                                confirmTest = true
+                            } else {
+                                model.test(entry)
+                            }
+                        } label: { Label("测试这个 Key", systemImage: "bolt") }
                             .disabled(!KeyTester.canTest(entry) || model.testing)
                         if model.testing { ProgressView().controlSize(.small) }
                         testText
                     }
-                    Text("只在你点击时，向服务商发一次只读请求（列出模型 / 查询账号），不会产生费用。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if KeyTester.canTest(entry) {
+                        let target = entry.baseUrl.isEmpty ? (Providers.find(entry.provider)?.baseUrl ?? "") : entry.baseUrl
+                        let action = entry.provider == "DeepSeek" ? "点击后发送 Key 并查询余额" : "点击后发送 Key"
+                        Text(verbatim: action + "  ·  " + target)
+                            .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                 }
 
                 Text(meta).font(.caption).foregroundStyle(.tertiary).padding(.leading, 4)
@@ -86,6 +100,15 @@ struct DetailView: View {
             Button("删除", role: .destructive) { model.delete(entry) }
         } message: {
             Text("删除后无法恢复。")
+        }
+        .alert("确认接收 Key 的地址", isPresented: $confirmTest) {
+            Button("取消", role: .cancel) { pendingOrigin = nil }
+            Button("发送并测试", role: .destructive) {
+                if let origin = pendingOrigin { model.test(entry, confirmedOrigin: origin) }
+                pendingOrigin = nil
+            }
+        } message: {
+            Text(verbatim: "这是自定义地址，或识别信息与预设不一致。目标会收到完整 Key，请确认可信。\n\n" + (pendingOrigin ?? ""))
         }
         .alert("写入 ~/.zshrc？", isPresented: $confirmZshrc) {
             Button("写入") { model.writeToZshrc(entry) }
@@ -116,7 +139,7 @@ struct DetailView: View {
             Text((r.ok ? "✓ " : "✗ ") + r.message).foregroundColor(r.ok ? .green : .red)
                 .fixedSize(horizontal: false, vertical: true)
         } else if !KeyTester.canTest(entry) {
-            Text("这个服务商没有内置测试；填上 OpenAI 兼容的 Base URL 就能测。").foregroundStyle(.secondary)
+            Text(KeyTester.unavailableReason(entry) ?? "暂不支持连接测试。").foregroundStyle(.secondary)
         }
     }
 
@@ -135,6 +158,10 @@ struct EditView: View {
 
     enum Focus { case key, name }
 
+    private func field(_ path: KeyPath<ApiEntry, String>, _ changed: DraftFill.Field) -> Binding<String> {
+        Binding(get: { draft[keyPath: path] }, set: { model.draftChanged(changed, value: $0) })
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
@@ -146,7 +173,7 @@ struct EditView: View {
                     Button("取消") { model.cancelEdit() }
                         .keyboardShortcut(.cancelAction)
                     Button { model.saveDraft() } label: { Label("保存", systemImage: "checkmark") }
-                        .buttonStyle(.borderedProminent)
+                        .modifier(VaultAction())
                         .keyboardShortcut("s")
                         .help("保存（⌘S）")
                 }
@@ -155,32 +182,38 @@ struct EditView: View {
                 }
 
                 Field("API Key（必填）") {
-                    TextField("", text: $draft.key)
-                        .font(monoFont)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($focus, equals: .key)
+                    HStack {
+                        SecureField("Key、变量赋值或请求头", text: field(\.key, .key))
+                            .font(monoFont)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($focus, equals: .key)
+                            .privacySensitive()
+                            .onPasteCommand(of: [UTType.plainText]) { _ in model.pasteKey() }
+                        Button { model.pasteKey() } label: { Label("粘贴识别", systemImage: "doc.on.clipboard") }
+                            .help("读取剪贴板里的一个 Key。多项内容请使用「粘贴导入」。")
+                    }
                 }
                 if let hint = model.keyGuessHint {
-                    Text(hint).font(.caption).foregroundColor(.accentColor).padding(.top, 5)
+                    Text(hint).font(.caption).foregroundColor(model.draftConflict ? .red : .accentColor).padding(.top, 5)
                 }
 
                 HStack(alignment: .top, spacing: 16) {
-                    Field("服务商") { ProviderField(text: $draft.provider) }
+                    Field("服务商") { ProviderField(text: field(\.provider, .provider)) }
                     Field("名称（如「DeepSeek 主账号」）") {
-                        TextField("", text: $draft.name).textFieldStyle(.roundedBorder).focused($focus, equals: .name)
+                        TextField("", text: field(\.name, .name)).textFieldStyle(.roundedBorder).focused($focus, equals: .name)
                     }
                 }
 
                 Field("Base URL（可选）") {
-                    TextField("", text: $draft.baseUrl).font(monoFont).textFieldStyle(.roundedBorder)
+                    TextField("", text: field(\.baseUrl, .baseUrl)).font(monoFont).textFieldStyle(.roundedBorder)
                 }
 
                 HStack(alignment: .top, spacing: 16) {
                     Field("环境变量名（可选）") {
-                        TextField("", text: $draft.envVar).font(monoFont).textFieldStyle(.roundedBorder)
+                        TextField("", text: field(\.envVar, .envVar)).font(monoFont).textFieldStyle(.roundedBorder)
                     }
                     Field("控制台网址（可选）") {
-                        TextField("", text: $draft.consoleUrl).textFieldStyle(.roundedBorder)
+                        TextField("", text: field(\.consoleUrl, .consoleUrl)).textFieldStyle(.roundedBorder)
                     }
                 }
 
@@ -199,8 +232,6 @@ struct EditView: View {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
-        .onChange(of: draft.key) { _ in model.draftKeyChanged() }
-        .onChange(of: draft.provider) { _ in model.draftProviderChanged() }
         .onAppear { focus = model.editingID == nil ? .key : .name }
     }
 }

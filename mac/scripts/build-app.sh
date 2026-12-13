@@ -16,6 +16,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/zh-Hans.lproj"
 cp "$BIN_DIR/KeyBox" "$APP/Contents/MacOS/KeyBox"
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 iconutil -c icns Resources/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
+cp Resources/AppIcon.iconset/icon_128x128@2x.png "$APP/Contents/Resources/VaultIcon.png"
 
 # Ad-hoc signature: required for Apple silicon. Not notarized, so the first launch needs
 # System Settings > Privacy & Security > "Open Anyway" (or: xattr -dr com.apple.quarantine <app>).

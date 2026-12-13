@@ -29,7 +29,7 @@ struct SettingsView: View {
                     Text("2 分钟").tag(120)
                     Text("不清除").tag(0)
                 }
-                Text("复制的 Key 会标记为「隐藏内容」，剪贴板管理工具不会显示或记录它。屏幕锁定、电脑睡眠时密钥匣也会一起锁上。")
+                Text("复制的 Key 会标记为临时、隐藏内容，部分剪贴板工具仍可能记录。锁屏、睡眠或切换用户时会自动锁定。")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("用 \(model.biometryName) 解锁（不用输入主密码）", isOn: Binding(
                     get: { model.settings.quickUnlock },
@@ -64,7 +64,7 @@ struct SettingsView: View {
 
             Section("数据") {
                 Text(model.paths.dir.path).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                Text("vault.json 和 Windows 版密钥匣的格式完全一样：复制过去，用同一个主密码就能打开。vault.json.bak 是上一次保存前的版本。")
+                Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 保留上一版，改主密码时会同步更新备份。")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([model.paths.vault]) }
             }
@@ -74,11 +74,14 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onChange(of: model.isUnlocked) { unlocked in
+            if !unlocked { current = ""; newPassword = ""; again = ""; status = nil; quickUnlockError = nil }
+        }
         .frame(width: 540, height: 640)
     }
 
     private var about: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
-        return "密钥匣 KeyBox \(version)\n加密：AES-256-GCM，密钥由主密码经 PBKDF2-HMAC-SHA256（\(Vault.defaultIterations) 次迭代）派生。\n所有数据只存在这台 Mac 上；只有点「测试这个 Key」时才会联网，而且只连那个服务商。"
+        return "密钥匣 KeyBox \(version)\n加密：AES-256-GCM，密钥由主密码经 PBKDF2-HMAC-SHA256（\(Vault.defaultIterations) 次迭代）派生。\n密钥库保存在本机。点击测试时会向目标地址发送 Key。请核对地址和服务商。"
     }
 }

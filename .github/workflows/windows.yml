@@ -1,0 +1,37 @@
+name: windows
+
+on:
+  push:
+    branches: [main, "feature/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: "10.0.x"
+      - name: Verify catalog parity
+        run: python tools/sync-providers.py --check
+      - name: Core tests and single-file build
+        run: ./build.ps1
+      - name: Desktop smoke tests with a throwaway vault
+        run: dotnet run --project tests/KeyBox.UiSmoke -c Release -- dist/KeyBox.exe shots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KeyBox-windows
+          path: dist/KeyBox.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots
+          path: shots

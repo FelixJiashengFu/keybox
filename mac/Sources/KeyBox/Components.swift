@@ -11,13 +11,77 @@ extension Color {
 
 let monoFont = Font.system(.body, design: .monospaced)
 
+/// Keep glass on actions and floating feedback. Key values stay on a solid, readable surface.
+struct VaultAction: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !opaque {
+            content.buttonStyle(.glassProminent)
+        } else {
+            content.buttonStyle(.borderedProminent)
+        }
+        #else
+        content.buttonStyle(.borderedProminent)
+        #endif
+    }
+}
+
+struct VaultSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    var radius: CGFloat = 24
+    var floating = false
+
+    @ViewBuilder func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        if opaque {
+            content.background(Color(nsColor: .controlBackgroundColor), in: shape)
+                .overlay(shape.strokeBorder(Color(nsColor: .separatorColor)))
+        } else {
+            #if compiler(>=6.2)
+            if #available(macOS 26.0, *), floating {
+                content.glassEffect(.regular, in: shape)
+            } else {
+                content.background(.regularMaterial, in: shape)
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.32)))
+            }
+            #else
+            content.background(.regularMaterial, in: shape)
+                .overlay(shape.strokeBorder(Color.white.opacity(0.32)))
+            #endif
+        }
+    }
+}
+
+struct VaultBackdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        ZStack {
+            Color(nsColor: .windowBackgroundColor)
+            if !opaque {
+                RadialGradient(colors: [.cyan.opacity(scheme == .dark ? 0.23 : 0.30), .clear],
+                               center: .topLeading, startRadius: 0, endRadius: 700)
+                RadialGradient(colors: [.indigo.opacity(0.24), .clear],
+                               center: .bottomTrailing, startRadius: 0, endRadius: 760)
+                RadialGradient(colors: [.mint.opacity(0.12), .clear],
+                               center: .bottomLeading, startRadius: 0, endRadius: 480)
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
 struct Avatar: View {
     let entry: ApiEntry
     var size: CGFloat = 30
 
     var body: some View {
         Circle()
-            .fill(Color(hex: entry.color))
+            .fill(Color(hex: entry.color).gradient)
             .overlay(Text(entry.initial).font(.system(size: size * 0.44, weight: .semibold)).foregroundColor(.white))
             .frame(width: size, height: size)
     }
@@ -35,14 +99,14 @@ struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             content
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.55)))
     }
 }
 
@@ -71,14 +135,13 @@ struct ToastView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+            Image(systemName: "info.circle.fill").foregroundColor(.accentColor)
             Text(text)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor)))
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 3)
+        .modifier(VaultSurface(radius: 22, floating: true))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
     }
 }
 

@@ -2,25 +2,41 @@ name: mac
 
 on:
   push:
-    branches: [main]
-    paths: ["mac/**", "tests/fixtures/**", ".github/workflows/mac.yml"]
+    branches: [main, "feature/**"]
   workflow_dispatch:
+    inputs:
+      runner:
+        description: "Test the system glass UI or the compatibility appearance"
+        type: choice
+        options: [macos-26, macos-26-intel, macos-15]
+        default: macos-26
+
+permissions:
+  contents: read
 
 jobs:
   build:
-    runs-on: macos-15
+    name: macOS (${{ inputs.runner || 'macos-15' }})
+    runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 40
     defaults:
       run:
         working-directory: mac
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Use the Liquid Glass SDK on macOS 15
+        if: ${{ !inputs.runner || inputs.runner == 'macos-15' }}
+        run: echo 'DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer' >> "$GITHUB_ENV"
 
       - name: Toolchain
         run: |
           sw_vers
           xcodebuild -version
           swift --version
+          python3 ../tools/sync-providers.py --check
 
       - name: Temporary keychain for the keychain tests
         run: |

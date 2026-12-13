@@ -1,13 +1,26 @@
+import Darwin
 import Foundation
 
 public struct EnvCandidate: Identifiable, Hashable {
-    public var id: String { name + "@" + source }
+    public let id = UUID()
     public let name: String
     public let value: String
     /// Where it was found: a shell file such as ".zshrc", or "当前环境".
     public let source: String
     public let guess: ProviderPreset?
     public let alreadyStored: Bool
+    public let conflict: Bool
+
+    init(name: String, value: String, source: String, storedKeys: Set<String>) {
+        self.name = name
+        self.value = value
+        self.source = source
+        let byName = Providers.guess(fromEnvVar: name)
+        let byKey = Providers.guess(fromKey: value)
+        conflict = byName != nil && byKey != nil && byName != byKey
+        guess = conflict ? nil : byName ?? byKey
+        alreadyStored = storedKeys.contains(value)
+    }
 }
 
 /// Finds key-looking variables in the user's shell startup files (~/.zshrc and friends) and in the
@@ -17,10 +30,15 @@ public enum EnvScanner {
     public static let shellFiles = [".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"]
 
     static let secretName = try! NSRegularExpression(
-        pattern: "(API[_-]?KEY|ACCESS[_-]?KEY|_KEY$|^KEY_|TOKEN|SECRET|_PAT$)", options: [.caseInsensitive])
+        pattern: "(?:^|_)(?:API_?KEY|ACCESS_?KEY|KEY|TOKEN|SECRET|PAT|API_?TOKEN|AUTH_?TOKEN)(?:_[0-9]+)?$", options: [.caseInsensitive])
 
     public static func looksLikeSecret(_ name: String) -> Bool {
         secretName.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+            || Providers.all.contains { !$0.envVar.isEmpty && $0.envVar.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    public static func isSecretName(_ name: String) -> Bool {
+        Snippets.isValidName(name) && looksLikeSecret(name)
     }
 
     /// `export NAME=value` / `NAME=value` lines with literal values. Values that need the shell to
@@ -99,10 +117,8 @@ public enum EnvScanner {
         var result: [EnvCandidate] = []
         for r in raw {
             let value = r.value.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard value.count >= 8, looksLikeSecret(r.name), seen.insert(r.name + "=" + value).inserted else { continue }
-            result.append(EnvCandidate(name: r.name, value: value, source: r.source,
-                                       guess: Providers.guess(fromEnvVar: r.name) ?? Providers.guess(fromKey: value),
-                                       alreadyStored: storedKeys.contains(value)))
+            guard value.count >= 8, isSecretName(r.name), Snippets.isKey(value), seen.insert(value).inserted else { continue }
+            result.append(EnvCandidate(name: r.name, value: value, source: r.source, storedKeys: storedKeys))
         }
         return result.sorted {
             $0.alreadyStored != $1.alreadyStored ? !$0.alreadyStored
@@ -111,9 +127,9 @@ public enum EnvScanner {
     }
 
     public static func toEntry(_ c: EnvCandidate) -> ApiEntry {
-        ApiEntry(name: c.guess?.name ?? c.name, provider: c.guess?.name ?? "", key: c.value,
-                 baseUrl: c.guess?.baseUrl ?? "", envVar: c.name, consoleUrl: c.guess?.consoleUrl ?? "",
-                 notes: "从 \(c.source) 里的 \(c.name) 导入")
+        ApiEntry(name: c.guess?.name ?? (c.name.isEmpty ? "未命名" : c.name), provider: c.guess?.name ?? "", key: c.value,
+                 baseUrl: c.guess?.baseUrl ?? "", envVar: c.name.isEmpty ? c.guess?.envVar ?? "" : c.name,
+                 consoleUrl: c.guess?.consoleUrl ?? "", notes: c.source == "剪贴板" ? "" : "从 \(c.source) 里的 \(c.name) 导入")
     }
 }
 
@@ -127,12 +143,22 @@ public enum ShellProfile {
         return EnvScanner.parseAssignments(text).last { $0.name == name }?.value
     }
 
-    /// Replaces existing `export NAME=`/`NAME=` lines, or appends one. Follows a symlinked dotfile,
-    /// keeps the file's permissions, and leaves the previous version next to it as <file>.keybox.bak.
+    /// A symlinked profile must resolve inside the same home directory. Keep both plaintext
+    /// files private from the start, including the short interval before the final rename.
     public static func set(_ name: String, to value: String, in file: URL) throws {
-        let target = file.resolvingSymlinksInPath()
+        guard EnvScanner.isSecretName(name), Snippets.isKey(value) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let home = file.deletingLastPathComponent().resolvingSymlinksInPath()
+        let target = home.appendingPathComponent(file.lastPathComponent).resolvingSymlinksInPath()
+        guard target.path.hasPrefix(home.path + "/") else { throw CocoaError(.fileWriteNoPermission) }
         let fm = FileManager.default
-        let old = (try? String(contentsOf: target, encoding: .utf8)) ?? ""
+        let exists = fm.fileExists(atPath: target.path)
+        if exists {
+            let attrs = try fm.attributesOfItem(atPath: target.path)
+            guard (attrs[.type] as? FileAttributeType) == .typeRegular,
+                  (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid()
+            else { throw CocoaError(.fileWriteNoPermission) }
+        }
+        let old = exists ? try String(contentsOf: target, encoding: .utf8) : ""
         let line = Snippets.bash(name, value)
         var lines = old.components(separatedBy: "\n")
         var replaced = false
@@ -148,14 +174,19 @@ public enum ShellProfile {
             if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
             text += "\n# added by KeyBox\n" + line + "\n"
         }
-        let permissions = (try? fm.attributesOfItem(atPath: target.path))?[.posixPermissions]
-        if fm.fileExists(atPath: target.path) {
-            let backup = target.appendingPathExtension("keybox.bak")
-            try? fm.removeItem(at: backup)
-            try fm.copyItem(at: target, to: backup)
-        }
-        try text.write(to: target, atomically: true, encoding: .utf8)
-        if let permissions { try? fm.setAttributes([.posixPermissions: permissions], ofItemAtPath: target.path) }
+        if exists { try writePrivate(old, to: target.appendingPathExtension("keybox.bak")) }
+        try writePrivate(text, to: target)
+    }
+
+    private static func writePrivate(_ text: String, to url: URL) throws {
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".keybox-\(UUID().uuidString).tmp")
+        let fd = Darwin.open(temp.path, O_CREAT | O_EXCL | O_WRONLY, mode_t(0o600))
+        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close(); Darwin.unlink(temp.path) }
+        try file.write(contentsOf: Data(text.utf8))
+        try file.synchronize()
+        guard Darwin.rename(temp.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
     }
 
     static func isAssignment(_ line: String, of name: String) -> Bool {

@@ -94,6 +94,9 @@ try
     Throws<InvalidOperationException>("Save after Close is refused", reopened.Save);
 
     Console.WriteLine("Providers");
+    CatalogChecks.Run(Check);
+    SmartFillChecks.Run(Check);
+    VaultGuardChecks.Run(Check, tmp);
     Check("sk-ant- → Anthropic", Providers.GuessFromKey("sk-ant-api03-xyz")?.Name == "Anthropic");
     Check("sk-or- → OpenRouter", Providers.GuessFromKey("sk-or-v1-abc")?.Name == "OpenRouter");
     Check("sk-proj- → OpenAI", Providers.GuessFromKey("sk-proj-abc")?.Name == "OpenAI");
@@ -139,15 +142,53 @@ try
 
     Console.WriteLine("Key tester (local mock server)");
     using var server = new MockServer();
-    var ok = await KeyTester.TestAsync(new ApiEntry { Provider = "我的中转", BaseUrl = server.Url + "v1", Key = "good-key" });
+    var target = server.Url.TrimEnd('/');
+    ApiEntry Relay(string path = "v1", string key = "good-key", string provider = "我的中转") =>
+        new() { Provider = provider, BaseUrl = server.Url + path, Key = key };
+    Check("no additional approval for official preset", KeyTester.ConfirmationTarget(new ApiEntry { Provider = "OpenAI", Key = "sk-proj-test" }) is null);
+    Check("prefix conflict requires confirmation", KeyTester.ConfirmationTarget(new ApiEntry { Provider = "OpenAI", Key = "sk-ant-test" }) == "https://api.openai.com");
+    Check("variable conflict requires confirmation", KeyTester.ConfirmationTarget(new ApiEntry { Provider = "OpenAI", Key = "test", EnvVar = "GITHUB_TOKEN" }) == "https://api.openai.com");
+    Check("changed preset path requires confirmation", KeyTester.ConfirmationTarget(new ApiEntry { Provider = "OpenAI", Key = "test", BaseUrl = "https://api.openai.com/relay" }) == "https://api.openai.com");
+    Check("custom origin includes port, excludes path", KeyTester.ConfirmationTarget(Relay()) == target);
+    Check("default port normalized", KeyTester.ConfirmationTarget(new ApiEntry { Key = "test", BaseUrl = "https://RELAY.test:443/v1" }) == "https://relay.test");
+    Check("loopback allowed", new[] { "http://localhost", "http://127.0.0.1:5000", "http://[::1]" }
+        .All(url => KeyTester.CanTest(new ApiEntry { Key = "test", BaseUrl = url })));
+    Check("rejects non-local HTTP, userinfo, queries, ambiguous hosts and paths", new[]
+    {
+        "http://relay.test", "http://localhost.relay.test", "http://127.1", "http://2130706433",
+        "https://u:p@relay.test", "https://relay.test?key=x", "https://relay.test/#f", "https://relay.test:0",
+        "https://relay.test/a/../v1", "https://relay.test/%2e%2e", "https://relay.test\\v1", "https://relay.test\n",
+        "file:///no", "data:text/plain", "https://"
+    }.All(url => !KeyTester.CanTest(new ApiEntry { Key = "test", BaseUrl = url })));
+    Check("invalid header values blocked", new[] { "x\r\nInjected: 1", "two words", "a\0b", "a\tb", "密钥", new string('a', 16385) }
+        .All(key => !KeyTester.CanTest(Relay(key: key))));
+    var denied = await KeyTester.TestAsync(Relay());
+    var stale = await KeyTester.TestAsync(Relay(), confirmedOrigin: "https://other.test");
+    Check("missing or stale approval sends no request", !denied.Ok && !stale.Ok && server.LastHeaders is null);
+    try
+    {
+        await KeyTester.TestAsync(Relay(), new CancellationToken(true), target);
+        Check("cancelled request is not sent", false);
+    }
+    catch (OperationCanceledException) { Check("cancelled request is not sent", server.LastHeaders is null); }
+    var ok = await KeyTester.TestAsync(Relay(), confirmedOrigin: target);
     Check("OpenAI-compatible success counts models: " + ok.Message, ok.Ok && ok.Message.Contains("可用模型 3 个"));
-    var bad = await KeyTester.TestAsync(new ApiEntry { Provider = "我的中转", BaseUrl = server.Url + "v1", Key = "bad-key" });
-    Check("401 is reported as rejected: " + bad.Message, !bad.Ok && bad.Message.Contains("401") && bad.Message.Contains("invalid key"));
-    var ds = await KeyTester.TestAsync(new ApiEntry { Provider = "DeepSeek", BaseUrl = server.Url.TrimEnd('/'), Key = "good-key" });
+    var bad = await KeyTester.TestAsync(Relay(key: "bad-key"), confirmedOrigin: target);
+    Check("401 doesn't echo body", !bad.Ok && bad.Message.Contains("401") && !bad.Message.Contains("bad-key"));
+    Check("no cookies or cached responses", server.LastHeaders?["Cookie"] is null && server.LastHeaders?["Cache-Control"]?.Contains("no-store") == true);
+    var ds = await KeyTester.TestAsync(Relay("", provider: "DeepSeek"), confirmedOrigin: target);
     Check("DeepSeek adds balance: " + ds.Message, ds.Ok && ds.Message.Contains("余额 ¥110.00"));
-    var claude = await KeyTester.TestAsync(new ApiEntry { Provider = "Anthropic", BaseUrl = server.Url.TrimEnd('/'), Key = "good-key" });
+    var claude = await KeyTester.TestAsync(Relay("", provider: "Anthropic"), confirmedOrigin: target);
     Check("Anthropic uses x-api-key: " + claude.Message, claude.Ok && server.LastHeaders?["x-api-key"] == "good-key" && server.LastHeaders?["anthropic-version"] is not null);
     Check("no base URL, unknown provider → not testable", !KeyTester.CanTest(new ApiEntry { Provider = "某云", Key = "k" }));
+    var redirected = await KeyTester.TestAsync(Relay("redirect", provider: "Anthropic"), confirmedOrigin: target);
+    Check("credentialed redirects blocked", !redirected.Ok && redirected.Message.Contains("302") && !server.Followed);
+    var limited = await KeyTester.TestAsync(Relay("limited"), confirmedOrigin: target);
+    Check("429 cannot prove validity", !limited.Ok && limited.Message.Contains("429") && !limited.Message.Contains("good-key"));
+    var malformed = await KeyTester.TestAsync(Relay("malformed"), confirmedOrigin: target);
+    Check("unexpected 200 fails without echo", !malformed.Ok && !malformed.Message.Contains("good-key"));
+    var large = await KeyTester.TestAsync(Relay("large"), confirmedOrigin: target);
+    Check("response size limited", !large.Ok && large.Message.Contains("过大"));
 
     Console.WriteLine("Cross-platform vault files (tests/fixtures)");
     var win = Fixtures.Check("windows-vault.json", "windows-expect.json");
@@ -171,6 +212,7 @@ sealed class MockServer : IDisposable
     readonly HttpListener listener = new();
     public string Url { get; }
     public System.Collections.Specialized.NameValueCollection? LastHeaders { get; private set; }
+    public bool Followed { get; private set; }
 
     public MockServer()
     {
@@ -192,13 +234,20 @@ sealed class MockServer : IDisposable
             var good = auth == "Bearer good-key" || ctx.Request.Headers["x-api-key"] == "good-key";
             var path = ctx.Request.Url!.AbsolutePath;
             string body;
-            if (!good) { ctx.Response.StatusCode = 401; body = """{"error":{"message":"invalid key"}}"""; }
+            if (path == "/followed") Followed = true;
+            if (!good) { ctx.Response.StatusCode = 401; body = """{"error":{"message":"invalid key: bad-key"}}"""; }
+            else if (path.StartsWith("/redirect/")) { ctx.Response.Redirect(Url + "followed"); body = ""; }
+            else if (path.StartsWith("/limited/")) { ctx.Response.StatusCode = 429; body = "good-key"; }
+            else if (path.StartsWith("/malformed/")) body = """{"error":"good-key"}""";
+            else if (path.StartsWith("/large/")) body = new string(' ', 2 * 1024 * 1024) + """{"data":[]}""";
             else if (path.EndsWith("/user/balance")) body = """{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}""";
             else body = """{"object":"list","data":[{"id":"a"},{"id":"b"},{"id":"c"}]}""";
             var bytes = Encoding.UTF8.GetBytes(body);
             ctx.Response.ContentType = "application/json";
-            await ctx.Response.OutputStream.WriteAsync(bytes);
-            ctx.Response.Close();
+            ctx.Response.Headers.Add("Set-Cookie", "mock=1; Path=/");
+            ctx.Response.ContentLength64 = bytes.Length;
+            try { await ctx.Response.OutputStream.WriteAsync(bytes); ctx.Response.Close(); }
+            catch (HttpListenerException) when (path.StartsWith("/large/")) { } // client stopped early
         }
     }
 

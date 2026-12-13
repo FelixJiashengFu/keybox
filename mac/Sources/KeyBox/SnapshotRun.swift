@@ -9,6 +9,7 @@ import KeyBoxCore
 enum SnapshotRun {
     static func start(model: VaultModel, outputDir: URL) {
         setvbuf(stdout, nil, _IOLBF, 0)
+        print("KeyBox window attached")
         Task { @MainActor in
             let runner = Runner(model: model, dir: outputDir)
             let code = await runner.run()
@@ -56,15 +57,24 @@ private final class Runner {
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name + ".png"))
         }
+        #if arch(arm64)
+        // The in-process snapshot above is sufficient on Intel machines.
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l", String(w.windowNumber), dir.appendingPathComponent(name + "-sc.png").path]
-        try? p.run()
-        p.waitUntilExit()
+        do { try p.run() } catch { return }
+        for _ in 0..<20 where p.isRunning { await pause(0.1) }
+        if p.isRunning { p.terminate() }
+        #endif
     }
 
     func run() async -> Int32 {
         let fm = FileManager.default
+        guard DataPaths.argument("--data", in: CommandLine.arguments) != nil,
+              (try? fm.contentsOfDirectory(atPath: model.paths.dir.path).isEmpty) == true else {
+            print("UI snapshots require an empty --data folder.")
+            return 1
+        }
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         model.homeDir = model.paths.dir.appendingPathComponent("home")
         try? fm.createDirectory(at: model.homeDir, withIntermediateDirectories: true)
@@ -84,8 +94,7 @@ private final class Runner {
         await shot("02-empty")
 
         model.beginAdd()
-        model.draft?.key = claudeKey
-        model.draftKeyChanged()
+        model.draftChanged(.key, value: "Authorization: Bearer " + claudeKey, paste: true)
         await pause(0.3)
         check("provider guessed from the sk-ant- prefix", model.draft?.provider == "Anthropic" && model.draft?.envVar == "ANTHROPIC_API_KEY")
         await shot("03-edit")
@@ -95,10 +104,8 @@ private final class Runner {
         await shot("04-detail")
 
         model.beginAdd()
-        model.draft?.provider = "DeepSeek"
-        model.draftProviderChanged()
-        model.draft?.key = deepseekKey
-        model.draft?.name = "DeepSeek 主账号"
+        model.draftChanged(.key, value: "export DEEPSEEK_API_KEY='\(deepseekKey)'", paste: true)
+        model.draftChanged(.name, value: "DeepSeek 主账号")
         model.draft?.notes = "MolAstria 用 · 每月看一次余额"
         model.saveDraft()
         check("two entries, preset filled the env var", model.entries.count == 2 && model.selected?.envVar == "DEEPSEEK_API_KEY")
@@ -123,7 +130,7 @@ private final class Runner {
         }
 
         model.beginAdd()
-        model.draft?.key = deepseekKey
+        model.draftChanged(.key, value: deepseekKey)
         model.saveDraft()
         check("duplicate key is refused", model.editError?.contains("已经保存在") == true)
         model.cancelEdit()
@@ -134,7 +141,7 @@ private final class Runner {
 
         try? "export GITHUB_TOKEN=\"ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345\"\nexport PATH=/usr/bin\n"
             .write(to: model.homeDir.appendingPathComponent(".zprofile"), atomically: true, encoding: .utf8)
-        model.openImport()
+        model.openImport(environment: [:])
         await pause(1)
         let found = model.importRequest?.candidates ?? []
         check("import finds GITHUB_TOKEN in ~/.zprofile", found.contains { $0.name == "GITHUB_TOKEN" && !$0.alreadyStored })
@@ -142,6 +149,18 @@ private final class Runner {
         if let sheet = mainWindow?.attachedSheet { await shot("07-import", sheet) } else { check("import sheet is shown", false) }
         model.importSelected(found.filter { !$0.alreadyStored })
         check("imported", model.entries.count == 3)
+        await pause(0.6)
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString("DEEPSEEK_API_KEY=\(deepseekKey)\nHF_TOKEN=hf_FAKE_TEST_KEY\nPATH=/tmp", forType: .string)
+        model.openPaste()
+        await pause(0.6)
+        let preview = model.importRequest?.candidates ?? []
+        check("paste candidates reviewed before saving", preview.count == 2 && preview.filter(\.alreadyStored).count == 1 && model.entries.count == 3)
+        if let sheet = mainWindow?.attachedSheet { await shot("07b-paste", sheet) } else { check("paste sheet is shown", false) }
+        model.importRequest = nil
+        pasteboard.clearContents()
+        await pause(0.6)
 
         if let open = model.openSettings {
             open()

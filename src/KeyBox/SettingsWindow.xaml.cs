@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
 using KeyBox.Core;
@@ -28,7 +29,7 @@ public partial class SettingsWindow : Window
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
         AboutText.Text = $"密钥匣 KeyBox {version}\n"
             + $"加密：AES-256-GCM，密钥由主密码经 PBKDF2-HMAC-SHA256（{Vault.DefaultIterations:N0} 次迭代）派生。\n"
-            + "所有数据只存在这台电脑上；只有点「测试这个 Key」时才会联网，而且只连那个服务商。";
+            + "密钥库保存在本机。点击测试时会向目标地址发送 Key。修改主密码后，本机自动备份也使用新密码。";
         loading = false;
     }
 
@@ -46,25 +47,44 @@ public partial class SettingsWindow : Window
 
     static int TagOf(ComboBox box) => int.Parse((string)((ComboBoxItem)box.SelectedItem).Tag);
 
-    void AutoLockChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (loading) return;
-        settings.AutoLockMinutes = TagOf(AutoLockBox);
-        settings.Save(paths.Settings);
-    }
+    void AutoLockChanged(object sender, SelectionChangedEventArgs e) => SavePreferences();
+    void ClipboardChanged(object sender, SelectionChangedEventArgs e) => SavePreferences();
 
-    void ClipboardChanged(object sender, SelectionChangedEventArgs e)
+    void SavePreferences()
     {
         if (loading) return;
-        settings.ClipboardSeconds = TagOf(ClipboardBox);
-        settings.Save(paths.Settings);
+        var candidate = new AppSettings { AutoLockMinutes = TagOf(AutoLockBox), ClipboardSeconds = TagOf(ClipboardBox) };
+        try
+        {
+            candidate.Save(paths.Settings);
+            settings.AutoLockMinutes = candidate.AutoLockMinutes;
+            settings.ClipboardSeconds = candidate.ClipboardSeconds;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            loading = true;
+            SelectByTag(AutoLockBox, settings.AutoLockMinutes, " 分钟");
+            SelectByTag(ClipboardBox, settings.ClipboardSeconds, " 秒");
+            loading = false;
+            MessageBox.Show(this, "设置保存失败，已恢复之前的设置。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     void QuickUnlockChanged(object sender, RoutedEventArgs e)
     {
-        if (loading) return;
-        if (QuickUnlockCheck.IsChecked == true) DeviceUnlock.Enable(paths, vault);
-        else DeviceUnlock.Disable(paths);
+        if (loading || !vault.IsOpen) return;
+        try
+        {
+            if (QuickUnlockCheck.IsChecked == true) DeviceUnlock.Enable(paths, vault);
+            else DeviceUnlock.Disable(paths);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            loading = true;
+            QuickUnlockCheck.IsChecked = DeviceUnlock.IsEnabled(paths);
+            loading = false;
+            MessageBox.Show(this, "未能更改免密解锁。请检查文件权限后重试。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     async void ChangePasswordClick(object sender, RoutedEventArgs e)
@@ -73,29 +93,32 @@ public partial class SettingsWindow : Window
         var next = NewBox.Password;
         if (next.Length < 8) { Status("新主密码至少 8 位。", false); return; }
         if (next != RepeatBox.Password) { Status("两次输入的新主密码不一样。", false); return; }
-        if (next == current) { Status("新主密码和当前的一样。", false); return; }
 
-        ChangeButton.IsEnabled = false;
+        ChangeButton.IsEnabled = QuickUnlockCheck.IsEnabled = false;
         Status("正在修改…", null);
+        bool changed = false;
         try
         {
-            var pending = await Task.Run<Vault.PendingKey?>(() => vault.CheckPassword(current) ? Vault.PrepareKey(next) : null);
+            if (next.Normalize() == current.Normalize()) { Status("新主密码和当前的一样。", false); return; }
+            using var pending = await Task.Run<Vault.PendingKey?>(() => vault.CheckPassword(current) ? Vault.PrepareKey(next) : null);
+            if (!IsVisible || !vault.IsOpen) return;
             if (pending is null) { Status("当前主密码不对。", false); return; }
-            if (!vault.IsOpen) return; // locked meanwhile
             vault.Rekey(pending);
-            if (DeviceUnlock.IsEnabled(paths)) DeviceUnlock.Enable(paths, vault);
-            CurrentBox.Clear();
-            NewBox.Clear();
-            RepeatBox.Clear();
+            changed = true;
+            if (QuickUnlockCheck.IsChecked == true) DeviceUnlock.Enable(paths, vault);
             Status("主密码已修改。下次解锁请用新密码。", true);
         }
-        catch (IOException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or ArgumentException or CryptographicException)
         {
-            Status("保存失败：" + ex.Message, false);
+            Status(changed ? "密码已修改，免密更新失败。请用新密码解锁。" : "修改失败，主文件仍用原密码。", false);
         }
         finally
         {
-            ChangeButton.IsEnabled = true;
+            CurrentBox.Clear();
+            NewBox.Clear();
+            RepeatBox.Clear();
+            ChangeButton.IsEnabled = QuickUnlockCheck.IsEnabled = true;
         }
     }
 
@@ -111,5 +134,9 @@ public partial class SettingsWindow : Window
     }
 
     void OpenFolderClick(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{paths.Dir}\"") { UseShellExecute = true });
+        Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+        {
+            UseShellExecute = false,
+            ArgumentList = { paths.Dir },
+        });
 }

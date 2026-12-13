@@ -158,10 +158,14 @@ final class MockAPI: URLProtocol {
         let good = request.value(forHTTPHeaderField: "Authorization") == "Bearer good-key"
             || request.value(forHTTPHeaderField: "x-api-key") == "good-key"
         let path = request.url?.path ?? ""
-        let (code, body): (Int, String) =
-            !good ? (401, #"{"error":{"message":"invalid key"}}"#)
-            : path.hasSuffix("/user/balance") ? (200, #"{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}"#)
-            : (200, #"{"object":"list","data":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#)
+        let (code, body): (Int, String)
+        if !good { (code, body) = (401, #"{"error":{"message":"invalid key bad-key"}}"#) }
+        else if path.hasSuffix("/user/balance") { (code, body) = (200, #"{"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}"#) }
+        else if path.hasPrefix("/limited/") { (code, body) = (429, "good-key") }
+        else if path.hasPrefix("/redirect/") { (code, body) = (302, "good-key") }
+        else if path.hasPrefix("/malformed/") { (code, body) = (200, #"{"error":"good-key"}"#) }
+        else if path.hasPrefix("/large/") { (code, body) = (200, String(repeating: " ", count: 2 * 1024 * 1024) + #"{"data":[]}"#) }
+        else { (code, body) = (200, #"{"object":"list","data":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#) }
         let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(body.utf8))
@@ -176,27 +180,72 @@ final class MockAPI: URLProtocol {
 }
 
 final class KeyTesterTests: XCTestCase {
+    func testDestinationPolicy() {
+        XCTAssertNil(KeyTester.confirmationTarget(ApiEntry(provider: "OpenAI", key: "sk-proj-test")))
+        XCTAssertEqual(KeyTester.confirmationTarget(ApiEntry(provider: "OpenAI", key: "sk-ant-test")), "https://api.openai.com")
+        XCTAssertEqual(KeyTester.confirmationTarget(ApiEntry(provider: "OpenAI", key: "test", envVar: "GITHUB_TOKEN")), "https://api.openai.com")
+        XCTAssertEqual(KeyTester.confirmationTarget(ApiEntry(provider: "OpenAI", key: "test", baseUrl: "https://api.openai.com/relay")), "https://api.openai.com")
+        XCTAssertEqual(KeyTester.confirmationTarget(ApiEntry(key: "test", baseUrl: "https://RELAY.test:443/v1")), "https://relay.test")
+        XCTAssertEqual(KeyTester.confirmationTarget(ApiEntry(key: "test", baseUrl: "https://relay.test:8080/v1")), "https://relay.test:8080")
+        for url in ["http://localhost", "http://127.0.0.1:5000", "http://[::1]"] {
+            XCTAssertTrue(KeyTester.canTest(ApiEntry(key: "test", baseUrl: url)), url)
+        }
+        for url in ["http://relay.test", "http://localhost.relay.test", "http://127.1", "http://2130706433",
+                    "https://u:p@relay.test", "https://relay.test?key=x", "https://relay.test/#f", "https://relay.test:0",
+                    "https://relay.test/a/../v1", "https://relay.test/%2e%2e", "https://relay.test\\v1", "https://relay.test\n",
+                    "file:///no", "data:text/plain", "https://"] {
+            XCTAssertFalse(KeyTester.canTest(ApiEntry(key: "test", baseUrl: url)), url)
+        }
+        for key in ["x\r\nInjected: 1", "two words", "a\u{0}b", "a\tb", "密钥", String(repeating: "a", count: 16385)] {
+            XCTAssertFalse(KeyTester.canTest(ApiEntry(provider: "OpenAI", key: key)))
+        }
+    }
+
+    func testUnconfirmedOrStaleOriginSendsNothing() async {
+        let e = ApiEntry(key: "good-key", baseUrl: "https://relay.test/v1")
+        MockAPI.lastRequest = nil
+        let denied = await KeyTester.test(e, session: MockAPI.session)
+        let stale = await KeyTester.test(e, session: MockAPI.session, confirmedOrigin: "https://other.test")
+        XCTAssertFalse(denied.ok)
+        XCTAssertFalse(stale.ok)
+        XCTAssertNil(MockAPI.lastRequest)
+    }
+
+    func testFailuresNeverEchoBody() async {
+        for (path, hint) in [("limited", "429"), ("redirect", "302"), ("malformed", "格式"), ("large", "过大")] {
+            let e = ApiEntry(key: "good-key", baseUrl: "https://relay.test/" + path)
+            let r = await KeyTester.test(e, session: MockAPI.session, confirmedOrigin: "https://relay.test")
+            XCTAssertFalse(r.ok, path)
+            XCTAssertTrue(r.message.contains(hint), r.message)
+            XCTAssertFalse(r.message.contains("good-key"))
+        }
+    }
+
     func testOpenAICompatibleSuccess() async {
-        let r = await KeyTester.test(ApiEntry(provider: "我的中转", key: "good-key", baseUrl: "https://relay.test/v1/"), session: MockAPI.session)
+        let r = await KeyTester.test(ApiEntry(provider: "我的中转", key: "good-key", baseUrl: "https://relay.test/v1/"),
+                                     session: MockAPI.session, confirmedOrigin: "https://relay.test")
         XCTAssertTrue(r.ok)
         XCTAssertTrue(r.message.contains("可用模型 3 个"), r.message)
         XCTAssertEqual(MockAPI.lastRequest?.url?.absoluteString, "https://relay.test/v1/models")
     }
 
     func testRejectedKey() async {
-        let r = await KeyTester.test(ApiEntry(provider: "我的中转", key: "bad-key", baseUrl: "https://relay.test/v1"), session: MockAPI.session)
+        let r = await KeyTester.test(ApiEntry(provider: "我的中转", key: "bad-key", baseUrl: "https://relay.test/v1"),
+                                     session: MockAPI.session, confirmedOrigin: "https://relay.test")
         XCTAssertFalse(r.ok)
-        XCTAssertTrue(r.message.contains("401") && r.message.contains("invalid key"), r.message)
+        XCTAssertTrue(r.message.contains("401") && !r.message.contains("bad-key"), r.message)
     }
 
     func testDeepSeekAddsBalance() async {
-        let r = await KeyTester.test(ApiEntry(provider: "DeepSeek", key: "good-key", baseUrl: "https://ds.test"), session: MockAPI.session)
+        let r = await KeyTester.test(ApiEntry(provider: "DeepSeek", key: "good-key", baseUrl: "https://ds.test"),
+                                     session: MockAPI.session, confirmedOrigin: "https://ds.test")
         XCTAssertTrue(r.ok)
         XCTAssertTrue(r.message.contains("余额 ¥110.00"), r.message)
     }
 
     func testAnthropicUsesApiKeyHeader() async {
-        let r = await KeyTester.test(ApiEntry(provider: "Anthropic", key: "good-key", baseUrl: "https://claude.test"), session: MockAPI.session)
+        let r = await KeyTester.test(ApiEntry(provider: "Anthropic", key: "good-key", baseUrl: "https://claude.test"),
+                                     session: MockAPI.session, confirmedOrigin: "https://claude.test")
         XCTAssertTrue(r.ok, r.message)
         XCTAssertEqual(MockAPI.lastRequest?.url?.absoluteString, "https://claude.test/v1/models")
         XCTAssertNotNil(MockAPI.lastRequest?.value(forHTTPHeaderField: "anthropic-version"))
