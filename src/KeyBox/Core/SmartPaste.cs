@@ -42,7 +42,7 @@ public sealed partial class SmartPaste
         {
             try
             {
-                using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 4 });
+                using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
                 foreach (var item in doc.RootElement.EnumerateObject())
                 {
                     if (++rows > MaxRows) break;
@@ -50,7 +50,9 @@ public sealed partial class SmartPaste
                         ? item.Value.GetString() : null);
                 }
             }
-            catch (JsonException) { return new() { Error = "JSON 格式不正确。请粘贴变量名与字符串值组成的对象。" }; }
+            // Escaped, unpaired UTF-16 surrogates may fail when a property is read, after Parse.
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException or ArgumentException)
+            { return new() { Error = "JSON 格式不正确。请粘贴变量名唯一、值为字符串的对象。" }; }
         }
         else
         {
@@ -70,7 +72,7 @@ public sealed partial class SmartPaste
                         continue;
                     }
                     // Preserve base64 padding. Reject unrecognised assignments and arbitrary lines in a batch.
-                    if ((!line.EndsWith('=') || !EnvScanner.IsSecretName(line.TrimEnd('='))) &&
+                    if ((!line.EndsWith('=') || (line.Length >= 8 && !EnvScanner.IsSecretName(line.TrimEnd('=')))) &&
                         (lines.Length == 1 || Providers.GuessFromKey(line) != null) &&
                         !line.TrimEnd('=').Contains('=') && !line.Contains(':'))
                         Add("", line);
@@ -87,7 +89,7 @@ public sealed partial class SmartPaste
         return result;
     }
 
-    static bool IsLiteral(string value) => Snippets.IsKey(value) &&
+    static bool IsLiteral(string value) => Snippets.IsKey(value) && value.TrimEnd('=').Length > 0 &&
         value.IndexOfAny(['$', (char)96, '\\', '"', '\'', ';', '|', '<', '>', '&', '(', ')', '{', '}']) < 0 &&
         !value.StartsWith('#') && !value.StartsWith('[') && !value.Contains("://") &&
         !value.Contains("****") && !value.Contains("...");

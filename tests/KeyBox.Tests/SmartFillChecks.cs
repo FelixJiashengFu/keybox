@@ -23,6 +23,10 @@ static class SmartFillChecks
             "BASE_URL=https://test.invalid", "Bearer abc def", "A_TOKEN=abc\u0001", "export A_TOKEN=ab\\cd",
             "bad-name_KEY=hello", "A_KEY=****", "a\u202Ebc", "{\"A_KEY\":12}", "{\"K_KEY\":\"a\\nb\"}"
         }.All(s => Parse(s) == null));
+        check("reject empty assignments, duplicate JSON properties and malformed Unicode", new[]
+        {
+            "A_KEY==", "PATH=", """{"A_KEY":"\udfff"}""", """{"\udfff":"x"}""", """{"A_KEY":"x","A_KEY":"y"}"""
+        }.All(s => SmartPaste.Parse(s, []).Error != null));
         var batch = SmartPaste.Parse("# ignore\r\nA_TOKEN=" + key + "\nB_KEY=" + key +
             "\nPATH=unused\nGITHUB_TOKEN=ghp_example", [new ApiEntry { Key = key }]);
         check("masked review dedupes by exact value and recognizes saved secrets", batch.Candidates.Count == 2 &&
@@ -34,6 +38,23 @@ static class SmartFillChecks
         check("only literal secret variables offered", Providers.All.All(p => EnvScanner.IsSecretName(p.EnvVar)) &&
             new[] { "PATH", "SHELL", "NODE_OPTIONS", "IMG_KEY;cmd", "MY_TOKEN_SIZE", "MY_SECRET_URL" }
                 .All(n => !EnvScanner.IsSecretName(n)));
+        check("each preset round-trips four literal forms into its expected target", Providers.All.All(p =>
+        {
+            const string value = "synthetic-example";
+            string[] forms = [
+                Snippets.Bash(p.EnvVar, value), Snippets.PowerShell(p.EnvVar, value), Snippets.DotEnv(p.EnvVar, value),
+                System.Text.Json.JsonSerializer.Serialize(new Dictionary<string, string> { [p.EnvVar] = value })
+            ];
+            return forms.All(source =>
+            {
+                if (Parse(source) is not { } item || item.Guess != p || item.Value != value) return false;
+                var entry = new ApiEntry();
+                new DraftFill(entry).SetKey(item.Value, item.Name);
+                return entry.Provider == p.Name && entry.Name == p.Name && entry.EnvVar == p.EnvVar
+                    && entry.BaseUrl == p.BaseUrl && entry.ConsoleUrl == p.ConsoleUrl &&
+                    (p.Test != TestKind.None) == KeyTester.CanTest(entry) && KeyTester.ConfirmationTarget(entry) == null;
+            });
+        }));
         check("snippets reject control codes, invalid names and unsafe substitution", new Action[]
         {
             () => Snippets.PowerShell("X;run", "abc"), () => Snippets.Bash("X", "a\nb"),

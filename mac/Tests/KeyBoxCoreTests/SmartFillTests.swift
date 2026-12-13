@@ -24,7 +24,7 @@ final class SmartFillTests: XCTestCase {
     }
 
     func testRejectsCommandsAndAmbiguousInput() {
-        for text in ["", "A_KEY=", "MY_TOKEN=$(echo nope)", "export A_KEY=$OTHER", "X_TOKEN=a;exit",
+        for text in ["", "A_KEY=", "A_KEY==", "PATH=", "MY_TOKEN=$(echo nope)", "export A_KEY=$OTHER", "X_TOKEN=a;exit",
                      "$env:X_KEY = 'token' & ls", "X_KEY=abc\u{00}", "export PATH=/tmp/bin", "ignored=secret",
                      "A_KEY=token\nB_KEY=second", "X_KEY=\"token\" ignored", "X_KEY='unclosed",
                      "https://example.invalid/path", "X_KEY=****", "X_KEY=abc...", "A_KEY=one\u{202E}two",
@@ -32,6 +32,8 @@ final class SmartFillTests: XCTestCase {
             XCTAssertThrowsError(try KeyPaste.single(text))
         }
         XCTAssertThrowsError(try KeyPaste.preview(String(repeating: "A_KEY=fake\n", count: 501), stored: []))
+        XCTAssertThrowsError(try KeyPaste.preview(#"{"A_KEY":"first","A_\u004bEY":"second"}"#, stored: []))
+        XCTAssertEqual(try KeyPaste.single(#"{"A_KEY":"abc:xyz"}"#).key, "abc:xyz")
     }
 
     func testPreviewDeduplicationAndConflicts() throws {

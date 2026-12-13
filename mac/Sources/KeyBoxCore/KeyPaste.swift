@@ -50,7 +50,8 @@ public enum KeyPaste {
         guard text.utf8.count <= byteLimit else { throw Error.tooLarge }
         let source = String(text.trimmed.drop(while: { $0 == "\u{FEFF}" })).trimmed
         if source.hasPrefix("{") {
-            guard let map = (try? JSONSerialization.jsonObject(with: Data(source.utf8))) as? [String: Any] else {
+            guard let map = (try? JSONSerialization.jsonObject(with: Data(source.utf8))) as? [String: Any],
+                  propertyCount(source) == map.count else {
                 throw Error.unsupported
             }
             guard map.count <= 500 else { throw Error.tooLarge }
@@ -60,6 +61,26 @@ public enum KeyPaste {
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
         guard lines.count <= 500 else { throw Error.tooLarge }
         return lines.map { parseLine($0, batch: lines.count > 1) }
+    }
+
+    // Foundation keeps only one value for duplicate keys. Count top-level separators in
+    // validated JSON to reject ambiguous assignments, including differently escaped names.
+    private static func propertyCount(_ source: String) -> Int {
+        var quoted = false, escaped = false
+        var depth = 0, count = 0
+        for byte in source.utf8 {
+            if escaped { escaped = false; continue }
+            if quoted && byte == 92 { escaped = true; continue } // backslash
+            if byte == 34 { quoted.toggle(); continue }
+            if quoted { continue }
+            switch byte {
+            case 91, 123: depth += 1
+            case 93, 125: depth -= 1
+            case 58 where depth == 1: count += 1
+            default: break
+            }
+        }
+        return count
     }
 
     private static func parseLine(_ line: String, batch: Bool) -> Item? {
@@ -79,6 +100,7 @@ public enum KeyPaste {
             let rhs = String(assignment[assignment.index(after: eq)...]).trimmed
             // A raw base64 token can end in "=" or "==".
             let name = String(assignment[..<eq]).trimmed
+            if line.utf8.count < 8 && rhs.allSatisfy({ $0 == "=" }) { return nil }
             if bash || powershell || EnvScanner.isSecretName(name) || !rhs.allSatisfy({ $0 == "=" }) {
                 guard EnvScanner.isSecretName(name) else { return nil }
                 if let first = rhs.first, first == "'" || first == "\"" {
@@ -99,7 +121,7 @@ public enum KeyPaste {
 
     private static func literal(_ value: String, variable: String?) -> Item? {
         if let variable, !EnvScanner.isSecretName(variable) { return nil }
-        guard Snippets.isKey(value), !value.contains("://"),
+        guard Snippets.isKey(value), !value.allSatisfy({ $0 == "=" }), !value.contains("://"),
               !value.contains(where: { "$\u{60};|&()<>\"'\\{}".contains($0) }),
               !value.hasPrefix("#"), !value.hasPrefix("["), !value.contains("****"), !value.contains("...") else { return nil }
         return Item(key: value, variable: variable)

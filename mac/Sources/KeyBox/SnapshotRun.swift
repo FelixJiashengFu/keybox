@@ -9,6 +9,7 @@ import KeyBoxCore
 enum SnapshotRun {
     static func start(model: VaultModel, outputDir: URL) {
         setvbuf(stdout, nil, _IOLBF, 0)
+        print("KeyBox window attached")
         Task { @MainActor in
             let runner = Runner(model: model, dir: outputDir)
             let code = await runner.run()
@@ -56,11 +57,15 @@ private final class Runner {
             view.cacheDisplay(in: view.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(name + ".png"))
         }
+        #if arch(arm64)
+        // The in-process snapshot above is sufficient on Intel machines.
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         p.arguments = ["-x", "-o", "-l", String(w.windowNumber), dir.appendingPathComponent(name + "-sc.png").path]
-        try? p.run()
-        p.waitUntilExit()
+        do { try p.run() } catch { return }
+        for _ in 0..<20 where p.isRunning { await pause(0.1) }
+        if p.isRunning { p.terminate() }
+        #endif
     }
 
     func run() async -> Int32 {

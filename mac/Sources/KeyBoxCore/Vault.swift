@@ -25,7 +25,7 @@ public struct VaultData: Codable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        entries = try c.decodeIfPresent([ApiEntry].self, forKey: .entries) ?? []
+        entries = try c.decode([ApiEntry].self, forKey: .entries)
     }
 }
 

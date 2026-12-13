@@ -61,7 +61,7 @@
                         </ComboBox>
                     </Grid>
                     <TextBlock Style="{StaticResource Note}" Margin="0,10,0,0"
-                               Text="复制的 Key 不会进入 Windows 剪贴板历史（Win+V）和云剪贴板。Windows 锁屏时密钥匣也会一起锁上。" />
+                               Text="复制时会请求排除 Windows 剪贴板历史和云同步，其他程序仍可能读取。锁屏、睡眠和会话断开时会自动锁定。" />
 
                     <CheckBox x:Name="QuickUnlockCheck" Content="在这台电脑上免密解锁" Margin="0,16,0,0"
                               Checked="QuickUnlockChanged" Unchecked="QuickUnlockChanged" />
@@ -92,7 +92,7 @@
                     <TextBox x:Name="DataPathText" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0"
                              FontFamily="{StaticResource MonoFont}" TextWrapping="Wrap" />
                     <TextBlock Style="{StaticResource Note}" Margin="0,8,0,10"
-                               Text="vault.json 是加密后的密钥库，没有主密码谁也读不了；vault.json.bak 是上一次保存前的版本。备份时复制整个文件夹即可。" />
+                               Text="备份时只需复制加密文件 vault.json。自动备份 vault.json.bak 通常保留上一版，改密成功后会更新为新密码加密的当前快照。" />
                     <Button Content="打开数据文件夹" Click="OpenFolderClick" HorizontalAlignment="Left" Padding="16,6" />
                 </StackPanel>
             </Border>
