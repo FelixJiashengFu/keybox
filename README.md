@@ -4,6 +4,24 @@ KeyBox 是 Windows 和 macOS 上的本地 API 密钥库。把一个 Key 或一�
 
 **1.1.0** 包含 52 个服务商预设、43 种前缀和 17 个内置连接测试。完整清单见 [Providers.cs](src/KeyBox/Core/Providers.cs)。[下载已发布版本](../../releases)时请核对版本号，也可直接从本分支构建。
 
+## 界面预览
+
+![创建密钥匣](docs/images/create-vault.png)
+
+首次使用时设置主密码创建密钥匣。主密码只用于本机加密，应用不保存它，也没有找回功能。
+
+![密钥列表与详情](docs/images/key-list.png)
+
+主界面左侧是搜索和密钥列表，右侧显示选中 Key 的掩码、Base URL、环境变量、控制台网址和连接测试。复制、临时终端和复制配置行都在详情页。
+
+![新增 Key 自动填充](docs/images/key-edit-autofill.png)
+
+粘贴一条 Key 后会按前缀识别服务商，并补齐名称、Base URL、环境变量名和控制台网址；手动改过的字段会保留。
+
+![智能粘贴导入预览](docs/images/smart-paste-preview.png)
+
+粘贴多条配置时先显示掩码预览，核对服务商识别结果再导入。Windows 按 Ctrl+Shift+V，macOS 按 ⇧⌘V。
+
 ## 先试一次智能粘贴
 
 解锁后，Windows 按 **Ctrl+Shift+V**，Mac 按 **⇧⌘V**。也可以在新增或编辑页的 Key 栏粘贴一条记录。以下均为示例值。
