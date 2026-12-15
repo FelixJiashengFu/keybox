@@ -92,6 +92,26 @@ final class VaultTests: XCTestCase {
         }
     }
 
+    func testPinnedFlagRoundTrips() throws {
+        let v = try makeVault()
+        v.data.entries[0].pinned = true
+        try v.save()
+        let reopened = try Vault.open(at: file, password: "correct horse 电池")
+        XCTAssertTrue(reopened.data.entries[0].pinned)
+
+        // Unpinned entries omit the field so vaults keep the same shape as before, and vaults
+        // written before pinning existed (or by an older Windows build) still decode.
+        let plain = try Vault.jsonEncoder().encode(ApiEntry(name: "旧条目", provider: "OpenAI", key: "sk-old-0123456789abcdef"))
+        XCTAssertFalse(String(data: plain, encoding: .utf8)!.contains("pinned"))
+        let legacy = try Vault.jsonDecoder().decode(ApiEntry.self, from: Data(#"{"id":"a","name":"旧条目","key":"sk-old-0123456789abcdef"}"#.utf8))
+        XCTAssertFalse(legacy.pinned)
+        XCTAssertEqual(legacy.pinLabel, "置顶")
+        let pinned = try Vault.jsonDecoder().decode(ApiEntry.self, from: Data(#"{"id":"b","name":"置顶","key":"sk-pin-0123456789abcdef","pinned":true}"#.utf8))
+        XCTAssertTrue(pinned.pinned)
+        XCTAssertEqual(pinned.pinLabel, "取消置顶")
+        XCTAssertEqual(pinned.pinSymbol, "pin.fill")
+    }
+
     func testChangePassword() throws {
         let v = try makeVault()
         XCTAssertTrue(v.checkPassword("correct horse 电池"))

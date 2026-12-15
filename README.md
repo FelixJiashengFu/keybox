@@ -12,7 +12,7 @@ KeyBox 是 Windows 和 macOS 上的本地 API 密钥库。把一个 Key 或一�
 
 ![密钥列表与详情](docs/images/key-list.png)
 
-主界面左侧是搜索和密钥列表，右侧显示选中 Key 的掩码、Base URL、环境变量、控制台网址和连接测试。复制、临时终端和复制配置行都在详情页。
+主界面左侧是搜索和密钥列表，右侧显示选中 Key 的掩码、Base URL、环境变量、控制台网址和连接测试。复制、临时终端和复制配置行都在详情页。在详情页点「置顶」或右键列表条目，可以把常用的 Key 固定在列表最前；置顶状态随条目一起加密保存，Windows 和 Mac 两端通用。
 
 ![新增 Key 自动填充](docs/images/key-edit-autofill.png)
 

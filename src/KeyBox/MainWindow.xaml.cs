@@ -24,6 +24,8 @@ public partial class MainWindow : Window
 
     readonly ObservableCollection<ApiEntry> entries = [];
     readonly ListCollectionView view;
+    readonly ContextMenu entryMenu;
+    readonly MenuItem pinMenuItem;
 
     ApiEntry? editing;          // the stored entry being edited; null while adding a new one
     ApiEntry? draft;            // what the edit form is bound to
@@ -50,9 +52,22 @@ public partial class MainWindow : Window
         view = (ListCollectionView)CollectionViewSource.GetDefaultView(entries);
         view.Filter = o => ((ApiEntry)o).Matches(SearchBox.Text);
         view.Culture = CultureInfo.GetCultureInfo("zh-CN");
+        view.SortDescriptions.Add(new SortDescription(nameof(ApiEntry.Pinned), ListSortDirection.Descending));
         view.SortDescriptions.Add(new SortDescription(nameof(ApiEntry.DisplayName), ListSortDirection.Ascending));
+        // Live sorting moves a row when it is pinned or unpinned without resetting the view,
+        // so the current selection and the detail scroll position stay put.
+        view.IsLiveSorting = true;
+        view.LiveSortingProperties.Add(nameof(ApiEntry.Pinned));
         EntryList.ItemsSource = view;
         ProviderBox.ItemsSource = Providers.All.Select(p => p.Name).ToList();
+
+        entryMenu = (ContextMenu)FindResource("EntryMenu");
+        pinMenuItem = (MenuItem)entryMenu.Items[0];
+        entryMenu.Opened += (_, _) =>
+        {
+            if (entryMenu.PlacementTarget is FrameworkElement { DataContext: ApiEntry entry })
+                pinMenuItem.Header = entry.PinLabel;
+        };
 
         InputManager.Current.PreProcessInput += OnAnyInput;
         SystemEvents.SessionSwitch += OnSessionSwitch;
@@ -336,6 +351,19 @@ public partial class MainWindow : Window
     void MenuCopyClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) CopyKey(x); }
     void MenuEditClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginEdit(x); } }
     void MenuDeleteClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) DeleteEntry(x); }
+    void MenuPinClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) TogglePin(x); }
+
+    void PinClick(object sender, RoutedEventArgs e) { if (Current is { } x) TogglePin(x); }
+
+    void TogglePin(ApiEntry entry)
+    {
+        if (vault is null || draft is not null || !entries.Contains(entry)) return;
+        var previous = entry.Pinned;
+        entry.Pinned = !previous;
+        if (!TryPersist(entries.ToList())) { entry.Pinned = previous; return; }
+        EntryList.ScrollIntoView(entry);
+        ShowToast(entry.Pinned ? $"已置顶「{entry.DisplayName}」，排在列表最前" : $"已取消置顶「{entry.DisplayName}」");
+    }
 
     // ───────────────────────── detail ─────────────────────────
 

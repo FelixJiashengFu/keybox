@@ -213,6 +213,8 @@ struct SidebarView: View {
         }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let e = model.entry(id) {
+                Button(e.pinLabel) { model.togglePin(e) }
+                Divider()
                 Button("复制 API Key") { model.copyKey(e) }
                 Button("编辑") { model.beginEdit(e) }
                 Divider()
@@ -253,6 +255,13 @@ struct EntryRow: View {
                 if !entry.subtitle.isEmpty {
                     Text(entry.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
+            }
+            Spacer(minLength: 4)
+            if entry.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.caption)
+                    .foregroundColor(.accentColor)
+                    .help("已置顶")
             }
         }
         .padding(.vertical, 5)

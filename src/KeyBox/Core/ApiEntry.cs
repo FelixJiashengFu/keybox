@@ -8,6 +8,7 @@ public sealed class ApiEntry : INotifyPropertyChanged
 {
     string name = "", provider = "", key = "", baseUrl = "", envVar = "", consoleUrl = "", notes = "";
     DateTime? lastCopied;
+    bool pinned;
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Name { get => name; set { if (Set(ref name, value)) Raise(nameof(Initial), nameof(DisplayName)); } }
@@ -20,6 +21,9 @@ public sealed class ApiEntry : INotifyPropertyChanged
     public DateTime Created { get; set; } = DateTime.Now;
     public DateTime Updated { get; set; } = DateTime.Now;
     public DateTime? LastCopied { get => lastCopied; set { if (Set(ref lastCopied, value)) Raise(nameof(LastCopiedText)); } }
+    // Only written when true so existing vaults (and the Mac app) see the same shape until a key is pinned.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Pinned { get => pinned; set { if (Set(ref pinned, value)) Raise(nameof(PinLabel), nameof(PinGlyph), nameof(PinTip)); } }
 
     [JsonIgnore] public string DisplayName => Name.Trim().Length > 0 ? Name.Trim() : Provider.Trim().Length > 0 ? Provider.Trim() : "未命名";
     [JsonIgnore] public string Initial => DisplayName.Substring(0, char.IsSurrogate(DisplayName[0]) ? 2 : 1).ToUpperInvariant();
@@ -27,6 +31,9 @@ public sealed class ApiEntry : INotifyPropertyChanged
     [JsonIgnore] public string Color => Providers.ColorFor(Provider, DisplayName);
     [JsonIgnore] public string MaskedKey => Mask(Key);
     [JsonIgnore] public string LastCopiedText => LastCopied is { } t ? t.ToString("yyyy-MM-dd HH:mm") : "从未";
+    [JsonIgnore] public string PinLabel => Pinned ? "取消置顶" : "置顶";
+    [JsonIgnore] public string PinGlyph => Pinned ? "\uE77A" : "\uE718";
+    [JsonIgnore] public string PinTip => Pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面";
 
     public static string Mask(string secret)
     {
@@ -44,6 +51,7 @@ public sealed class ApiEntry : INotifyPropertyChanged
         copy.Created = Created;
         copy.Updated = Updated;
         copy.LastCopied = LastCopied;
+        copy.Pinned = Pinned;
         return copy;
     }
 

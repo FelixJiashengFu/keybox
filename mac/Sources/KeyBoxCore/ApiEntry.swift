@@ -13,6 +13,8 @@ public struct ApiEntry: Codable, Identifiable, Hashable {
     public var created = Date()
     public var updated = Date()
     public var lastCopied: Date?
+    /// Pinned entries sort before the rest. Omitted from JSON while false, like the Windows version.
+    public var pinned = false
 
     public init(name: String = "", provider: String = "", key: String = "", baseUrl: String = "",
                 envVar: String = "", consoleUrl: String = "", notes: String = "") {
@@ -26,7 +28,7 @@ public struct ApiEntry: Codable, Identifiable, Hashable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, provider, key, baseUrl, envVar, consoleUrl, notes, created, updated, lastCopied
+        case id, name, provider, key, baseUrl, envVar, consoleUrl, notes, created, updated, lastCopied, pinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -42,6 +44,7 @@ public struct ApiEntry: Codable, Identifiable, Hashable {
         created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
         updated = try c.decodeIfPresent(Date.self, forKey: .updated) ?? created
         lastCopied = try c.decodeIfPresent(Date.self, forKey: .lastCopied)
+        pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -57,6 +60,7 @@ public struct ApiEntry: Codable, Identifiable, Hashable {
         try c.encode(created, forKey: .created)
         try c.encode(updated, forKey: .updated)
         try c.encodeIfPresent(lastCopied, forKey: .lastCopied)
+        if pinned { try c.encode(true, forKey: .pinned) }
     }
 
     public var displayName: String {
@@ -71,6 +75,9 @@ public struct ApiEntry: Codable, Identifiable, Hashable {
     public var color: String { Providers.color(for: provider, fallbackSeed: displayName) }
 
     public var maskedKey: String { ApiEntry.mask(key) }
+
+    public var pinLabel: String { pinned ? "取消置顶" : "置顶" }
+    public var pinSymbol: String { pinned ? "pin.fill" : "pin" }
 
     public static func mask(_ secret: String) -> String {
         let s = secret.trimmed

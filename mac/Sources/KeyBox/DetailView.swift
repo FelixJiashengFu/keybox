@@ -128,6 +128,10 @@ struct DetailView: View {
                 }
             }
             Spacer()
+            Button { model.togglePin(entry) } label: {
+                Label(entry.pinLabel, systemImage: entry.pinSymbol)
+            }
+            .help(entry.pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面")
             Button { model.beginEdit(entry) } label: { Label("编辑", systemImage: "pencil") }
             Button { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
         }

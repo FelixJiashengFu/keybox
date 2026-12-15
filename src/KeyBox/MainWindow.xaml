@@ -45,7 +45,20 @@
         <Style x:Key="AccentIconButton" TargetType="Button" BasedOn="{StaticResource GlassPrimary}">
             <Setter Property="ContentTemplate" Value="{StaticResource IconContent}" />
         </Style>
-        <ContextMenu x:Key="EntryMenu">
+        <Style x:Key="PinToggleButton" TargetType="Button" BasedOn="{StaticResource IconButton}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Pinned}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource PrimaryTint}" />
+                    <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <!-- Shared by every row, so take the DataContext from the row that opened it. -->
+        <ContextMenu x:Key="EntryMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="置顶" Click="MenuPinClick" />
+            <Separator />
             <MenuItem Header="复制 API Key" Click="MenuCopyClick" />
             <MenuItem Header="编辑" Click="MenuEditClick" />
             <Separator />
@@ -136,6 +149,7 @@
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                 <Setter Property="ContextMenu" Value="{StaticResource EntryMenu}" />
+                                <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
                                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
                                 <Setter Property="Template">
                                     <Setter.Value>
@@ -169,6 +183,7 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="34" />
                                         <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
                                     <Border Width="34" Height="34" CornerRadius="17" Background="{Binding Color}">
                                         <TextBlock Text="{Binding Initial}" Foreground="White" FontWeight="SemiBold"
@@ -179,6 +194,10 @@
                                         <TextBlock Text="{Binding Subtitle}" FontSize="12" TextTrimming="CharacterEllipsis"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
+                                    <TextBlock Grid.Column="2" Text="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                               VerticalAlignment="Center" Margin="6,1,2,0" ToolTip="已置顶"
+                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                               Visibility="{Binding Pinned, Converter={StaticResource BoolToVis}}" />
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -249,6 +268,8 @@
                                 <TextBlock Text="{Binding Provider}" Style="{StaticResource Secondary}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="PinButton" Style="{StaticResource PinToggleButton}" Tag="{Binding PinGlyph}" Content="{Binding PinLabel}"
+                                        Click="PinClick" ToolTip="{Binding PinTip}" Margin="0,0,8,0" />
                                 <Button x:Name="EditButton" Style="{StaticResource IconButton}" Tag="&#xE70F;" Content="编辑" Click="EditClick" Margin="0,0,8,0" />
                                 <Button x:Name="DeleteButton" Style="{StaticResource IconButton}" Tag="&#xE74D;" Content="删除" Click="DeleteClick" />
                             </StackPanel>

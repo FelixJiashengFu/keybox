@@ -3,6 +3,7 @@ using System.Collections;
 using System.IO;
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using KeyBox.Core;
 
@@ -139,6 +140,30 @@ try
     Check("short secrets fully masked", ApiEntry.Mask("short123") == new string('•', 10));
     var search = new ApiEntry { Name = "工作账号", Provider = "OpenAI", EnvVar = "OPENAI_API_KEY", Notes = "MolAstria 用" };
     Check("search matches all terms", search.Matches("openai molastria") && !search.Matches("openai deepseek"));
+
+    Console.WriteLine("Pinning");
+    var pinnedEntry = new ApiEntry { Name = "常用账号", Provider = "OpenAI", Key = "sk-pin-0123456789abcdef" };
+    Check("entries are unpinned by default", !pinnedEntry.Pinned && pinnedEntry.PinLabel == "置顶" && pinnedEntry.PinGlyph == "\uE718");
+    pinnedEntry.Pinned = true;
+    Check("pinned entries offer unpin", pinnedEntry.PinLabel == "取消置顶" && pinnedEntry.PinGlyph == "\uE77A" && pinnedEntry.PinTip.Length > 0);
+    Check("clone keeps the pinned flag", pinnedEntry.Clone().Pinned);
+    var editedPin = pinnedEntry.Clone();
+    editedPin.CopyFrom(new ApiEntry { Name = "改过的名字", Provider = "OpenAI", Key = "sk-pin-0123456789abcdef" });
+    Check("editing fields keeps the pinned flag", editedPin.Pinned && editedPin.Name == "改过的名字");
+    string pinnedJson = JsonSerializer.Serialize(pinnedEntry, Vault.Json);
+    string plainJson = JsonSerializer.Serialize(new ApiEntry { Name = "普通账号", Key = "sk-plain-0123456789abcdef" }, Vault.Json);
+    Check("only pinned entries write the pinned field", pinnedJson.Contains("\"pinned\": true") && !plainJson.Contains("pinned"));
+    Check("pinned flag survives JSON", JsonSerializer.Deserialize<ApiEntry>(pinnedJson, Vault.Json)!.Pinned);
+    Check("entries without the field default to unpinned", !JsonSerializer.Deserialize<ApiEntry>(plainJson, Vault.Json)!.Pinned
+        && !JsonSerializer.Deserialize<ApiEntry>("""{"id":"a","name":"旧条目","key":"sk-old-0123456789abcdef"}""", Vault.Json)!.Pinned);
+    var pinPath = Path.Combine(tmp, "pinned.json");
+    var pinVault = Vault.Create(pinPath, "pin-test-password", iterations: 100_000);
+    pinVault.Data.Entries.Add(pinnedEntry);
+    pinVault.Data.Entries.Add(new ApiEntry { Name = "普通账号", Key = "sk-plain-0123456789abcdef" });
+    pinVault.Save();
+    var reopenedPin = Vault.Open(pinPath, "pin-test-password");
+    Check("pinned flag round-trips through the encrypted vault", reopenedPin.Data.Entries[0].Pinned && !reopenedPin.Data.Entries[1].Pinned);
+    reopenedPin.Close();
 
     Console.WriteLine("Key tester (local mock server)");
     using var server = new MockServer();

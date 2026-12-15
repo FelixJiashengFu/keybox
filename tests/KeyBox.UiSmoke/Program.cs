@@ -91,6 +91,12 @@ static class Program
             ScrollTo(w, "DetailView", 0);
             Shot(w, "05-deepseek");
 
+            Invoke(w, "PinButton");
+            Check("pin moves the entry to the top of the list", WaitText(w, "ToastText", t => t.Contains("已置顶"))
+                && WaitFor(() => ListOrder(w).FirstOrDefault() == "DeepSeek 主账号" ? w : null, 3000) is not null);
+            Check("pin button now offers unpin", WaitText(w, "PinButton", t => t.Contains("取消置顶")));
+            Shot(w, "05c-pinned");
+
             Invoke(w, "RevealButton");
             Check("reveal shows the full key", WaitValue(w, "KeyText", v => v == deepseekKey));
             Invoke(w, "RevealButton");
@@ -146,6 +152,7 @@ static class Program
             Check("unlock restores only saved entries", WaitText(w, "CountText", t => t == $"{total} 个", 15000));
             Check("lock cleared search and discarded draft", Value(w, "SearchBox") == "" && Find(w, "KeyInput", 200) is null
                 && Must(w, "AddButton").Current.IsEnabled);
+            Check("pinned entry stays on top after unlock", ListOrder(w).FirstOrDefault() == "DeepSeek 主账号");
 
             Invoke(w, "DeleteButton");
             var box = WaitFor(() => OtherWindow(app, w), 5000);
@@ -154,6 +161,20 @@ static class Program
             total--;
             Check("entry deleted", WaitText(w, "CountText", t => t == $"{total} 个"));
 
+            Check("list item can be selected by name", SelectListItem(w, "Anthropic"));
+            Invoke(w, "AddButton");
+            Set(w, "KeyInput", "sk-ant-api03-pinorder0000000000000000wxyz");
+            Set(w, "NameInput", "Zeta 备用");
+            Invoke(w, "SaveButton");
+            total++;
+            Check("entry added for the pin order check", WaitText(w, "CountText", t => t == $"{total} 个"));
+            Check("new entry can be selected by name", SelectListItem(w, "Zeta 备用"));
+            Invoke(w, "PinButton");
+            var expectedOrder = new List<string> { "Zeta 备用", "Anthropic" };
+            if (!skipClipboard) expectedOrder.AddRange(["GitHub", "Hugging Face"]);
+            Check("pinning another entry reorders the list", WaitFor(() =>
+                ListOrder(w).SequenceEqual(expectedOrder) ? w : null, 3000) is not null);
+
             app.CloseMainWindow();
             app.WaitForExit(5000);
             app = Launch(exe, data);
@@ -161,6 +182,19 @@ static class Program
             Set(w, "MasterBox", password);
             Invoke(w, "UnlockButton");
             Check("remaining entries persist after restart", WaitText(w, "CountText", t => t == $"{total} 个", 15000));
+            Check("pin survives a restart", WaitFor(() => ListOrder(w).SequenceEqual(expectedOrder) ? w : null, 3000) is not null);
+
+            // Fill the list beyond the pane height so the custom scrollbar shows up in the screenshot.
+            for (int i = 1; i <= 9; i++)
+            {
+                Invoke(w, "AddButton");
+                Set(w, "KeyInput", $"sk-proj-scrollfill{i:00}-0123456789abcdef");
+                Set(w, "NameInput", $"滚动测试 {i:00}");
+                Invoke(w, "SaveButton");
+            }
+            Check("long list fills up", WaitText(w, "CountText", t => t == $"{total + 9} 个"));
+            ScrollTo(w, "EntryList", 55);
+            Shot(w, "08-list-scrolled");
 
             if (!skipIdle)
             {
@@ -211,6 +245,7 @@ static class Program
         Invoke(prompt, "2"); // IDCANCEL
         Check("cancelling keeps test idle and sends nothing", Must(w, "TestButton").Current.IsEnabled && !listener.Pending());
         ScrollTo(w, "DetailView", 0);
+        Check("editing keeps the entry pinned", ListOrder(w).FirstOrDefault() == "DeepSeek 主账号");
     }
 
     // The desktop service may briefly hold the clipboard after a write, especially on hosted runners.
@@ -320,6 +355,31 @@ static class Program
             var el = root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, id));
             return el is not null && !el.Current.IsOffscreen ? el : null;
         }, timeoutMs);
+
+    static AutomationElement? ListElement(AutomationElement root) =>
+        root.FindFirst(TreeScope.Descendants, new PropertyCondition(AutomationElement.AutomationIdProperty, "EntryList"));
+
+    static List<string> ListOrder(AutomationElement root)
+    {
+        var list = ListElement(root);
+        if (list is null) return [];
+        return list.FindAll(TreeScope.Children, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem))
+            .Cast<AutomationElement>().Select(e => e.Current.Name).ToList();
+    }
+
+    static AutomationElement? FindListItem(AutomationElement root, string name) =>
+        ListElement(root)?.FindFirst(TreeScope.Children, new AndCondition(
+            new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.ListItem),
+            new PropertyCondition(AutomationElement.NameProperty, name)));
+
+    static bool SelectListItem(AutomationElement root, string name)
+    {
+        var item = FindListItem(root, name);
+        if (item?.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var pattern) != true) return false;
+        ((SelectionItemPattern)pattern).Select();
+        Thread.Sleep(250);
+        return true;
+    }
 
     static void ScrollTo(AutomationElement root, string viewerId, double percent)
     {

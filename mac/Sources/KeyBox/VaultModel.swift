@@ -66,7 +66,10 @@ final class VaultModel: ObservableObject {
     var filtered: [ApiEntry] {
         let zh = Locale(identifier: "zh_CN")
         return entries.filter { $0.matches(search) }
-            .sorted { $0.displayName.compare($1.displayName, locale: zh) == .orderedAscending }
+            .sorted {
+                if $0.pinned != $1.pinned { return $0.pinned }
+                return $0.displayName.compare($1.displayName, locale: zh) == .orderedAscending
+            }
     }
 
     var selected: ApiEntry? { entries.first { $0.id == selection } }
@@ -217,6 +220,15 @@ final class VaultModel: ObservableObject {
         let after = filtered
         selection = after.isEmpty ? nil : after[min(index, after.count - 1)].id
         showToast("已删除「\(e.displayName)」")
+    }
+
+    func togglePin(_ e: ApiEntry) {
+        guard isUnlocked, draft == nil, let i = entries.firstIndex(where: { $0.id == e.id }) else { return }
+        entries[i].pinned.toggle()
+        let pinned = entries[i].pinned
+        guard persist() else { return }
+        selection = e.id
+        showToast(pinned ? "已置顶「\(e.displayName)」，排在列表最前" : "已取消置顶「\(e.displayName)」")
     }
 
     // MARK: copy / reveal / test
