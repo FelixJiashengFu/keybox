@@ -19,7 +19,7 @@ public enum VaultError: Error, Equatable, LocalizedError {
 }
 
 /// Everything inside the encrypted blob.
-public struct VaultData: Codable {
+public struct VaultData: Codable, Sendable {
     public var entries: [ApiEntry] = []
     public init(entries: [ApiEntry] = []) { self.entries = entries }
 
@@ -41,21 +41,34 @@ public final class Vault {
     static let saltSize = 16, keySize = 32, nonceSize = 12, tagSize = 16
 
     public let fileURL: URL
-    public var data: VaultData
+    private let writeQueue = DispatchQueue(label: "keybox.vault.writer", qos: .userInitiated)
+    private let stateLock = NSLock()
+    private var _data: VaultData
     private var key: Data
     private var salt: Data
     private var iterations: Int
+
+    public var data: VaultData {
+        get { withStateLock { _data } }
+        set { withStateLock { _data = newValue } }
+    }
 
     private init(fileURL: URL, key: Data, salt: Data, iterations: Int, data: VaultData) {
         self.fileURL = fileURL
         self.key = key
         self.salt = salt
         self.iterations = iterations
-        self.data = data
+        self._data = data
     }
 
-    public var isOpen: Bool { !key.isEmpty }
-    public var saltData: Data { salt }
+    private func withStateLock<T>(_ body: () -> T) -> T {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return body()
+    }
+
+    public var isOpen: Bool { withStateLock { !key.isEmpty } }
+    public var saltData: Data { withStateLock { salt } }
 
     public static func exists(at url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
@@ -65,8 +78,15 @@ public final class Vault {
         let salt = randomBytes(saltSize)
         let vault = Vault(fileURL: url, key: deriveKey(password, salt: salt, iterations: iterations),
                           salt: salt, iterations: iterations, data: VaultData())
-        try vault.write(creating: true)
-        return vault
+        do {
+            try vault.writeQueue.sync {
+                try vault.writeLocked(entries: [], creating: true, updateData: false)
+            }
+            return vault
+        } catch {
+            vault.close()
+            throw error
+        }
     }
 
     public static func open(at url: URL, password: String) throws -> Vault {
@@ -80,15 +100,46 @@ public final class Vault {
         try decrypt(url, header: try readHeader(url), key: key)
     }
 
-    public func exportKey() -> Data { key }
+    public func exportKey() -> Data { withStateLock { key } }
 
     public func save() throws {
-        try write()
+        let snapshot = withStateLock { _data.entries }
+        try writeQueue.sync {
+            try writeLocked(entries: snapshot, updateData: false)
+        }
     }
 
-    private func write(creating: Bool = false, rekeying: Bool = false) throws {
-        guard isOpen else { throw VaultError.locked }
-        var plaintext = try Vault.jsonEncoder().encode(data)
+    /// Captures a value-type snapshot of entries on the calling thread, then serializes JSON encoding,
+    /// AES-256-GCM encryption, and atomic backup writes off the main actor.
+    public func saveAsync(entries: [ApiEntry]? = nil) async throws {
+        let updateData = entries != nil
+        let snapshot = entries ?? withStateLock { _data.entries }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            writeQueue.async {
+                do {
+                    try self.writeLocked(entries: snapshot, updateData: updateData)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func writeLocked(entries: [ApiEntry], creating: Bool = false, rekeying: Bool = false, updateData: Bool = false) throws {
+        let snapshot: (key: Data, salt: Data, iterations: Int) = withStateLock { (key, salt, iterations) }
+        guard !snapshot.key.isEmpty else { throw VaultError.locked }
+        let encoded = try Vault.encrypt(entries: entries, key: snapshot.key, salt: snapshot.salt, iterations: snapshot.iterations)
+        try Vault.writeKeepingBackup(encoded, to: fileURL, creating: creating, rekeying: rekeying)
+        if updateData {
+            withStateLock {
+                if !self.key.isEmpty { self._data = VaultData(entries: entries) }
+            }
+        }
+    }
+
+    private static func encrypt(entries: [ApiEntry], key: Data, salt: Data, iterations: Int) throws -> Data {
+        var plaintext = try Vault.jsonEncoder().encode(VaultData(entries: entries))
         defer { plaintext.resetBytes(in: 0..<plaintext.count) }
         guard plaintext.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MiB") }
         let nonce = Vault.randomBytes(Vault.nonceSize)
@@ -102,7 +153,7 @@ public final class Vault {
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         let encoded = try encoder.encode(header)
         guard encoded.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MiB") }
-        try Vault.writeKeepingBackup(encoded, to: fileURL, creating: creating, rekeying: rekeying)
+        return encoded
     }
 
     public struct PendingKey: Sendable {
@@ -117,35 +168,82 @@ public final class Vault {
 
     /// Snapshot the derivation inputs on the owning thread so a lock can close the vault safely.
     public func prepareChange(current: String, new: String) -> Task<PendingKey?, Never> {
-        Task.detached { [key, salt, iterations] in
-            guard !key.isEmpty, Vault.deriveKey(current, salt: salt, iterations: iterations) == key else { return nil }
+        let snapshot: (key: Data, salt: Data, iterations: Int) = withStateLock { (key, salt, iterations) }
+        return Task.detached {
+            guard !snapshot.key.isEmpty else { return nil }
+            var candidate = Vault.deriveKey(current, salt: snapshot.salt, iterations: snapshot.iterations)
+            defer { candidate.resetBytes(in: 0..<candidate.count) }
+            guard candidate == snapshot.key else { return nil }
             return Vault.prepareKey(new)
         }
     }
 
     /// Re-encrypts the vault under a key from prepareKey.
     public func rekey(_ next: PendingKey) throws {
-        guard isOpen else { throw VaultError.locked }
-        let previous = (key, salt, iterations)
-        key = next.key
-        salt = next.salt
-        iterations = next.iterations
-        do { try write(rekeying: true) } catch {
-            (key, salt, iterations) = previous
-            throw error
+        try writeQueue.sync {
+            try rekeyLocked(next)
+        }
+    }
+
+    public func rekeyAsync(_ next: PendingKey) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            writeQueue.async {
+                do {
+                    try self.rekeyLocked(next)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func rekeyLocked(_ next: PendingKey) throws {
+        let (open, entriesSnapshot): (Bool, [ApiEntry]) = withStateLock { (!key.isEmpty, _data.entries) }
+        guard open else { throw VaultError.locked }
+        var newKeyCopy = next.key
+        defer { newKeyCopy.resetBytes(in: 0..<newKeyCopy.count) }
+        let encoded = try Vault.encrypt(entries: entriesSnapshot, key: newKeyCopy, salt: next.salt, iterations: next.iterations)
+        try Vault.writeKeepingBackup(encoded, to: fileURL, creating: false, rekeying: true)
+        withStateLock {
+            self.key.resetBytes(in: 0..<self.key.count)
+            self.key = next.key
+            self.salt = next.salt
+            self.iterations = next.iterations
         }
     }
 
     public func changePassword(_ newPassword: String) throws { try rekey(Vault.prepareKey(newPassword)) }
 
     public func checkPassword(_ password: String) -> Bool {
-        isOpen && Vault.deriveKey(password, salt: salt, iterations: iterations) == key
+        let snapshot: (key: Data, salt: Data, iterations: Int) = withStateLock { (key, salt, iterations) }
+        guard !snapshot.key.isEmpty else { return false }
+        var candidate = Vault.deriveKey(password, salt: snapshot.salt, iterations: snapshot.iterations)
+        defer { candidate.resetBytes(in: 0..<candidate.count) }
+        return candidate == snapshot.key
     }
 
     public func close() {
-        key.resetBytes(in: 0..<key.count)
-        key = Data()
-        data = VaultData()
+        writeQueue.sync {
+            closeLocked()
+        }
+    }
+
+    public func closeAsync() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            writeQueue.async {
+                self.closeLocked()
+                continuation.resume()
+            }
+        }
+    }
+
+    private func closeLocked() {
+        withStateLock {
+            key.resetBytes(in: 0..<key.count)
+            key = Data()
+            _data = VaultData()
+        }
     }
 
     // MARK: - format
