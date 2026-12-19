@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Non-secret preferences (settings.json next to vault.json; same keys as the Windows version).
@@ -40,7 +41,14 @@ public struct DataPaths {
 
     public init(dir: URL) {
         self.dir = dir.standardizedFileURL
-        try? FileManager.default.createDirectory(at: self.dir, withIntermediateDirectories: true)
+        let fm = FileManager.default
+        try? fm.createDirectory(at: self.dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let attrs = try? fm.attributesOfItem(atPath: self.dir.path),
+           (attrs[.type] as? FileAttributeType) == .typeDirectory,
+           (attrs[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+           (attrs[.posixPermissions] as? NSNumber)?.intValue != 0o700 {
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: self.dir.path)
+        }
     }
 
     public static func fromArguments(_ args: [String]) -> DataPaths {
