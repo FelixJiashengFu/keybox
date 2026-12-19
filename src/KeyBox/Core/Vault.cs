@@ -35,7 +35,14 @@ public sealed class Vault
     };
 
     public string FilePath { get; }
-    public VaultData Data { get; private set; }
+    public VaultData Data
+    {
+        get { lock (keyLock) return data; }
+        private set { lock (keyLock) data = value; }
+    }
+    readonly SemaphoreSlim writeGate = new(1, 1);
+    readonly object keyLock = new();
+    VaultData data;
     byte[] key;
     byte[] salt;
     int iterations;
@@ -46,11 +53,11 @@ public sealed class Vault
         this.key = key;
         this.salt = salt;
         this.iterations = iterations;
-        Data = data;
+        this.data = data;
     }
 
-    public byte[] Salt => (byte[])salt.Clone();
-    public bool IsOpen => key.Length == KeySize;
+    public byte[] Salt { get { lock (keyLock) return (byte[])salt.Clone(); } }
+    public bool IsOpen { get { lock (keyLock) return key.Length == KeySize; } }
 
     public static bool Exists(string filePath) => File.Exists(filePath);
 
@@ -63,7 +70,7 @@ public sealed class Vault
         try
         {
             // The final rename must also refuse a file created while PBKDF2 was running.
-            AppFile.Write(filePath, vault.Encrypt(vault.key, salt, iterations), createOnly: true);
+            AppFile.Write(filePath, Encrypt(vault.Data, vault.key, salt, iterations), createOnly: true);
             return vault;
         }
         catch
@@ -86,18 +93,83 @@ public sealed class Vault
         return Decrypt(filePath, ReadHeader(filePath), (byte[])key.Clone());
     }
 
-    public byte[] ExportKey() => IsOpen ? (byte[])key.Clone() : throw new InvalidOperationException("密钥库已锁定");
+    public byte[] ExportKey()
+    {
+        lock (keyLock)
+            return key.Length == KeySize ? (byte[])key.Clone() : throw new InvalidOperationException("密钥库已锁定");
+    }
 
     public void Save()
     {
-        if (!IsOpen) throw new InvalidOperationException("密钥库已锁定");
-        AppFile.Write(FilePath, Encrypt(key, salt, iterations), backup: FilePath + ".bak");
+        var snapshot = Snapshot(Data.Entries);
+        writeGate.Wait();
+        try { WriteLocked(snapshot, updateData: false); }
+        finally { writeGate.Release(); }
     }
 
-    byte[] Encrypt(byte[] encryptionKey, byte[] encryptionSalt, int rounds)
+    /// <summary>
+    /// Snapshots entries on the calling thread, then serializes JSON encoding, AES-256-GCM encryption,
+    /// and atomic disk replacement on a background thread through the single-writer gate.
+    /// </summary>
+    public Task SaveAsync(IReadOnlyList<ApiEntry>? entries = null, CancellationToken cancellationToken = default)
     {
-        if (Data.Entries is null || Data.Entries.Any(e => e is null)) throw new InvalidDataException("密钥库条目异常");
-        var plaintext = JsonSerializer.SerializeToUtf8Bytes(Data, Json);
+        bool updateData = entries is not null;
+        var snapshot = Snapshot(entries ?? Data.Entries);
+        var acquired = writeGate.WaitAsync(cancellationToken);
+        return Task.Run(async () =>
+        {
+            await acquired.ConfigureAwait(false);
+            try { WriteLocked(snapshot, updateData); }
+            finally { writeGate.Release(); }
+        });
+    }
+
+    static List<ApiEntry> Snapshot(IEnumerable<ApiEntry>? entries)
+    {
+        if (entries is null) throw new InvalidDataException("密钥库条目异常");
+        var copy = new List<ApiEntry>();
+        foreach (var entry in entries)
+        {
+            if (entry is null) throw new InvalidDataException("密钥库条目异常");
+            copy.Add(entry.Clone());
+        }
+        return copy;
+    }
+
+    void WriteLocked(List<ApiEntry> snapshot, bool updateData)
+    {
+        byte[] encryptionKey;
+        byte[] encryptionSalt;
+        int rounds;
+        lock (keyLock)
+        {
+            if (key.Length != KeySize) throw new InvalidOperationException("密钥库已锁定");
+            encryptionKey = (byte[])key.Clone();
+            encryptionSalt = (byte[])salt.Clone();
+            rounds = iterations;
+        }
+        try
+        {
+            var payload = new VaultData { Entries = snapshot };
+            AppFile.Write(FilePath, Encrypt(payload, encryptionKey, encryptionSalt, rounds), backup: FilePath + ".bak");
+            if (updateData)
+            {
+                lock (keyLock)
+                {
+                    if (key.Length == KeySize) data = payload;
+                }
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(encryptionKey);
+        }
+    }
+
+    static byte[] Encrypt(VaultData payload, byte[] encryptionKey, byte[] encryptionSalt, int rounds)
+    {
+        if (payload.Entries is null || payload.Entries.Any(e => e is null)) throw new InvalidDataException("密钥库条目异常");
+        var plaintext = JsonSerializer.SerializeToUtf8Bytes(payload, Json);
         try
         {
             // Base64 adds at least a third, plus the JSON envelope. Check the exact size below.
@@ -147,25 +219,47 @@ public sealed class Vault
 
     public void Rekey(PendingKey next)
     {
+        writeGate.Wait();
+        try { RekeyLocked(next); }
+        finally { writeGate.Release(); }
+    }
+
+    public Task RekeyAsync(PendingKey next, CancellationToken cancellationToken = default)
+    {
+        var acquired = writeGate.WaitAsync(cancellationToken);
+        return Task.Run(async () =>
+        {
+            await acquired.ConfigureAwait(false);
+            try { RekeyLocked(next); }
+            finally { writeGate.Release(); }
+        });
+    }
+
+    void RekeyLocked(PendingKey next)
+    {
         if (!IsOpen) throw new InvalidOperationException("密钥库已锁定");
+        var snapshot = Snapshot(Data.Entries);
         var newKey = next.Take();
         try
         {
             // Write a recoverable snapshot under the new password first. A failure at either
             // step leaves the old primary and its in-memory key intact. Never copy it to .bak.
-            var snapshot = Encrypt(newKey, next.Salt, DefaultIterations);
-            AppFile.Write(FilePath + ".bak", snapshot);
-            AppFile.Write(FilePath, snapshot);
+            var encoded = Encrypt(new VaultData { Entries = snapshot }, newKey, next.Salt, DefaultIterations);
+            AppFile.Write(FilePath + ".bak", encoded);
+            AppFile.Write(FilePath, encoded);
         }
         catch
         {
             CryptographicOperations.ZeroMemory(newKey);
             throw;
         }
-        CryptographicOperations.ZeroMemory(key);
-        key = newKey;
-        salt = next.Salt;
-        iterations = DefaultIterations;
+        lock (keyLock)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            key = newKey;
+            salt = next.Salt;
+            iterations = DefaultIterations;
+        }
     }
 
     public void ChangePassword(string newPassword)
@@ -176,17 +270,55 @@ public sealed class Vault
 
     public bool CheckPassword(string password)
     {
-        if (!IsOpen) return false;
-        var candidate = DeriveKey(password, salt, iterations);
-        try { return CryptographicOperations.FixedTimeEquals(candidate, key); }
-        finally { CryptographicOperations.ZeroMemory(candidate); }
+        byte[] currentKey;
+        byte[] currentSalt;
+        int currentIterations;
+        lock (keyLock)
+        {
+            if (key.Length != KeySize) return false;
+            currentKey = (byte[])key.Clone();
+            currentSalt = (byte[])salt.Clone();
+            currentIterations = iterations;
+        }
+        byte[]? candidate = null;
+        try
+        {
+            candidate = DeriveKey(password, currentSalt, currentIterations);
+            return CryptographicOperations.FixedTimeEquals(candidate, currentKey);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(currentKey);
+            if (candidate is not null) CryptographicOperations.ZeroMemory(candidate);
+        }
     }
 
     public void Close()
     {
-        CryptographicOperations.ZeroMemory(key);
-        key = [];
-        Data = new VaultData();
+        writeGate.Wait();
+        try { CloseLocked(); }
+        finally { writeGate.Release(); }
+    }
+
+    public Task CloseAsync()
+    {
+        var acquired = writeGate.WaitAsync();
+        return Task.Run(async () =>
+        {
+            await acquired.ConfigureAwait(false);
+            try { CloseLocked(); }
+            finally { writeGate.Release(); }
+        });
+    }
+
+    void CloseLocked()
+    {
+        lock (keyLock)
+        {
+            CryptographicOperations.ZeroMemory(key);
+            key = [];
+            data = new VaultData();
+        }
     }
 
     // Owns the supplied key, including on every error path.

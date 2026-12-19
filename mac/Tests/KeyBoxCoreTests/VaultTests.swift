@@ -188,4 +188,92 @@ final class VaultTests: XCTestCase {
         let now = Date()
         XCTAssertEqual(try XCTUnwrap(ISODate.parse(ISODate.format(now))).timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 0.001)
     }
+
+    func testConcurrentSaveAsyncIsSerialized() async throws {
+        let v = try makeVault()
+        var tasks: [Task<Void, Error>] = []
+        for i in 1...10 {
+            let entry = ApiEntry(
+                name: "entry-\(i)",
+                provider: "OpenAI",
+                key: "sk-concurrent-\(i)-0123456789",
+                notes: String(repeating: "a", count: 32 * 1024)
+            )
+            tasks.append(Task { try await v.saveAsync(entries: [entry]) })
+        }
+        for task in tasks { try await task.value }
+        let reopened = try Vault.open(at: file, password: "correct horse 电池")
+        XCTAssertEqual(reopened.data.entries.count, 1)
+        XCTAssertTrue(reopened.data.entries[0].name.hasPrefix("entry-"))
+        reopened.close()
+        await v.closeAsync()
+    }
+
+    func testSaveAsyncOverflowAndIOFailurePreserveFiles() async throws {
+        let v = try makeVault()
+        let original = try Data(contentsOf: file)
+        let originalBak = try Data(contentsOf: file.appendingPathExtension("bak"))
+
+        let oversized = [ApiEntry(name: "too-big", key: "sk-big", notes: String(repeating: "a", count: Vault.maxFileSize * 3 / 4))]
+        do {
+            try await v.saveAsync(entries: oversized)
+            XCTFail("expected oversized saveAsync to throw")
+        } catch let error as VaultError {
+            guard case .corrupt = error else { return XCTFail("expected corrupt, got \(error)") }
+        }
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertEqual(try Data(contentsOf: file.appendingPathExtension("bak")), originalBak)
+        XCTAssertEqual(v.data.entries.first?.name, "DeepSeek 主账号")
+
+        // Replace backup path with a directory to simulate an I/O failure during backup write.
+        let bak = file.appendingPathExtension("bak")
+        try FileManager.default.removeItem(at: bak)
+        try FileManager.default.createDirectory(at: bak, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: bak) }
+        do {
+            try await v.saveAsync(entries: [ApiEntry(name: "should-not-commit", key: "sk-fail-0000")])
+            XCTFail("expected simulated I/O failure to throw")
+        } catch {
+            // Expected I/O error
+        }
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertEqual(v.data.entries.first?.name, "DeepSeek 主账号")
+        await v.closeAsync()
+    }
+
+    func testCloseAndRekeyDuringActiveSaveAsync() async throws {
+        let v = try makeVault()
+        let pending = Vault.prepareKey("a brand new secret")
+        let beforeRekey = [ApiEntry(name: "before-rekey", key: "sk-rekey-0000", notes: String(repeating: "r", count: 256 * 1024))]
+        async let saveBeforeRekey: Void = v.saveAsync(entries: beforeRekey)
+        async let rekeyOp: Void = v.rekeyAsync(pending)
+        _ = try await (saveBeforeRekey, rekeyOp)
+
+        let afterRekey = try Vault.open(at: file, password: "a brand new secret")
+        XCTAssertEqual(afterRekey.data.entries.first?.name, "before-rekey")
+        afterRekey.close()
+        XCTAssertThrowsError(try Vault.open(at: file, password: "correct horse 电池"))
+
+        let beforeClose = [ApiEntry(name: "before-close", key: "sk-close-0000", notes: String(repeating: "c", count: 256 * 1024))]
+        let saveTask = Task { try await v.saveAsync(entries: beforeClose) }
+        await v.closeAsync()
+        var saveThrewLocked = false
+        do {
+            try await saveTask.value
+        } catch VaultError.locked {
+            saveThrewLocked = true
+        }
+        XCTAssertFalse(v.isOpen)
+        XCTAssertTrue(v.data.entries.isEmpty)
+        let afterClose = try Vault.open(at: file, password: "a brand new secret")
+        XCTAssertTrue(saveThrewLocked || afterClose.data.entries.first?.name == "before-close")
+        afterClose.close()
+
+        do {
+            try await v.saveAsync(entries: [ApiEntry(name: "late", key: "sk-late")])
+            XCTFail("expected VaultError.locked")
+        } catch let error as VaultError {
+            XCTAssertEqual(error, .locked)
+        }
+    }
 }

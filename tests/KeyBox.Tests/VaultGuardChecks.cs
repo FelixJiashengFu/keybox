@@ -81,4 +81,98 @@ static class VaultGuardChecks
         File.WriteAllText(paths.Settings, """{"autoLockMinutes":5,"autoLockMinutes":0}""");
         check("ambiguous duplicate settings rejected", AppSettings.Load(paths.Settings).AutoLockMinutes == 5);
     }
+
+    static async Task<bool> ThrowsAsync<T>(Func<Task> action) where T : Exception
+    {
+        try { await action(); return false; }
+        catch (T) { return true; }
+    }
+
+    public static async Task RunAsync(Action<string, bool> check, string tmp)
+    {
+        var dir = Path.Combine(tmp, "vault-async-writer");
+        Directory.CreateDirectory(dir);
+        const string password = "async writer password", nextPassword = "async rekeyed password";
+
+        // 1. Concurrent SaveAsync calls are serialized and isolate caller mutations via snapshots.
+        var concurrentPath = Path.Combine(dir, "concurrent.json");
+        var v = Vault.Create(concurrentPath, password, 100_000);
+        var shared = new ApiEntry { Name = "entry-0", Key = "sk-concurrent-000000" };
+        var tasks = new List<Task>();
+        for (int i = 1; i <= 10; i++)
+        {
+            shared.Name = $"entry-{i}";
+            shared.Notes = new string((char)('a' + (i % 26)), 32 * 1024);
+            var list = new List<ApiEntry> { shared };
+            tasks.Add(v.SaveAsync(list));
+            // Mutate caller's object right after SaveAsync to ensure background serialization reads its snapshot.
+            shared.Name = $"mutated-{i}";
+        }
+        await Task.WhenAll(tasks);
+        var reopened = Vault.Open(concurrentPath, password);
+        check("concurrent SaveAsync serializes writes and preserves last snapshot",
+            reopened.Data.Entries.Count == 1 && reopened.Data.Entries[0].Name == "entry-10");
+        reopened.Close();
+
+        // 2. Oversized SaveAsync (>16 MiB) preserves vault.json, vault.json.bak, and in-memory Data.Entries.
+        var beforeMain = File.ReadAllBytes(concurrentPath);
+        var beforeBak = File.ReadAllBytes(concurrentPath + ".bak");
+        var oversized = new List<ApiEntry> { new() { Name = "too-big", Key = "sk-big", Notes = new string('X', 12 * 1024 * 1024) } };
+        check("oversized SaveAsync rejects >16 MiB and preserves files and memory",
+            await ThrowsAsync<InvalidDataException>(() => v.SaveAsync(oversized))
+            && File.ReadAllBytes(concurrentPath).SequenceEqual(beforeMain)
+            && File.ReadAllBytes(concurrentPath + ".bak").SequenceEqual(beforeBak)
+            && v.Data.Entries.Single().Name == "entry-10");
+
+        // 3. Simulated I/O failure during SaveAsync preserves vault.json, vault.json.bak, and in-memory Data.Entries.
+        // Making the directory obstacle at .bak (a subdirectory with the backup name) reliably fails File.Replace on all OSes.
+        var ioDir = Path.Combine(dir, "io-fail");
+        Directory.CreateDirectory(ioDir);
+        var ioPath = Path.Combine(ioDir, "vault.json");
+        var ioVault = Vault.Create(ioPath, password, 100_000);
+        await ioVault.SaveAsync([new ApiEntry { Name = "stable", Key = "sk-stable-0000" }]);
+        var ioBefore = File.ReadAllBytes(ioPath);
+        var bakPath = ioPath + ".bak";
+        File.Delete(bakPath);
+        Directory.CreateDirectory(bakPath);
+        bool ioFailed = false;
+        try { await ioVault.SaveAsync([new ApiEntry { Name = "should-not-commit", Key = "sk-fail-0000" }]); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { ioFailed = true; }
+        finally { Directory.Delete(bakPath); }
+        check("simulated I/O failure in SaveAsync rolls back cleanly",
+            ioFailed && File.ReadAllBytes(ioPath).SequenceEqual(ioBefore)
+            && ioVault.Data.Entries.Single().Name == "stable");
+        ioVault.Close();
+
+        // 4. RekeyAsync queued behind an active SaveAsync waits for the write and encrypts the latest snapshot.
+        var rekeyEntries = new List<ApiEntry> { new() { Name = "before-rekey", Key = "sk-rekey-0000", Notes = new string('R', 512 * 1024) } };
+        using var pending = Vault.PrepareKey(nextPassword);
+        var saveBeforeRekey = v.SaveAsync(rekeyEntries);
+        var rekeyTask = v.RekeyAsync(pending);
+        await Task.WhenAll(saveBeforeRekey, rekeyTask);
+        var afterRekey = Vault.Open(concurrentPath, nextPassword);
+        var afterRekeyBak = Vault.Open(concurrentPath + ".bak", nextPassword);
+        check("RekeyAsync drains active SaveAsync and re-encrypts latest snapshot",
+            afterRekey.Data.Entries.Single().Name == "before-rekey"
+            && afterRekeyBak.Data.Entries.Single().Name == "before-rekey"
+            && Throws<WrongPasswordException>(() => Vault.Open(concurrentPath, password)));
+        afterRekey.Close();
+        afterRekeyBak.Close();
+
+        // 5. CloseAsync / Close during an active SaveAsync drains the active write before zeroing key memory.
+        var finalEntries = new List<ApiEntry> { new() { Name = "before-close", Key = "sk-close-0000", Notes = new string('C', 512 * 1024) } };
+        var saveBeforeClose = v.SaveAsync(finalEntries);
+        var closeTask = v.CloseAsync();
+        bool saveRejectedAfterClose = false;
+        try { await saveBeforeClose; }
+        catch (InvalidOperationException) { saveRejectedAfterClose = true; }
+        await closeTask;
+        var afterClose = Vault.Open(concurrentPath, nextPassword);
+        check("CloseAsync during active SaveAsync drains cleanly without corruption",
+            !v.IsOpen && v.Data.Entries.Count == 0
+            && (saveRejectedAfterClose || afterClose.Data.Entries.Single().Name == "before-close"));
+        afterClose.Close();
+        check("SaveAsync after CloseAsync throws InvalidOperationException",
+            await ThrowsAsync<InvalidOperationException>(() => v.SaveAsync([new ApiEntry { Name = "late", Key = "sk-late" }])));
+    }
 }
