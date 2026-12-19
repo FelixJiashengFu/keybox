@@ -39,11 +39,32 @@ public enum KeyTester {
         let local: Bool
     }
 
-    public static func canTest(_ e: ApiEntry) -> Bool { unavailableReason(e) == nil }
-    public static func unavailableReason(_ e: ApiEntry) -> String? { resolve(e).reason }
+    public struct Eligibility: Equatable, Sendable {
+        public let canTest: Bool
+        public let unavailableReason: String?
+        public let confirmationTarget: String?
+
+        public init(canTest: Bool, unavailableReason: String?, confirmationTarget: String?) {
+            self.canTest = canTest
+            self.unavailableReason = unavailableReason
+            self.confirmationTarget = confirmationTarget
+        }
+    }
+
+    public static func eligibility(_ e: ApiEntry) -> Eligibility {
+        let resolved = resolve(e)
+        return Eligibility(
+            canTest: resolved.dest != nil,
+            unavailableReason: resolved.reason,
+            confirmationTarget: resolved.dest?.confirmation
+        )
+    }
+
+    public static func canTest(_ e: ApiEntry) -> Bool { eligibility(e).canTest }
+    public static func unavailableReason(_ e: ApiEntry) -> String? { eligibility(e).unavailableReason }
 
     /// Ask the user to approve this exact origin before calling test. Never persist approval.
-    public static func confirmationTarget(_ e: ApiEntry) -> String? { resolve(e).dest?.confirmation }
+    public static func confirmationTarget(_ e: ApiEntry) -> String? { eligibility(e).confirmationTarget }
 
     private static func resolve(_ e: ApiEntry) -> (dest: Destination?, reason: String?) {
         let preset = Providers.find(e.provider)
