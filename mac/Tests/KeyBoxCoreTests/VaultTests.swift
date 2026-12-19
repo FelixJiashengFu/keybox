@@ -188,4 +188,43 @@ final class VaultTests: XCTestCase {
         let now = Date()
         XCTAssertEqual(try XCTUnwrap(ISODate.parse(ISODate.format(now))).timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 0.001)
     }
+
+    func posixPermissions(of url: URL) throws -> Int? {
+        (try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue
+    }
+
+    func testOwnerOnlyPosixPermissions() throws {
+        let nestedDir = dir.appendingPathComponent("nested-vault-dir")
+        let nestedVault = nestedDir.appendingPathComponent("vault.json")
+        let nestedBackup = nestedVault.appendingPathExtension("bak")
+
+        let v = try Vault.create(at: nestedVault, password: "correct horse 电池", iterations: 100_000)
+        XCTAssertEqual(try posixPermissions(of: nestedDir), 0o700)
+        XCTAssertEqual(try posixPermissions(of: nestedVault), 0o600)
+
+        v.data.entries = [ApiEntry(name: "DeepSeek 主账号", provider: "DeepSeek", key: "sk-test-0123456789abcdef", envVar: "DEEPSEEK_API_KEY")]
+        try v.save()
+        XCTAssertEqual(try posixPermissions(of: nestedVault), 0o600)
+        XCTAssertEqual(try posixPermissions(of: nestedBackup), 0o600)
+
+        try v.changePassword("a brand new secret")
+        XCTAssertEqual(try posixPermissions(of: nestedVault), 0o600)
+        XCTAssertEqual(try posixPermissions(of: nestedBackup), 0o600)
+
+        XCTAssertThrowsError(try Vault.writeKeepingBackup(Data("x".utf8), to: nestedVault, creating: true, rekeying: false)) {
+            XCTAssertEqual($0 as? VaultError, .alreadyExists)
+        }
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: nestedDir.path).filter { $0.hasSuffix(".tmp") }
+        XCTAssertTrue(leftovers.isEmpty)
+
+        let freshDataDir = dir.appendingPathComponent("fresh-data")
+        _ = DataPaths(dir: freshDataDir)
+        XCTAssertEqual(try posixPermissions(of: freshDataDir), 0o700)
+
+        let existingDataDir = dir.appendingPathComponent("existing-data")
+        try FileManager.default.createDirectory(at: existingDataDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        XCTAssertEqual(try posixPermissions(of: existingDataDir), 0o755)
+        _ = DataPaths(dir: existingDataDir)
+        XCTAssertEqual(try posixPermissions(of: existingDataDir), 0o700)
+    }
 }

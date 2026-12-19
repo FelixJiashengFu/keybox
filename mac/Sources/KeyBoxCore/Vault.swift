@@ -1,5 +1,6 @@
 import CommonCrypto
 import CryptoKit
+import Darwin
 import Foundation
 
 public enum VaultError: Error, Equatable, LocalizedError {
@@ -241,27 +242,50 @@ public final class Vault {
         return Data(bytes)
     }
 
-    /// Writes atomically (temp file + rename), keeping the previous version as vault.json.bak.
+    /// Writes atomically (temp file + rename) with 0o600 permissions, keeping the previous version as vault.json.bak.
     static func writeKeepingBackup(_ content: Data, to url: URL, creating: Bool, rekeying: Bool) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         if creating {
-            let temp = url.deletingLastPathComponent().appendingPathComponent(".keybox-\(UUID().uuidString).tmp")
-            try content.write(to: temp, options: .withoutOverwriting)
-            do { try fm.moveItem(at: temp, to: url) } catch {
-                try? fm.removeItem(at: temp)
-                throw error
-            }
+            try writePrivate(content, to: url, creating: true)
             return
         }
         let backup = url.appendingPathExtension("bak")
         if rekeying {
             // A successful password change must not leave a copy readable with the old password.
-            try content.write(to: backup, options: .atomic)
+            try writePrivate(content, to: backup)
         } else {
-            try readBounded(url).write(to: backup, options: .atomic)
+            try writePrivate(try readBounded(url), to: backup)
         }
-        try content.write(to: url, options: .atomic)
+        try writePrivate(content, to: url)
+    }
+
+    private static func writePrivate(_ data: Data, to url: URL, creating: Bool = false) throws {
+        let temp = url.deletingLastPathComponent().appendingPathComponent(".keybox-\(UUID().uuidString).tmp")
+        let fd = Darwin.open(temp.path, O_CREAT | O_EXCL | O_WRONLY, mode_t(0o600))
+        guard fd >= 0 else {
+            let err = errno
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close(); Darwin.unlink(temp.path) }
+        try file.write(contentsOf: data)
+        try file.synchronize()
+        if creating {
+            guard Darwin.link(temp.path, url.path) == 0 else {
+                let err = errno
+                if err == EEXIST { throw VaultError.alreadyExists }
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+            }
+        } else {
+            guard Darwin.rename(temp.path, url.path) == 0 else {
+                let err = errno
+                throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+            }
+        }
     }
 
     // Dates are written like .NET does (ISO 8601 with the local UTC offset) and read with up to 7
