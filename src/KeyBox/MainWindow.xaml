@@ -340,7 +340,7 @@
                             <StackPanel>
                                 <TextBlock Text="控制台" Style="{StaticResource Caption}" />
                                 <TextBlock TextTrimming="CharacterEllipsis">
-                                    <Hyperlink x:Name="ConsoleLink" Click="ConsoleLinkClick">
+                                    <Hyperlink Click="ConsoleLinkClick">
                                         <Run Text="{Binding ConsoleUrl, Mode=OneWay}" />
                                     </Hyperlink>
                                 </TextBlock>
@@ -433,7 +433,7 @@
                             </StackPanel>
                             <StackPanel Grid.Column="2">
                                 <TextBlock Text="控制台网址（可选）" Style="{StaticResource FieldCaption}" />
-                                <TextBox x:Name="ConsoleInput" Text="{Binding ConsoleUrl, UpdateSourceTrigger=PropertyChanged}" />
+                                <TextBox Text="{Binding ConsoleUrl, UpdateSourceTrigger=PropertyChanged}" />
                             </StackPanel>
                         </Grid>
 

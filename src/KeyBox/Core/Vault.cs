@@ -168,12 +168,6 @@ public sealed class Vault
         iterations = DefaultIterations;
     }
 
-    public void ChangePassword(string newPassword)
-    {
-        using var pending = PrepareKey(newPassword);
-        Rekey(pending);
-    }
-
     public bool CheckPassword(string password)
     {
         if (!IsOpen) return false;

@@ -55,7 +55,6 @@ public final class Vault {
     }
 
     public var isOpen: Bool { !key.isEmpty }
-    public var saltData: Data { salt }
 
     public static func exists(at url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 
@@ -134,12 +133,6 @@ public final class Vault {
             (key, salt, iterations) = previous
             throw error
         }
-    }
-
-    public func changePassword(_ newPassword: String) throws { try rekey(Vault.prepareKey(newPassword)) }
-
-    public func checkPassword(_ password: String) -> Bool {
-        isOpen && Vault.deriveKey(password, salt: salt, iterations: iterations) == key
     }
 
     public func close() {

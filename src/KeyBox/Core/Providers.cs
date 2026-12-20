@@ -26,8 +26,6 @@ public sealed record ProviderPreset(
 
 public static class Providers
 {
-    public const string Custom = "自定义";
-
     // Source of truth for both apps. Run python tools/sync-providers.py after edits.
     public static readonly ProviderPreset[] All =
     [
