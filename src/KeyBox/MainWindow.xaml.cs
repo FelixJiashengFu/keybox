@@ -102,6 +102,7 @@ public partial class MainWindow : Window
         LockSubtitle.Text = message ?? (creating ? "第一次使用：先设置一个主密码" : "输入主密码解锁");
         UnlockButton.Content = creating ? "创建密钥匣" : "解锁";
         QuickUnlockButton.Visibility = !creating && DeviceUnlock.IsEnabled(paths) ? Visibility.Visible : Visibility.Collapsed;
+        HideRecoveryPanel();
         LockError.Visibility = Visibility.Collapsed;
         Dispatcher.BeginInvoke(() => MasterBox.Focus(), DispatcherPriority.Input);
     }
@@ -110,6 +111,31 @@ public partial class MainWindow : Window
     {
         LockError.Text = text;
         LockError.Visibility = Visibility.Visible;
+    }
+
+    void ShowRecoveryPanel(string errorText)
+    {
+        bool canRestore = Vault.HasValidBackup(paths.Vault);
+        RecoveryMessage.Text = canRestore
+            ? errorText + " 自动备份（vault.json.bak）可用，可直接恢复。"
+            : errorText + " 未找到可用的自动备份（vault.json.bak）。";
+        RestoreBackupButton.Visibility = RecoveryNote.Visibility = Shown(canRestore);
+        RestoreColumn.Width = canRestore ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        RestoreGapColumn.Width = canRestore ? new GridLength(8) : new GridLength(0);
+        RecoveryPanel.Visibility = Visibility.Visible;
+        LockError.Visibility = Visibility.Collapsed;
+    }
+
+    void HideRecoveryPanel()
+    {
+        RecoveryPanel.Visibility = Visibility.Collapsed;
+        RecoveryMessage.Text = "";
+    }
+
+    void SetLockBusy(bool busy, string? buttonText = null)
+    {
+        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = RestoreBackupButton.IsEnabled = !busy;
+        UnlockButton.Content = buttonText ?? (IsCreating ? "创建密钥匣" : "解锁");
     }
 
     void PasswordKeyDown(object sender, KeyEventArgs e)
@@ -134,8 +160,7 @@ public partial class MainWindow : Window
         }
         else if (password.Length == 0) { ShowLockError("请输入主密码。"); return; }
 
-        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = false;
-        UnlockButton.Content = creating ? "正在创建…" : "正在解锁…";
+        SetLockBusy(true, creating ? "正在创建…" : "正在解锁…");
         LockError.Visibility = Visibility.Collapsed;
         var generation = lockGeneration;
         try
@@ -148,6 +173,7 @@ public partial class MainWindow : Window
         }
         catch (WrongPasswordException)
         {
+            HideRecoveryPanel();
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
@@ -156,12 +182,71 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
-            ShowLockError("无法打开密钥库。请检查文件格式、大小和访问权限。");
+            if (creating)
+                ShowLockError("无法创建密钥库。请检查磁盘空间和文件访问权限。");
+            else
+                ShowRecoveryPanel(Vault.DescribeOpenError(ex));
         }
         finally
         {
-            UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = true;
-            UnlockButton.Content = IsCreating ? "创建密钥匣" : "解锁";
+            SetLockBusy(false);
+        }
+    }
+
+    async void RestoreBackupClick(object sender, RoutedEventArgs e)
+    {
+        if (!RestoreBackupButton.IsEnabled || IsCreating) return;
+        var password = MasterBox.Password;
+        if (password.Length == 0)
+        {
+            ShowLockError("请输入主密码以验证并恢复备份。");
+            MasterBox.Focus();
+            return;
+        }
+
+        SetLockBusy(true, "正在恢复…");
+        LockError.Visibility = Visibility.Collapsed;
+        var generation = lockGeneration;
+        try
+        {
+            var opened = await Task.Run(() => Vault.RestoreFromBackup(paths.Vault, password));
+            if (generation != lockGeneration) { opened.Close(); ShowLockScreen(); return; }
+            failedAttempts = 0;
+            OnUnlocked(opened);
+            ShowToast("已从自动备份恢复密钥库");
+        }
+        catch (WrongPasswordException)
+        {
+            failedAttempts++;
+            await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
+            ShowLockError("主密码不对，再试一次。");
+            MasterBox.SelectAll();
+            MasterBox.Focus();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
+        {
+            ShowRecoveryPanel(Vault.DescribeOpenError(ex));
+        }
+        finally
+        {
+            SetLockBusy(false);
+        }
+    }
+
+    void OpenDataFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Directory.CreateDirectory(paths.Dir);
+            Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+            {
+                UseShellExecute = false,
+                ArgumentList = { paths.Dir },
+            });
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            ShowLockError("无法打开数据文件夹，请手动检查文件权限。");
         }
     }
 
@@ -182,6 +267,7 @@ public partial class MainWindow : Window
     void OnUnlocked(Vault opened)
     {
         vault = opened;
+        HideRecoveryPanel();
         MasterBox.Clear();
         ConfirmBox.Clear();
         entries.Clear();
@@ -296,12 +382,12 @@ public partial class MainWindow : Window
 
     // Commit the encrypted file before updating the list. A failed save must leave no
     // phantom entry that could be written by an unrelated action such as copying a key.
-    bool TryPersist(List<ApiEntry> next)
+    bool TryPersist(List<ApiEntry> next, bool rotateBackup = true)
     {
         if (vault is null) return false;
         var previous = vault.Data.Entries;
         vault.Data.Entries = next;
-        try { vault.Save(); return true; }
+        try { vault.Save(rotateBackup); return true; }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException)
         {
             vault.Data.Entries = previous;
@@ -456,7 +542,7 @@ public partial class MainWindow : Window
         catch (ExternalException) { ShowToast("无法写入剪贴板，请重试。"); return; }
         var previous = entry.LastCopied;
         entry.LastCopied = DateTime.Now;
-        if (!TryPersist(entries.ToList())) entry.LastCopied = previous;
+        if (!TryPersist(entries.ToList(), rotateBackup: false)) entry.LastCopied = previous;
         if (vault is null) return;
         if (Current == entry) UpdateMeta(entry);
         ShowToast(settings.ClipboardSeconds > 0 ? $"已复制{what}，{settings.ClipboardSeconds} 秒后自动从剪贴板清除" : $"已复制{what}");

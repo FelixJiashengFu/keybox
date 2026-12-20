@@ -92,7 +92,7 @@
                     <TextBox x:Name="DataPathText" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0"
                              FontFamily="{StaticResource MonoFont}" TextWrapping="Wrap" />
                     <TextBlock Style="{StaticResource Note}" Margin="0,8,0,10"
-                               Text="备份时只需复制加密文件 vault.json。自动备份 vault.json.bak 通常保留上一版，改密成功后会更新为新密码加密的当前快照。" />
+                               Text="备份时只需复制加密文件 vault.json。自动备份 vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改密成功后会更新为新密码加密的当前快照。" />
                     <Button Content="打开数据文件夹" Click="OpenFolderClick" HorizontalAlignment="Left" Padding="16,6" />
                 </StackPanel>
             </Border>

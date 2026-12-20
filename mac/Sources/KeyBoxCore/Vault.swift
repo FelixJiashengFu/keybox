@@ -71,7 +71,7 @@ public final class Vault {
 
     public static func open(at url: URL, password: String) throws -> Vault {
         let header = try readHeader(url)
-        guard let salt = Data(base64Encoded: header.kdf.salt) else { throw VaultError.corrupt("salt") }
+        guard let salt = Data(base64Encoded: header.kdf.salt) else { throw VaultError.corrupt("文件头参数无效") }
         return try decrypt(url, header: header, key: deriveKey(password, salt: salt, iterations: header.kdf.iterations))
     }
 
@@ -82,11 +82,130 @@ public final class Vault {
 
     public func exportKey() -> Data { key }
 
-    public func save() throws {
-        try write()
+    public func save(rotateBackup: Bool = true) throws {
+        try write(rotateBackup: rotateBackup)
     }
 
-    private func write(creating: Bool = false, rekeying: Bool = false) throws {
+    public static func backupURL(for url: URL) -> URL {
+        url.appendingPathExtension("bak")
+    }
+
+    public static func hasValidBackup(for url: URL) -> Bool {
+        let backup = backupURL(for: url)
+        guard FileManager.default.fileExists(atPath: backup.path) else { return false }
+        return (try? readHeader(backup)) != nil
+    }
+
+    /// Verifies that `vault.json.bak` decrypts with `password`, archives the damaged primary file
+    /// to `vault.json.corrupt.<yyyyMMdd-HHmmss>`, and atomically promotes the backup into place.
+    /// Throws `VaultError.wrongPassword` without touching any file if the password does not match.
+    public static func restoreFromBackup(at url: URL, password: String, timestamp: Date = Date()) throws -> Vault {
+        let fm = FileManager.default
+        let backup = backupURL(for: url)
+        guard fm.fileExists(atPath: backup.path) else {
+            throw VaultError.corrupt("未找到可用的自动备份")
+        }
+        let header = try readHeader(backup)
+        guard let salt = Data(base64Encoded: header.kdf.salt) else {
+            throw VaultError.corrupt("文件头参数无效")
+        }
+        let opened = try decrypt(url, header: header, key: deriveKey(password, salt: salt, iterations: header.kdf.iterations))
+        do {
+            if fm.fileExists(atPath: url.path) {
+                let corruptURL = nextCorruptArchiveURL(for: url, timestamp: timestamp)
+                try fm.copyItem(at: url, to: corruptURL)
+                _ = try fm.replaceItemAt(url, withItemAt: backup)
+            } else {
+                try fm.moveItem(at: backup, to: url)
+            }
+            return opened
+        } catch {
+            opened.close()
+            throw error
+        }
+    }
+
+    /// Maps vault open/recovery errors to plain-language user messages without raw internal tokens.
+    public static func describeOpenError(_ error: Error) -> String {
+        if let vaultError = error as? VaultError {
+            switch vaultError {
+            case .wrongPassword:
+                return "主密码不对，再试一次。"
+            case .corrupt(let why):
+                if why.contains("16 MiB") || why.contains("为空") {
+                    return "密钥库文件为空或超过 16 MiB 大小限制。"
+                }
+                if why.contains("不认识") || why.contains("格式") {
+                    return "无法识别密钥库文件格式，文件可能已被修改或版本不兼容。"
+                }
+                return "密钥库文件可能已损坏，无法读取。"
+            case .alreadyExists:
+                return "密钥库文件已经存在。"
+            case .locked:
+                return "密钥库已锁定。"
+            }
+        }
+        if let cocoa = error as? CocoaError {
+            switch cocoa.code {
+            case .fileReadNoPermission, .fileWriteNoPermission:
+                return "没有权限读取密钥库文件，请检查文件访问权限。"
+            case .fileReadNoSuchFile, .fileNoSuchFile:
+                return "找不到密钥库文件 vault.json。"
+            default:
+                break
+            }
+        }
+        if let posix = error as? POSIXError {
+            switch posix.code {
+            case .EACCES, .EPERM:
+                return "没有权限读取密钥库文件，请检查文件访问权限。"
+            case .ENOENT:
+                return "找不到密钥库文件 vault.json。"
+            default:
+                break
+            }
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSCocoaErrorDomain {
+            if nsError.code == NSFileReadNoPermissionError || nsError.code == NSFileWriteNoPermissionError {
+                return "没有权限读取密钥库文件，请检查文件访问权限。"
+            }
+            if nsError.code == NSFileReadNoSuchFileError || nsError.code == NSFileNoSuchFileError {
+                return "找不到密钥库文件 vault.json。"
+            }
+        } else if nsError.domain == NSPOSIXErrorDomain {
+            if nsError.code == Int(EACCES) || nsError.code == Int(EPERM) {
+                return "没有权限读取密钥库文件，请检查文件访问权限。"
+            }
+            if nsError.code == Int(ENOENT) {
+                return "找不到密钥库文件 vault.json。"
+            }
+        }
+        if error is DecodingError {
+            return "密钥库文件可能已损坏，无法读取。"
+        }
+        return "无法读取密钥库文件，请检查文件是否损坏或被占用。"
+    }
+
+    private static func nextCorruptArchiveURL(for url: URL, timestamp: Date) -> URL {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stamp = formatter.string(from: timestamp)
+        let dir = url.deletingLastPathComponent()
+        let baseName = "\(url.lastPathComponent).corrupt.\(stamp)"
+        let baseURL = dir.appendingPathComponent(baseName)
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: baseURL.path) { return baseURL }
+        var index = 1
+        while true {
+            let candidate = dir.appendingPathComponent("\(baseName)-\(index)")
+            if !fm.fileExists(atPath: candidate.path) { return candidate }
+            index += 1
+        }
+    }
+
+    private func write(creating: Bool = false, rekeying: Bool = false, rotateBackup: Bool = true) throws {
         guard isOpen else { throw VaultError.locked }
         var plaintext = try Vault.jsonEncoder().encode(data)
         defer { plaintext.resetBytes(in: 0..<plaintext.count) }
@@ -102,7 +221,7 @@ public final class Vault {
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         let encoded = try encoder.encode(header)
         guard encoded.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MiB") }
-        try Vault.writeKeepingBackup(encoded, to: fileURL, creating: creating, rekeying: rekeying)
+        try Vault.writeKeepingBackup(encoded, to: fileURL, creating: creating, rekeying: rekeying, rotateBackup: rotateBackup)
     }
 
     public struct PendingKey: Sendable {
@@ -188,7 +307,8 @@ public final class Vault {
         else { throw VaultError.corrupt("不认识的密钥库格式") }
         guard validIterations.contains(header.kdf.iterations),
               Data(base64Encoded: header.kdf.salt)?.count == saltSize,
-              Data(base64Encoded: header.nonce)?.count == nonceSize
+              Data(base64Encoded: header.nonce)?.count == nonceSize,
+              (Data(base64Encoded: header.data)?.count ?? 0) >= tagSize
         else { throw VaultError.corrupt("参数异常") }
         return header
     }
@@ -199,7 +319,7 @@ public final class Vault {
               let nonce = Data(base64Encoded: header.nonce),
               let blob = Data(base64Encoded: header.data),
               blob.count >= tagSize
-        else { throw VaultError.corrupt("base64") }
+        else { throw VaultError.corrupt("文件内容已损坏") }
         var plaintext: Data
         do {
             let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: nonce),
@@ -241,8 +361,8 @@ public final class Vault {
         return Data(bytes)
     }
 
-    /// Writes atomically (temp file + rename), keeping the previous version as vault.json.bak.
-    static func writeKeepingBackup(_ content: Data, to url: URL, creating: Bool, rekeying: Bool) throws {
+    /// Writes atomically (temp file + rename), optionally keeping the previous version as vault.json.bak.
+    static func writeKeepingBackup(_ content: Data, to url: URL, creating: Bool, rekeying: Bool, rotateBackup: Bool = true) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         if creating {
@@ -254,11 +374,11 @@ public final class Vault {
             }
             return
         }
-        let backup = url.appendingPathExtension("bak")
+        let backup = backupURL(for: url)
         if rekeying {
             // A successful password change must not leave a copy readable with the old password.
             try content.write(to: backup, options: .atomic)
-        } else {
+        } else if rotateBackup {
             try readBounded(url).write(to: backup, options: .atomic)
         }
         try content.write(to: url, options: .atomic)

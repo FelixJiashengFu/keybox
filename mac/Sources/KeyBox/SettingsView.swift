@@ -64,9 +64,9 @@ struct SettingsView: View {
 
             Section("数据") {
                 Text(model.paths.dir.path).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 保留上一版，改主密码时会同步更新备份。")
+                Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改主密码时会同步更新备份。")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([model.paths.vault]) }
+                Button("在访达中显示") { model.revealDataFolder() }
             }
 
             Section("关于") {

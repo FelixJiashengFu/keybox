@@ -47,5 +47,15 @@ static class Glass
             Wash(.4, "79FFFFFF", "0DF2FAFF", "22B4EDFF");
         resources["FocusLine"] = highContrast ? SystemColors.HighlightBrush :
             new SolidColorBrush(Hex(dark ? "8BC9FF" : "075BAE"));
+        resources["RecoverySurface"] = highContrast ? SystemColors.WindowBrush :
+            new SolidColorBrush(Hex(dark ? "28C83C4B" : "C4FFF1F2"));
+        resources["RecoveryBorder"] = highContrast ? SystemColors.WindowTextBrush :
+            new SolidColorBrush(Hex(dark ? "5CE0606E" : "B8FECDD3"));
+        resources["RecoveryAccentSurface"] = highContrast ? SystemColors.HighlightBrush :
+            new SolidColorBrush(Hex(dark ? "333B82F6" : "E6EFF6FF"));
+        resources["RecoveryAccentBorder"] = highContrast ? SystemColors.HighlightBrush :
+            new SolidColorBrush(Hex(dark ? "6660A5FA" : "CCBFDBFE"));
+        resources["RecoveryAccentText"] = highContrast ? SystemColors.HighlightTextBrush :
+            new SolidColorBrush(Hex(dark ? "93C5FD" : "1D4ED8"));
     }
 }

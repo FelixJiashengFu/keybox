@@ -88,10 +88,86 @@ public sealed class Vault
 
     public byte[] ExportKey() => IsOpen ? (byte[])key.Clone() : throw new InvalidOperationException("密钥库已锁定");
 
-    public void Save()
+    public void Save() => Save(rotateBackup: true);
+
+    public void Save(bool rotateBackup)
     {
         if (!IsOpen) throw new InvalidOperationException("密钥库已锁定");
-        AppFile.Write(FilePath, Encrypt(key, salt, iterations), backup: FilePath + ".bak");
+        AppFile.Write(FilePath, Encrypt(key, salt, iterations), backup: rotateBackup ? BackupPath(FilePath) : null);
+    }
+
+    public static string BackupPath(string filePath) => filePath + ".bak";
+
+    public static bool HasValidBackup(string filePath)
+    {
+        var backupPath = BackupPath(filePath);
+        if (!File.Exists(backupPath)) return false;
+        try
+        {
+            _ = ReadHeader(backupPath);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Verifies that <c>vault.json.bak</c> decrypts with <paramref name="password"/>, archives the
+    /// damaged primary file to <c>vault.json.corrupt.&lt;yyyyMMdd-HHmmss&gt;</c>, and atomically
+    /// promotes the backup into place. Throws <see cref="WrongPasswordException"/> without touching
+    /// any file if the password does not match the backup.
+    /// </summary>
+    public static Vault RestoreFromBackup(string filePath, string password, DateTime? timestamp = null)
+    {
+        var backupPath = BackupPath(filePath);
+        if (!File.Exists(backupPath)) throw new InvalidDataException("未找到可用的自动备份");
+
+        var header = ReadHeader(backupPath);
+        var opened = Decrypt(filePath, header, DeriveKey(password, header.Kdf.Salt, header.Kdf.Iterations));
+        try
+        {
+            if (File.Exists(filePath))
+            {
+                var corruptPath = NextCorruptArchivePath(filePath, timestamp ?? DateTime.Now);
+                File.Copy(filePath, corruptPath, overwrite: false);
+            }
+            File.Move(backupPath, filePath, overwrite: true);
+            return opened;
+        }
+        catch
+        {
+            opened.Close();
+            throw;
+        }
+    }
+
+    /// <summary>Maps vault open/recovery exceptions to plain-language user messages without internal tokens.</summary>
+    public static string DescribeOpenError(Exception ex) => ex switch
+    {
+        UnauthorizedAccessException => "没有权限读取密钥库文件，请检查文件访问权限。",
+        FileNotFoundException or DirectoryNotFoundException => "找不到密钥库文件 vault.json。",
+        InvalidDataException data when data.Message.Contains("大小限制") || data.Message.Contains("16 MiB") || data.Message.Contains("文件为空")
+            => "密钥库文件为空或超过 16 MiB 大小限制。",
+        InvalidDataException data when data.Message.Contains("不认识的密钥库格式")
+            => "无法识别密钥库文件格式，文件可能已被修改或版本不兼容。",
+        InvalidDataException or JsonException or FormatException
+            => "密钥库文件可能已损坏，无法读取。",
+        IOException => "无法读取密钥库文件，请检查文件是否损坏或被占用。",
+        _ => "无法读取密钥库文件，请检查文件状态和访问权限。",
+    };
+
+    static string NextCorruptArchivePath(string filePath, DateTime timestamp)
+    {
+        var stamp = timestamp.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+        var basePath = $"{filePath}.corrupt.{stamp}";
+        if (!File.Exists(basePath)) return basePath;
+        for (int i = 1; ; i++)
+        {
+            var candidate = $"{basePath}-{i}";
+            if (!File.Exists(candidate)) return candidate;
+        }
     }
 
     byte[] Encrypt(byte[] encryptionKey, byte[] encryptionSalt, int rounds)
