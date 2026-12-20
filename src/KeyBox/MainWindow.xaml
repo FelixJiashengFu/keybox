@@ -15,18 +15,6 @@
         <Style x:Key="FieldCaption" TargetType="TextBlock" BasedOn="{StaticResource Caption}">
             <Setter Property="Margin" Value="0,14,0,6" />
         </Style>
-        <Style x:Key="Secondary" TargetType="TextBlock">
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-        </Style>
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource ReadingSurface}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="16" />
-            <Setter Property="Padding" Value="18,14" />
-            <Setter Property="Margin" Value="0,0,0,10" />
-        </Style>
         <Style x:Key="Glyph" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
             <Setter Property="FontSize" Value="14" />
@@ -102,7 +90,7 @@
                         Margin="0,18,0,0" Padding="0,8" Click="UnlockClick" Content="解锁" />
                 <Button x:Name="QuickUnlockButton" Style="{StaticResource GlassButton}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Padding="0,8"
                         Click="QuickUnlockClick" Visibility="Collapsed" Content="用本机 Windows 账户解锁" />
-                <TextBlock x:Name="CreateHint" Style="{StaticResource Secondary}" FontSize="12" Margin="0,16,0,0"
+                <TextBlock x:Name="CreateHint" Style="{StaticResource Note}" Margin="0,16,0,0"
                            Visibility="Collapsed"
                            Text="主密码只用来在本机加密你的 Key（AES-256-GCM），不会保存在任何地方。忘记它就再也打不开密钥匣，请记牢。" />
             </StackPanel>
@@ -131,8 +119,8 @@
                     <DockPanel Margin="2,0,0,14">
                         <Image Source="pack://application:,,,/Assets/KeyBox.png" Width="30" Height="30"
                                RenderOptions.BitmapScalingMode="HighQuality" />
-                        <TextBlock x:Name="CountText" DockPanel.Dock="Right" Style="{StaticResource Secondary}"
-                                   FontSize="12" VerticalAlignment="Center" />
+                        <TextBlock x:Name="CountText" DockPanel.Dock="Right" Style="{StaticResource Note}"
+                                   VerticalAlignment="Center" />
                         <TextBlock Text="密钥匣" FontSize="20" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center" />
                     </DockPanel>
 
@@ -332,7 +320,7 @@
                                     <Button x:Name="WriteEnvButton" Style="{StaticResource IconButton}" Tag="&#xE7EF;"
                                             Content="写入用户环境变量" Click="WriteEnvClick" Margin="0,0,8,6" />
                                 </WrapPanel>
-                                <TextBlock x:Name="EnvStatus" Style="{StaticResource Secondary}" FontSize="12" Margin="0,2,0,0" />
+                                <TextBlock x:Name="EnvStatus" Style="{StaticResource Note}" Margin="0,2,0,0" />
                             </StackPanel>
                         </Border>
 
@@ -363,7 +351,7 @@
                                             Click="TestClick" DockPanel.Dock="Left" VerticalAlignment="Top" />
                                     <TextBlock x:Name="TestResultText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="14,0,0,0" />
                                 </DockPanel>
-                                <TextBlock x:Name="TestHint" Style="{StaticResource Secondary}" FontSize="12" Margin="0,10,0,0"
+                                <TextBlock x:Name="TestHint" Style="{StaticResource Note}" Margin="0,10,0,0"
                                            Text="点击后才会把 Key 发往目标服务器。DeepSeek 还会查询余额。" />
                             </StackPanel>
                         </Border>
@@ -396,7 +384,7 @@
                         <TextBlock Text="API Key（必填）" Style="{StaticResource FieldCaption}" />
                         <PasswordBox x:Name="KeyInput" AutomationProperties.Name="API Key" PasswordChanged="KeyInputChanged"
                                      DataObject.Pasting="KeyPasting" FontFamily="{StaticResource MonoFont}" />
-                        <TextBlock Style="{StaticResource Secondary}" FontSize="12" Margin="0,6,0,0"
+                        <TextBlock Style="{StaticResource Note}" Margin="0,6,0,0"
                                    Text="直接粘贴 Key、.env、export、$env:、请求头或 JSON。多条请用「智能粘贴」。" />
                         <TextBlock x:Name="KeyGuessHint" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"
                                    Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />

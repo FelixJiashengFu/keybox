@@ -5,12 +5,7 @@
         Background="{DynamicResource Stage}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Icon="pack://application:,,,/Assets/KeyBox.ico">
     <Window.Resources>
-        <Style x:Key="Card" TargetType="Border">
-            <Setter Property="Background" Value="{DynamicResource ReadingSurface}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="15" />
-            <Setter Property="Padding" Value="18,14" />
+        <Style x:Key="SettingsCard" TargetType="Border" BasedOn="{StaticResource Card}">
             <Setter Property="Margin" Value="0,0,0,12" />
         </Style>
         <Style x:Key="Heading" TargetType="TextBlock">
@@ -18,18 +13,13 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="0,0,0,10" />
         </Style>
-        <Style x:Key="Note" TargetType="TextBlock">
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="TextWrapping" Value="Wrap" />
-            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
-        </Style>
     </Window.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="24,18,24,20">
             <TextBlock Text="设置" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,16" />
 
-            <Border Style="{StaticResource Card}">
+            <Border Style="{StaticResource SettingsCard}">
                 <StackPanel>
                     <TextBlock Text="安全" Style="{StaticResource Heading}" />
                     <Grid>
@@ -70,7 +60,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource Card}">
+            <Border Style="{StaticResource SettingsCard}">
                 <StackPanel>
                     <TextBlock Text="修改主密码" Style="{StaticResource Heading}" />
                     <TextBlock Text="当前主密码" Style="{StaticResource Note}" Margin="0,0,0,4" />
@@ -86,7 +76,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource Card}">
+            <Border Style="{StaticResource SettingsCard}">
                 <StackPanel>
                     <TextBlock Text="数据" Style="{StaticResource Heading}" />
                     <TextBox x:Name="DataPathText" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0"
@@ -97,7 +87,7 @@
                 </StackPanel>
             </Border>
 
-            <Border Style="{StaticResource Card}">
+            <Border Style="{StaticResource SettingsCard}">
                 <StackPanel>
                     <TextBlock Text="关于" Style="{StaticResource Heading}" />
                     <TextBlock x:Name="AboutText" Style="{StaticResource Note}" />
