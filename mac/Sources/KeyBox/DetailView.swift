@@ -174,15 +174,51 @@ struct EditView: View {
                         .font(.system(size: 24, weight: .semibold))
                         .lineLimit(1)
                     Spacer()
-                    Button("取消") { model.cancelEdit() }
+                    Button("取消") { model.requestCancelEdit() }
                         .keyboardShortcut(.cancelAction)
                     Button { model.saveDraft() } label: { Label("保存", systemImage: "checkmark") }
                         .modifier(VaultAction())
                         .keyboardShortcut("s")
                         .help("保存（⌘S）")
                 }
+                if model.draftRecovered {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.counterclockwise.circle.fill")
+                            .foregroundColor(.accentColor)
+                        Text("已恢复自动锁定前未保存的草稿")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button { model.draftRecovered = false } label: {
+                            Image(systemName: "xmark")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .help("关闭提示")
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.1)))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accentColor.opacity(0.25)))
+                    .padding(.top, 12)
+                }
                 if let error = model.editError {
-                    Text(error).foregroundColor(.red).padding(.top, 8)
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.circle.fill")
+                            .foregroundColor(.red)
+                            .padding(.top, 1)
+                        Text(error)
+                            .font(.callout)
+                            .foregroundColor(.red)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.red.opacity(0.08)))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.red.opacity(0.25)))
+                    .padding(.top, 10)
                 }
 
                 Field("API Key（必填）") {
@@ -229,6 +265,7 @@ struct EditView: View {
                         .padding(4)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+                        .onChange(of: draft.notes) { _ in model.editError = nil }
                 }
             }
             .padding(.horizontal, 28)
