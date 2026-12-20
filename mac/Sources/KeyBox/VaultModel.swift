@@ -513,7 +513,3 @@ final class VaultModel: ObservableObject {
         }
     }
 }
-
-extension String {
-    var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
-}

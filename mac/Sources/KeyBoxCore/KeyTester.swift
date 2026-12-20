@@ -51,7 +51,7 @@ public enum KeyTester {
         var base = e.baseUrl.isEmpty ? (preset?.baseUrl ?? "") : e.baseUrl
         while base.hasSuffix("/") { base.removeLast() }
         guard kind != .none, !base.isEmpty else { return (nil, "此服务商没有内置测试，或缺少 Base URL。") }
-        guard (1...16384).contains(e.key.utf8.count), e.key.utf8.allSatisfy({ (33...126).contains($0) }) else {
+        guard Snippets.isKey(e.key) else {
             return (nil, "测试只接受单行、无空格的 ASCII Key（最多 16 KiB）。")
         }
 
