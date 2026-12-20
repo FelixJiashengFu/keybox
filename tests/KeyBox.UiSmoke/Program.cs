@@ -15,7 +15,7 @@ namespace KeyBox.UiSmoke;
 /// UI Automation and saves screenshots. Use --skip-clipboard on a personal desktop,
 /// since the full clipboard tests replace its contents with synthetic samples.
 /// </summary>
-static class Program
+static partial class Program
 {
     static readonly List<string> Failures = [];
     static string shotDir = "";
@@ -436,7 +436,16 @@ static class Program
     }
 
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
-    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
-    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
-    [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(nint value);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetProcessDpiAwarenessContext(nint value);
 }

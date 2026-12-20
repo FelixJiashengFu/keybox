@@ -9,19 +9,34 @@ namespace KeyBox.Core;
 /// Copies secrets so that Windows clipboard history (Win+V) and cloud clipboard skip them,
 /// and clears the clipboard again after a delay if it still holds what we put there.
 /// </summary>
-public static class SecureClipboard
+public static partial class SecureClipboard
 {
     const string Marker = "KeyBox.ProtectedCopy";
     static readonly uint markerId = RegisterClipboardFormat(Marker);
     static uint copiedSequence;
     static DispatcherTimer? timer;
 
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterClipboardFormat(string name);
-    [DllImport("user32.dll")] static extern uint GetClipboardSequenceNumber();
-    [DllImport("user32.dll")] static extern bool IsClipboardFormatAvailable(uint format);
-    [DllImport("user32.dll")] static extern bool OpenClipboard(IntPtr owner);
-    [DllImport("user32.dll")] static extern bool EmptyClipboard();
-    [DllImport("user32.dll")] static extern bool CloseClipboard();
+    [LibraryImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial uint RegisterClipboardFormat(string name);
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetClipboardSequenceNumber();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsClipboardFormatAvailable(uint format);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool OpenClipboard(IntPtr owner);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool EmptyClipboard();
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool CloseClipboard();
 
     public static void Copy(string text, int clearAfterSeconds)
     {

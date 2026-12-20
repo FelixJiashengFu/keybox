@@ -6,6 +6,7 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RootNamespace>KeyBox</RootNamespace>
     <AssemblyName>KeyBox</AssemblyName>
     <ApplicationIcon>Assets\KeyBox.ico</ApplicationIcon>
