@@ -83,7 +83,7 @@ struct KeyBoxCommands: Commands {
             Button("从环境变量导入…") { model.openImport() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
                 .disabled(!model.isUnlocked || model.draft != nil)
-            Button("粘贴导入…") { model.openPaste() }
+            Button("智能粘贴…") { model.openPaste() }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
                 .disabled(!model.isUnlocked || model.draft != nil || model.importRequest != nil)
         }

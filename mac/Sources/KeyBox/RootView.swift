@@ -57,8 +57,9 @@ struct LockView: View {
     @EnvironmentObject var model: VaultModel
     @State private var password = ""
     @State private var confirm = ""
-    @FocusState private var focused: Bool
+    @FocusState private var focused: Focus?
 
+    private enum Focus { case password, confirm }
     private var creating: Bool { model.isCreating }
 
     // Requesting NSApp.applicationIconImage can synchronously block the first window on
@@ -88,13 +89,20 @@ struct LockView: View {
                 SecureField("", text: $password)
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.large)
-                    .focused($focused)
-                    .onSubmit(submit)
+                    .focused($focused, equals: .password)
+                    .onSubmit {
+                        if creating && confirm.isEmpty {
+                            focused = .confirm
+                        } else {
+                            submit()
+                        }
+                    }
                 if creating {
                     Text("再输入一次").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
                     SecureField("", text: $confirm)
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.large)
+                        .focused($focused, equals: .confirm)
                         .onSubmit(submit)
                 }
                 if let error = model.lockError {
@@ -137,7 +145,7 @@ struct LockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(VaultBackdrop())
         .onAppear {
-            focused = true
+            focused = .password
             // Offer Touch ID right away when the app opens (not again after a manual lock).
             if model.quickUnlockReady && !model.autoQuickUnlockTried {
                 model.autoQuickUnlockTried = true
@@ -152,7 +160,10 @@ struct LockView: View {
                 await model.create(password: password, confirm: confirm)
             } else {
                 await model.unlock(password: password)
-                if !model.isUnlocked { password = "" }
+                if !model.isUnlocked {
+                    password = ""
+                    focused = .password
+                }
             }
         }
     }
@@ -186,7 +197,7 @@ struct MainView: View {
                 Button { model.beginAdd() } label: { Label("新增", systemImage: "plus") }
                     .help("新增 API Key（⌘N）")
                     .disabled(model.draft != nil)
-                Button { model.openPaste() } label: { Label("粘贴导入", systemImage: "doc.on.clipboard") }
+                Button { model.openPaste() } label: { Label("智能粘贴", systemImage: "doc.on.clipboard") }
                     .help("粘贴 Key、请求头、.env 或 JSON，预览后导入（⇧⌘V）")
                     .disabled(model.draft != nil)
                 Button { model.openImport() } label: { Label("从环境变量导入", systemImage: "square.and.arrow.down") }
@@ -235,12 +246,19 @@ struct SidebarView: View {
             }
         }
         .safeAreaInset(edge: .bottom) {
-            Text(model.entries.isEmpty ? "" : "\(model.entries.count) 个 Key · 双击复制")
+            Text(footerText)
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 8)
         }
+    }
+
+    private var footerText: String {
+        guard !model.entries.isEmpty else { return "" }
+        let shown = model.filtered.count
+        let total = model.entries.count
+        return shown == total ? "\(total) 个 Key · 双击复制" : "\(shown) / \(total) 个 Key · 双击复制"
     }
 }
 
@@ -288,7 +306,7 @@ struct EmptyStateView: View {
                 HStack {
                     Button { model.beginAdd() } label: { Label("新增", systemImage: "plus") }
                         .modifier(VaultAction())
-                    Button { model.openPaste() } label: { Label("粘贴导入", systemImage: "doc.on.clipboard") }
+                    Button { model.openPaste() } label: { Label("智能粘贴", systemImage: "doc.on.clipboard") }
                     Button { model.openImport() } label: { Label("环境变量", systemImage: "square.and.arrow.down") }
                 }
                 .controlSize(.large)
