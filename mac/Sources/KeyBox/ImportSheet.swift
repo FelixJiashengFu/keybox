@@ -37,7 +37,7 @@ struct ImportSheet: View {
                                 Text(row.candidate.name.isEmpty ? row.candidate.guess?.name ?? "未命名" : row.candidate.name)
                                     .font(monoFont).fontWeight(.semibold)
                                 Text(ApiEntry.mask(row.candidate.value)).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
-                                Text(note(row.candidate)).font(.caption).foregroundColor(row.candidate.conflict ? .orange : .secondary)
+                                Text(note(row.candidate)).font(.caption).foregroundStyle(row.candidate.conflict ? .orange : Color.secondary)
                             }
                         }
                         .disabled(row.candidate.alreadyStored)
