@@ -17,6 +17,14 @@ struct ImportSheet: View {
         _rows = State(initialValue: request.candidates.map { Row(candidate: $0, checked: !$0.alreadyStored && !$0.conflict && $0.guess != nil) })
     }
 
+    private var importableCount: Int {
+        rows.filter { !$0.candidate.alreadyStored }.count
+    }
+
+    private var selectedCount: Int {
+        rows.filter { $0.checked && !$0.candidate.alreadyStored }.count
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(summary == nil ? "从环境变量导入" : "粘贴导入").font(.title2).fontWeight(.semibold)
@@ -25,6 +33,24 @@ struct ImportSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
+            if importableCount > 0 {
+                HStack(spacing: 8) {
+                    Button("全选") { selectAll() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button("取消全选") { deselectAll() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Button("仅选新识别") { selectRecognizedOnly() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    Spacer()
+                    Text("已选 \(selectedCount) / \(importableCount) 项可导入")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             if rows.isEmpty {
                 Text("没找到像 Key 的变量。可以关掉这个窗口，点「新增」手动粘贴。")
                     .foregroundStyle(.secondary)
@@ -32,16 +58,44 @@ struct ImportSheet: View {
             } else {
                 List {
                     ForEach($rows) { $row in
+                        let isConflict = !row.candidate.alreadyStored && row.candidate.conflict
                         Toggle(isOn: $row.checked) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.candidate.name.isEmpty ? row.candidate.guess?.name ?? "未命名" : row.candidate.name)
-                                    .font(monoFont).fontWeight(.semibold)
-                                Text(ApiEntry.mask(row.candidate.value)).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
-                                Text(note(row.candidate)).font(.caption).foregroundColor(row.candidate.conflict ? .orange : .secondary)
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                    Text(row.candidate.name.isEmpty ? row.candidate.guess?.name ?? "未命名" : row.candidate.name)
+                                        .font(monoFont).fontWeight(.semibold)
+                                    Spacer()
+                                    Text(ApiEntry.mask(row.candidate.value))
+                                        .font(.system(.caption, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                }
+                                if isConflict {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text("前缀冲突")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(.orange)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2)
+                                            .background(Capsule().fill(Color.orange.opacity(0.16)))
+                                            .overlay(Capsule().strokeBorder(Color.orange.opacity(0.45), lineWidth: 1))
+                                            .fixedSize()
+                                        Text(note(row.candidate))
+                                            .font(.caption)
+                                            .foregroundStyle(.orange)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                } else {
+                                    Text(note(row.candidate))
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                             }
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .disabled(row.candidate.alreadyStored)
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 3)
+                        .listRowBackground(isConflict ? Color.orange.opacity(0.08) : nil)
                     }
                 }
                 .listStyle(.bordered(alternatesRowBackgrounds: true))
@@ -51,22 +105,41 @@ struct ImportSheet: View {
                 Spacer()
                 Button("取消") { model.importRequest = nil }
                     .keyboardShortcut(.cancelAction)
-                Button("导入所选（\(rows.filter(\.checked).count)）") {
+                Button("导入所选（\(selectedCount)）") {
                     model.importSelected(rows.filter { $0.checked && !$0.candidate.alreadyStored }.map(\.candidate))
                 }
                 .modifier(VaultAction())
                 .keyboardShortcut(.defaultAction)
-                .disabled(!rows.contains { $0.checked && !$0.candidate.alreadyStored })
+                .disabled(selectedCount == 0)
             }
         }
         .padding(22)
-        .frame(width: 580, height: 500)
+        .frame(width: 600, height: 520)
+    }
+
+    private func selectAll() {
+        for i in rows.indices {
+            rows[i].checked = !rows[i].candidate.alreadyStored
+        }
+    }
+
+    private func deselectAll() {
+        for i in rows.indices {
+            rows[i].checked = false
+        }
+    }
+
+    private func selectRecognizedOnly() {
+        for i in rows.indices {
+            let c = rows[i].candidate
+            rows[i].checked = !c.alreadyStored && !c.conflict && c.guess != nil
+        }
     }
 
     private func note(_ c: EnvCandidate) -> String {
         let source = "来自 " + c.source
         if c.alreadyStored { return source + " · 已经在密钥匣里了" }
-        if c.conflict { return "变量名和 Key 前缀不一致。导入时将保留空白服务商和地址。" }
+        if c.conflict { return source + " · 变量名和 Key 前缀不一致。导入时将保留空白服务商和地址。" }
         if let p = c.guess { return source + " · 识别为 " + p.name }
         return source + " · 未识别服务商，导入后可以再编辑"
     }

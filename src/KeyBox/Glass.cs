@@ -14,6 +14,12 @@ static class Glass
         var dark = Registry.GetValue(prefs, "AppsUseLightTheme", 1) is 0;
         var solid = highContrast || Registry.GetValue(prefs, "EnableTransparency", 1) is 0;
         static Color Hex(string text) => (Color)ColorConverter.ConvertFromString("#" + text);
+        static SolidColorBrush Solid(string text)
+        {
+            var brush = new SolidColorBrush(Hex(text));
+            brush.Freeze();
+            return brush;
+        }
         static LinearGradientBrush Wash(double angle, params string[] stops)
         {
             var brush = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(angle, 1) };
@@ -46,6 +52,14 @@ static class Glass
         resources["HoverSheen"] = solid ? Brushes.Transparent :
             Wash(.4, "79FFFFFF", "0DF2FAFF", "22B4EDFF");
         resources["FocusLine"] = highContrast ? SystemColors.HighlightBrush :
-            new SolidColorBrush(Hex(dark ? "8BC9FF" : "075BAE"));
+            Solid(dark ? "8BC9FF" : "075BAE");
+        resources["WarningForeground"] = highContrast ? SystemColors.WindowTextBrush :
+            Solid(dark ? "FFB77D" : "904D00");
+        resources["WarningBadgeBackground"] = highContrast ? SystemColors.WindowBrush :
+            Solid(dark ? "3D2914" : "FFDCC3");
+        resources["WarningBorder"] = highContrast ? SystemColors.WindowTextBrush :
+            Solid(dark ? "80FE932C" : "99FE932C");
+        resources["WarningCardBackground"] = highContrast ? SystemColors.WindowBrush :
+            Solid(dark ? "1FFE932C" : "33FFDCC3");
     }
 }
