@@ -255,3 +255,32 @@ final class KeyTesterTests: XCTestCase {
         XCTAssertFalse(KeyTester.canTest(ApiEntry(provider: "某云", key: "k")))
     }
 }
+
+final class AppSettingsTests: XCTestCase {
+    func testSaveRoundTripsAndThrowsWhenUnwritable() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("keybox-settings-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let file = dir.appendingPathComponent("settings.json")
+        var settings = AppSettings()
+        settings.autoLockMinutes = 10
+        settings.clipboardSeconds = 60
+        settings.quickUnlock = true
+        try settings.save(to: file)
+        XCTAssertEqual(AppSettings.load(from: file), settings)
+
+        // Writing under a path whose parent is a regular file always fails regardless of user privileges.
+        let invalidDestination = file.appendingPathComponent("settings.json")
+        XCTAssertThrowsError(try settings.save(to: invalidDestination))
+
+        // Writing into a read-only directory also throws for non-root users.
+        if geteuid() != 0 {
+            let readOnlyDir = dir.appendingPathComponent("readonly")
+            try FileManager.default.createDirectory(at: readOnlyDir, withIntermediateDirectories: true)
+            try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyDir.path)
+            defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyDir.path) }
+            XCTAssertThrowsError(try settings.save(to: readOnlyDir.appendingPathComponent("settings.json")))
+        }
+    }
+}

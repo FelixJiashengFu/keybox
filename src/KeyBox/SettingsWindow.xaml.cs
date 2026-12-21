@@ -4,6 +4,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using KeyBox.Core;
 
 namespace KeyBox;
@@ -31,6 +32,7 @@ public partial class SettingsWindow : Window
             + $"加密：AES-256-GCM，密钥由主密码经 PBKDF2-HMAC-SHA256（{Vault.DefaultIterations:N0} 次迭代）派生。\n"
             + "密钥库保存在本机。点击测试时会向目标地址发送 Key。修改主密码后，本机自动备份也使用新密码。";
         loading = false;
+        Closed += (_, _) => ClearPasswordFields();
     }
 
     // A value edited by hand in settings.json that is not in the list gets its own item.
@@ -87,39 +89,81 @@ public partial class SettingsWindow : Window
         }
     }
 
+    void PasswordKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter) return;
+        e.Handled = true;
+        if (!vault.IsOpen || !ChangeButton.IsEnabled) return;
+        var active = sender == CurrentBox ? PasswordBoxTarget.Current
+            : sender == NewBox ? PasswordBoxTarget.New
+            : PasswordBoxTarget.Repeat;
+        switch (PasswordChangePolicy.NextFocusOrSubmit(active, NewBox.Password.Length == 0, RepeatBox.Password.Length == 0))
+        {
+            case PasswordBoxTarget.New:
+                NewBox.Focus();
+                break;
+            case PasswordBoxTarget.Repeat:
+                RepeatBox.Focus();
+                break;
+            default:
+                ChangePasswordClick(sender, e);
+                break;
+        }
+    }
+
     async void ChangePasswordClick(object sender, RoutedEventArgs e)
     {
+        if (!ChangeButton.IsEnabled) return;
+        if (!vault.IsOpen) { ClearPasswordFields(); return; }
         var current = CurrentBox.Password;
         var next = NewBox.Password;
         if (next.Length < 8) { Status("新主密码至少 8 位。", false); return; }
         if (next != RepeatBox.Password) { Status("两次输入的新主密码不一样。", false); return; }
+        if (next.Normalize() == current.Normalize()) { Status("新主密码和当前的一样。", false); return; }
 
         ChangeButton.IsEnabled = QuickUnlockCheck.IsEnabled = false;
+        ChangeProgress.Visibility = Visibility.Visible;
         Status("正在修改…", null);
         bool changed = false;
+        var outcome = PasswordChangeOutcome.FailedBeforeRekey;
         try
         {
-            if (next.Normalize() == current.Normalize()) { Status("新主密码和当前的一样。", false); return; }
             using var pending = await Task.Run<Vault.PendingKey?>(() => vault.CheckPassword(current) ? Vault.PrepareKey(next) : null);
-            if (!IsVisible || !vault.IsOpen) return;
-            if (pending is null) { Status("当前主密码不对。", false); return; }
+            if (!IsVisible || !vault.IsOpen) { outcome = PasswordChangeOutcome.VaultLockedOrClosed; return; }
+            if (pending is null) { outcome = PasswordChangeOutcome.WrongCurrentPassword; Status("当前主密码不对。", false); return; }
             vault.Rekey(pending);
             changed = true;
             if (QuickUnlockCheck.IsChecked == true) DeviceUnlock.Enable(paths, vault);
+            outcome = PasswordChangeOutcome.Succeeded;
             Status("主密码已修改。下次解锁请用新密码。", true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
             or ArgumentException or CryptographicException)
         {
+            outcome = changed ? PasswordChangeOutcome.FailedAfterRekey : PasswordChangeOutcome.FailedBeforeRekey;
             Status(changed ? "密码已修改，免密更新失败。请用新密码解锁。" : "修改失败，主文件仍用原密码。", false);
         }
         finally
         {
-            CurrentBox.Clear();
-            NewBox.Clear();
-            RepeatBox.Clear();
+            ApplyFieldAction(PasswordChangePolicy.DecideFieldAction(outcome));
+            ChangeProgress.Visibility = Visibility.Collapsed;
             ChangeButton.IsEnabled = QuickUnlockCheck.IsEnabled = true;
         }
+    }
+
+    void ApplyFieldAction(PasswordFieldAction action)
+    {
+        if (action.ClearCurrent) CurrentBox.Clear();
+        if (action.ClearNew) NewBox.Clear();
+        if (action.ClearRepeat) RepeatBox.Clear();
+        if (action.FocusCurrent && IsVisible) CurrentBox.Focus();
+    }
+
+    void ClearPasswordFields()
+    {
+        CurrentBox.Clear();
+        NewBox.Clear();
+        RepeatBox.Clear();
     }
 
     void Status(string text, bool? ok)

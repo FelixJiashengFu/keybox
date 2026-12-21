@@ -3,18 +3,25 @@ import KeyBoxCore
 import SwiftUI
 
 struct SettingsView: View {
+    private enum PasswordField { case current, new, again }
+
     @EnvironmentObject var model: VaultModel
     @State private var current = ""
     @State private var newPassword = ""
     @State private var again = ""
     @State private var status: (message: String, ok: Bool)?
     @State private var working = false
+    @State private var settingsError: String?
     @State private var quickUnlockError: String?
+    @FocusState private var passwordFocus: PasswordField?
 
     var body: some View {
         Form {
             Section("安全") {
-                Picker("空闲多久自动锁定", selection: $model.settings.autoLockMinutes) {
+                Picker("空闲多久自动锁定", selection: Binding(
+                    get: { model.settings.autoLockMinutes },
+                    set: { value in settingsError = model.updateSettings { $0.autoLockMinutes = value } }
+                )) {
                     Text("1 分钟").tag(1)
                     Text("5 分钟").tag(5)
                     Text("10 分钟").tag(10)
@@ -22,12 +29,20 @@ struct SettingsView: View {
                     Text("1 小时").tag(60)
                     Text("从不").tag(0)
                 }
-                Picker("复制后多久清除剪贴板", selection: $model.settings.clipboardSeconds) {
+                Picker("复制后多久清除剪贴板", selection: Binding(
+                    get: { model.settings.clipboardSeconds },
+                    set: { value in settingsError = model.updateSettings { $0.clipboardSeconds = value } }
+                )) {
                     Text("15 秒").tag(15)
                     Text("30 秒").tag(30)
                     Text("1 分钟").tag(60)
                     Text("2 分钟").tag(120)
                     Text("不清除").tag(0)
+                }
+                if let settingsError {
+                    Text(settingsError)
+                        .font(.caption)
+                        .foregroundColor(.red)
                 }
                 Text("复制的 Key 会标记为临时、隐藏内容，部分剪贴板工具仍可能记录。锁屏、睡眠或切换用户时会自动锁定。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -42,18 +57,18 @@ struct SettingsView: View {
 
             Section("修改主密码") {
                 SecureField("当前主密码", text: $current)
+                    .focused($passwordFocus, equals: .current)
+                    .onSubmit { handlePasswordSubmit(from: .current) }
                 SecureField("新主密码（至少 8 位）", text: $newPassword)
+                    .focused($passwordFocus, equals: .new)
+                    .onSubmit { handlePasswordSubmit(from: .new) }
                 SecureField("再输入一次", text: $again)
+                    .focused($passwordFocus, equals: .again)
+                    .onSubmit { handlePasswordSubmit(from: .again) }
                 HStack {
-                    Button(working ? "正在修改…" : "修改主密码") {
-                        working = true
-                        Task {
-                            status = await model.changePassword(current: current, new: newPassword, again: again)
-                            working = false
-                            if status?.ok == true { current = ""; newPassword = ""; again = "" }
-                        }
-                    }
-                    .disabled(!model.isUnlocked || working)
+                    Button(working ? "正在修改…" : "修改主密码", action: submitPasswordChange)
+                        .disabled(!model.isUnlocked || working)
+                    if working { ProgressView().controlSize(.small) }
                     if let s = status {
                         Text(s.message).foregroundColor(s.ok ? .green : .red)
                     } else if !model.isUnlocked {
@@ -66,7 +81,7 @@ struct SettingsView: View {
                 Text(model.paths.dir.path).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 保留上一版，改主密码时会同步更新备份。")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("在访达中显示") { NSWorkspace.shared.activateFileViewerSelecting([model.paths.vault]) }
+                Button("在访达中显示", action: showInFinder)
             }
 
             Section("关于") {
@@ -75,9 +90,58 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .onChange(of: model.isUnlocked) { unlocked in
-            if !unlocked { current = ""; newPassword = ""; again = ""; status = nil; quickUnlockError = nil }
+            if !unlocked {
+                clearPasswords()
+                status = nil
+                settingsError = nil
+                quickUnlockError = nil
+            }
         }
+        .onDisappear { clearPasswords() }
         .frame(width: 540, height: 640)
+    }
+
+    private func handlePasswordSubmit(from field: PasswordField) {
+        guard model.isUnlocked, !working else { return }
+        switch field {
+        case .current:
+            if newPassword.isEmpty { passwordFocus = .new }
+            else if again.isEmpty { passwordFocus = .again }
+            else { submitPasswordChange() }
+        case .new:
+            if again.isEmpty { passwordFocus = .again }
+            else { submitPasswordChange() }
+        case .again:
+            submitPasswordChange()
+        }
+    }
+
+    private func submitPasswordChange() {
+        guard model.isUnlocked, !working else { return }
+        working = true
+        status = nil
+        Task {
+            let result = await model.changePassword(current: current, new: newPassword, again: again)
+            working = false
+            status = result
+            if result.ok || !model.isUnlocked { clearPasswords() }
+        }
+    }
+
+    private func clearPasswords() {
+        current = ""
+        newPassword = ""
+        again = ""
+    }
+
+    private func showInFinder() {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: model.paths.vault.path) {
+            NSWorkspace.shared.activateFileViewerSelecting([model.paths.vault])
+        } else {
+            try? fm.createDirectory(at: model.paths.dir, withIntermediateDirectories: true)
+            NSWorkspace.shared.open(model.paths.dir)
+        }
     }
 
     private var about: String {

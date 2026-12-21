@@ -18,7 +18,7 @@ final class VaultModel: ObservableObject {
     /// Seconds before the idle lock, overriding settings (snapshot run only).
     var idleLimitOverride: TimeInterval?
 
-    @Published var settings: AppSettings { didSet { if settings != oldValue { settings.save(to: paths.settings) } } }
+    @Published private(set) var settings: AppSettings
     @Published private(set) var vault: Vault?
     @Published private(set) var entries: [ApiEntry] = []
     @Published var selection: ApiEntry.ID? { didSet { if selection != oldValue { revealed = false; cancelTest() } } }
@@ -147,7 +147,7 @@ final class VaultModel: ObservableObject {
         }
         guard generation == lockGeneration else { return }
         guard let opened = KeychainUnlock.open(paths) else {
-            settings.quickUnlock = false
+            _ = updateSettings { $0.quickUnlock = false }
             lockError = "免密解锁已失效（主密码可能改过），请输入主密码。"
             return
         }
@@ -469,6 +469,23 @@ final class VaultModel: ObservableObject {
         showToast("已导入 \(added.count) 个 Key")
     }
 
+    /// Persists an updated copy of settings before committing it in memory.
+    /// Returns a user-facing error message when writing settings.json fails, or nil on success.
+    @discardableResult
+    func updateSettings(_ transform: (inout AppSettings) -> Void) -> String? {
+        var candidate = settings
+        transform(&candidate)
+        if candidate == settings { return nil }
+        do {
+            try candidate.save(to: paths.settings)
+            settings = candidate
+            return nil
+        } catch {
+            objectWillChange.send()
+            return "设置保存失败，已恢复之前的设置。"
+        }
+    }
+
     /// Turns Touch ID unlock on or off; returns an error message, or nil.
     func setQuickUnlock(_ on: Bool) -> String? {
         guard let v = vault else { return "先解锁密钥匣" }
@@ -477,7 +494,10 @@ final class VaultModel: ObservableObject {
         } else {
             KeychainUnlock.remove(paths)
         }
-        settings.quickUnlock = on
+        if let err = updateSettings({ $0.quickUnlock = on }) {
+            if on { KeychainUnlock.remove(paths) } else { try? KeychainUnlock.store(v, paths: paths) }
+            return err
+        }
         return nil
     }
 
@@ -493,7 +513,7 @@ final class VaultModel: ObservableObject {
             try v.rekey(pending)
             if settings.quickUnlock {
                 do { try KeychainUnlock.store(v, paths: paths) } catch {
-                    settings.quickUnlock = false
+                    _ = updateSettings { $0.quickUnlock = false }
                     KeychainUnlock.remove(paths)
                     return ("主密码已修改。钥匙串更新失败，已关闭免密解锁。", true)
                 }
