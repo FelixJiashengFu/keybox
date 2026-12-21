@@ -124,7 +124,7 @@ final class VaultModel: ObservableObject {
             didUnlock(opened)
         } catch VaultError.wrongPassword {
             failedAttempts += 1
-            try? await Task.sleep(nanoseconds: UInt64(min(failedAttempts, 6)) * 300_000_000) // slow down guessing
+            try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
             busy = false
             lockError = "主密码不对，再试一次。"
         } catch {
@@ -263,7 +263,7 @@ final class VaultModel: ObservableObject {
         revealTask?.cancel()
         guard revealed else { return }
         revealTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 30_000_000_000)
+            try? await Task.sleep(for: .seconds(30))
             if !Task.isCancelled { self?.revealed = false }
         }
     }
@@ -508,7 +508,7 @@ final class VaultModel: ObservableObject {
         toast = text
         toastTask?.cancel()
         toastTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 3_500_000_000)
+            try? await Task.sleep(for: .seconds(3.5))
             if !Task.isCancelled { self?.toast = nil }
         }
     }

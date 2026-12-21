@@ -23,7 +23,7 @@ enum SecureClipboard {
         ourChangeCount = pb.changeCount
         guard seconds > 0 else { return true }
         clearTask = Task {
-            try? await Task.sleep(nanoseconds: UInt64(seconds) * 1_000_000_000)
+            try? await Task.sleep(for: .seconds(seconds))
             if !Task.isCancelled { clearIfOurs() }
         }
         return true
