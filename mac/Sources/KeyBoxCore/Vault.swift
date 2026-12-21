@@ -1,6 +1,7 @@
 import CommonCrypto
 import CryptoKit
 import Foundation
+import os
 
 public enum VaultError: Error, Equatable, LocalizedError {
     case wrongPassword
@@ -290,20 +291,30 @@ public final class Vault {
 }
 
 public enum ISODate {
-    public static func format(_ date: Date) -> String {
+    private static let formatter = OSAllocatedUnfairLock<ISO8601DateFormatter>(uncheckedState: {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        f.timeZone = .current
-        return f.string(from: date)
+        f.timeZone = .autoupdatingCurrent
+        return f
+    }())
+
+    private static let parser = OSAllocatedUnfairLock<ISO8601DateFormatter>(uncheckedState: {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime]
+        return f
+    }())
+
+    public static func format(_ date: Date) -> String {
+        formatter.withLockUnchecked { $0.string(from: date) }
     }
 
     /// Accepts "2026-10-29T16:08:48.7538952-04:00", "...Z", or no fraction at all.
     public static func parse(_ text: String) -> Date? {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime]
-        guard let dot = text.firstIndex(of: "."), let zone = text[dot...].firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" })
-        else { return f.date(from: text) }
-        guard let whole = f.date(from: String(text[..<dot]) + String(text[zone...])) else { return nil }
+        guard let dot = text.firstIndex(of: "."), let zone = text[dot...].firstIndex(where: { $0 == "Z" || $0 == "+" || $0 == "-" }) else {
+            return parser.withLockUnchecked { $0.date(from: text) }
+        }
+        let wholeText = String(text[..<dot]) + String(text[zone...])
+        guard let whole = parser.withLockUnchecked({ $0.date(from: wholeText) }) else { return nil }
         let digits = text[text.index(after: dot)..<zone]
         guard let fraction = Double("0." + digits) else { return nil }
         return whole.addingTimeInterval(fraction)

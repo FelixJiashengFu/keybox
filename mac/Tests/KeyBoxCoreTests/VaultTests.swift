@@ -179,7 +179,7 @@ final class VaultTests: XCTestCase {
         XCTAssertThrowsError(try v.save()) { XCTAssertEqual($0 as? VaultError, .locked) }
     }
 
-    func testDatesAsWrittenByDotNet() throws {
+    func testDatesAsWrittenByDotNet() async throws {
         let date = try XCTUnwrap(ISODate.parse("2026-10-29T16:08:48.7538952-04:00"))
         let utc = try XCTUnwrap(ISODate.parse("2026-10-29T20:08:48.7538952Z"))
         XCTAssertEqual(date.timeIntervalSince1970, utc.timeIntervalSince1970, accuracy: 1e-6)
@@ -187,5 +187,57 @@ final class VaultTests: XCTestCase {
         XCTAssertNotNil(ISODate.parse("2026-10-29T20:08:48Z"))
         let now = Date()
         XCTAssertEqual(try XCTUnwrap(ISODate.parse(ISODate.format(now))).timeIntervalSince1970, now.timeIntervalSince1970, accuracy: 0.001)
+
+        let expectedUtc = utc.timeIntervalSince1970
+        let baseTimestamp = 1_793_000_000.0
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for worker in 0..<8 {
+                group.addTask {
+                    for i in 0..<100 {
+                        let sample = Date(timeIntervalSince1970: baseTimestamp + Double(worker * 100 + i) + 0.123)
+                        let formatted = ISODate.format(sample)
+                        let parsed = try XCTUnwrap(ISODate.parse(formatted))
+                        XCTAssertEqual(parsed.timeIntervalSince1970, sample.timeIntervalSince1970, accuracy: 0.001)
+
+                        let dotNet = try XCTUnwrap(ISODate.parse("2026-10-29T16:08:48.7538952-04:00"))
+                        XCTAssertEqual(dotNet.timeIntervalSince1970, expectedUtc, accuracy: 1e-6)
+                        let whole = try XCTUnwrap(ISODate.parse("2026-10-29T20:08:48Z"))
+                        XCTAssertEqual(whole.timeIntervalSince1970, floor(expectedUtc), accuracy: 1e-6)
+                    }
+                }
+            }
+            try await group.waitForAll()
+        }
+    }
+
+    func testVaultJsonSerializationPerformance() throws {
+        let base = Date(timeIntervalSince1970: 1_793_000_000.456)
+        let entries: [ApiEntry] = (0..<200).map { i in
+            var entry = ApiEntry(
+                name: "Entry \(i)",
+                provider: i.isMultiple(of: 2) ? "OpenAI" : "DeepSeek",
+                key: "sk-bench-\(i)-0123456789abcdef",
+                baseUrl: "https://api.example.com/v1",
+                envVar: "BENCH_KEY_\(i)",
+                notes: "Benchmark entry \(i)"
+            )
+            entry.created = base.addingTimeInterval(Double(i))
+            entry.updated = base.addingTimeInterval(Double(i) + 60)
+            if i.isMultiple(of: 2) {
+                entry.lastCopied = base.addingTimeInterval(Double(i) + 120)
+            }
+            return entry
+        }
+        let payload = VaultData(entries: entries)
+
+        measure {
+            do {
+                let encoded = try Vault.jsonEncoder().encode(payload)
+                let decoded = try Vault.jsonDecoder().decode(VaultData.self, from: encoded)
+                XCTAssertEqual(decoded.entries.count, entries.count)
+            } catch {
+                XCTFail("Unexpected serialization error: \(error)")
+            }
+        }
     }
 }
