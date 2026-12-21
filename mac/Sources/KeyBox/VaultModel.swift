@@ -21,7 +21,7 @@ final class VaultModel: ObservableObject {
     @Published var settings: AppSettings { didSet { if settings != oldValue { settings.save(to: paths.settings) } } }
     @Published private(set) var vault: Vault?
     @Published private(set) var entries: [ApiEntry] = []
-    @Published var selection: ApiEntry.ID? { didSet { if selection != oldValue { revealed = false; cancelTest() } } }
+    @Published var selection: ApiEntry.ID? { didSet { if selection != oldValue { hideReveal(); cancelTest() } } }
     @Published var search = "" { didSet { keepSelectionVisible() } }
 
     @Published var draft: ApiEntry?
@@ -34,8 +34,13 @@ final class VaultModel: ObservableObject {
     @Published var lockError: String?
     @Published private(set) var busy = false
 
-    @Published var toast: String?
+    @Published var toast: ToastMessage?
     @Published var revealed = false
+    @Published private(set) var revealSecondsRemaining = 0
+    @Published var editKeyRevealed = false
+    @Published var lockPasswordRevealed = false
+    @Published var lockConfirmRevealed = false
+    @Published private(set) var clipboardBanner: ClipboardBannerState?
     @Published private(set) var testing = false
     @Published private(set) var testResult: TestResult?
     @Published var importRequest: ImportRequest?
@@ -48,6 +53,7 @@ final class VaultModel: ObservableObject {
     private var idleTimer: Timer?
     private var toastTask: Task<Void, Never>?
     private var revealTask: Task<Void, Never>?
+    private var clipboardBannerTask: Task<Void, Never>?
     private var testTask: Task<Void, Never>?
 
     init(paths: DataPaths) {
@@ -160,25 +166,36 @@ final class VaultModel: ObservableObject {
         search = ""
         lockMessage = nil
         lockError = nil
+        lockPasswordRevealed = false
+        lockConfirmRevealed = false
         lastActivity = Date()
         selection = filtered.first?.id
     }
 
+    func hideSensitiveInputs() {
+        hideReveal()
+        editKeyRevealed = false
+        lockPasswordRevealed = false
+        lockConfirmRevealed = false
+    }
+
     func lock(_ reason: String? = nil) {
         lockGeneration = UUID()
+        lockPasswordRevealed = false
+        lockConfirmRevealed = false
         guard let v = vault else { return }
         cancelTest()
         SecureClipboard.clearIfOurs()
+        dismissClipboardBanner()
         cancelEdit()
         importRequest = nil
-        revealTask?.cancel()
+        hideReveal()
         toastTask?.cancel()
         v.close()
         vault = nil
         entries = []
         search = ""
         selection = nil
-        revealed = false
         toast = nil
         lockMessage = reason
     }
@@ -201,7 +218,7 @@ final class VaultModel: ObservableObject {
         do { try v.save(); return true } catch {
             entries = previous
             v.data.entries = previous
-            showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。")
+            showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。", severity: .error)
             return false
         }
     }
@@ -239,32 +256,87 @@ final class VaultModel: ObservableObject {
 
     private func copySecret(_ e: ApiEntry, _ text: String, _ what: String) {
         guard isUnlocked, draft == nil, let saved = entry(e.id), saved.key == e.key, saved.envVar == e.envVar else { return }
-        guard !text.isEmpty else { showToast("变量名或值不适合生成该命令。"); return }
+        guard !text.isEmpty else { showToast("变量名或值不适合生成该命令。", severity: .error); return }
         guard SecureClipboard.copySecret(text, clearAfter: settings.clipboardSeconds) else {
-            showToast("未能写入剪贴板，请重试。")
+            showToast("未能写入剪贴板，请重试。", severity: .error)
             return
         }
+        startClipboardBanner(label: what, seconds: settings.clipboardSeconds)
         if let i = entries.firstIndex(where: { $0.id == e.id }) {
             entries[i].lastCopied = Date()
-            if !persist() { showToast("已复制，未能保存复制时间。"); return }
+            if !persist() { showToast("已复制，未能保存复制时间。", severity: .error); return }
         }
         let s = settings.clipboardSeconds
-        showToast(s > 0 ? "已复制\(what)，\(s) 秒后自动从剪贴板清除" : "已复制\(what)")
+        showToast(s > 0 ? "已复制\(what)，\(s) 秒后自动从剪贴板清除" : "已复制\(what)", severity: .success)
     }
 
     func copyPlain(_ text: String, _ what: String) {
         guard isUnlocked else { return }
         SecureClipboard.copyPlain(text)
-        showToast("已复制" + what)
+        dismissClipboardBanner()
+        showToast("已复制" + what, severity: .success)
+    }
+
+    func clearClipboardNow() {
+        SecureClipboard.clearIfOurs()
+        dismissClipboardBanner()
+    }
+
+    func dismissClipboardBanner() {
+        clipboardBannerTask?.cancel()
+        clipboardBannerTask = nil
+        clipboardBanner = nil
+    }
+
+    private func startClipboardBanner(label: String, seconds: Int) {
+        clipboardBannerTask?.cancel()
+        guard seconds > 0 else {
+            clipboardBanner = nil
+            return
+        }
+        clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: seconds)
+        clipboardBannerTask = Task { [weak self] in
+            for remaining in stride(from: seconds - 1, through: 0, by: -1) {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                guard SecureClipboard.stillOwnsClipboard else {
+                    self.dismissClipboardBanner()
+                    return
+                }
+                if remaining == 0 {
+                    self.dismissClipboardBanner()
+                } else {
+                    self.clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: remaining)
+                }
+            }
+        }
+    }
+
+    func hideReveal() {
+        revealTask?.cancel()
+        revealTask = nil
+        revealed = false
+        revealSecondsRemaining = 0
     }
 
     func toggleReveal() {
-        revealed.toggle()
+        if revealed {
+            hideReveal()
+            return
+        }
         revealTask?.cancel()
-        guard revealed else { return }
+        revealed = true
+        revealSecondsRemaining = 30
         revealTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 30_000_000_000)
-            if !Task.isCancelled { self?.revealed = false }
+            for remaining in stride(from: 29, through: 0, by: -1) {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard let self, !Task.isCancelled else { return }
+                if remaining == 0 {
+                    self.hideReveal()
+                } else {
+                    self.revealSecondsRemaining = remaining
+                }
+            }
         }
     }
 
@@ -306,9 +378,9 @@ final class VaultModel: ObservableObject {
         do {
             try ShellProfile.set(e.envVar, to: e.key, in: zshrcURL)
             shellRevision += 1
-            showToast("已写入 ~/.zshrc，新开的终端生效")
+            showToast("已写入 ~/.zshrc，新开的终端生效", severity: .success)
         } catch {
-            showToast("写入失败：" + error.localizedDescription)
+            showToast("写入失败：" + error.localizedDescription, severity: .error)
         }
     }
 
@@ -327,7 +399,8 @@ final class VaultModel: ObservableObject {
 
     private func startEdit(_ e: ApiEntry, editing id: String?) {
         cancelTest()
-        revealed = false
+        hideReveal()
+        editKeyRevealed = false
         editingID = id
         fill = DraftFill(e)
         editError = nil
@@ -336,6 +409,7 @@ final class VaultModel: ObservableObject {
     }
 
     func cancelEdit() {
+        editKeyRevealed = false
         fill = DraftFill(ApiEntry())
         draft = nil
         editingID = nil
@@ -433,16 +507,16 @@ final class VaultModel: ObservableObject {
 
     func openPaste() {
         guard isUnlocked, draft == nil, importRequest == nil else { return }
-        guard let text = NSPasteboard.general.string(forType: .string) else { showToast("剪贴板里没有文本。"); return }
+        guard let text = NSPasteboard.general.string(forType: .string) else { showToast("剪贴板里没有文本。", severity: .error); return }
         do {
             let preview = try KeyPaste.preview(text, stored: entries)
-            guard !preview.candidates.isEmpty else { showToast("没有可导入的 Key，请检查变量名和格式。"); return }
+            guard !preview.candidates.isEmpty else { showToast("没有可导入的 Key，请检查变量名和格式。", severity: .error); return }
             if preview.candidates.count == 1, preview.skipped == 0, preview.repeated == 0,
                let item = preview.candidates.first {
                 if let existing = entries.first(where: { $0.key.trimmed == item.value }) {
                     search = ""
                     selection = existing.id
-                    showToast("这个 Key 已保存，已定位到原条目。")
+                    showToast("这个 Key 已保存，已定位到原条目。", severity: .info)
                 } else {
                     beginAdd()
                     draftChanged(.key, value: text, paste: true)
@@ -451,7 +525,7 @@ final class VaultModel: ObservableObject {
             }
             let summary = "识别 \(preview.candidates.count) 项，忽略 \(preview.skipped) 项，合并 \(preview.repeated) 项重复值。请核对后勾选导入。"
             importRequest = ImportRequest(candidates: preview.candidates, summary: summary)
-        } catch { showToast(error.localizedDescription) }
+        } catch { showToast(error.localizedDescription, severity: .error) }
     }
 
     func importSelected(_ list: [EnvCandidate]) {
@@ -504,8 +578,8 @@ final class VaultModel: ObservableObject {
         }
     }
 
-    func showToast(_ text: String) {
-        toast = text
+    func showToast(_ text: String, severity: ToastSeverity = .success) {
+        toast = ToastMessage(text: text, severity: severity)
         toastTask?.cancel()
         toastTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 3_500_000_000)

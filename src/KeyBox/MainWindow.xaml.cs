@@ -16,8 +16,12 @@ using Microsoft.Win32;
 
 namespace KeyBox;
 
+public enum ToastSeverity { Success, Info, Error }
+
 public partial class MainWindow : Window
 {
+    const int RevealDurationSeconds = 30;
+
     readonly DataPaths paths;
     readonly AppSettings settings;
     Vault? vault;
@@ -31,9 +35,16 @@ public partial class MainWindow : Window
     ApiEntry? draft;            // what the edit form is bound to
     DraftFill? fill;
     bool settingKey;
+    bool settingLockPassword;
+    bool masterRevealed;
+    bool confirmRevealed;
+    bool editKeyRevealed;
     int lockGeneration;
 
     bool keyRevealed;
+    int revealSecondsRemaining;
+    int clipboardSecondsRemaining;
+    string clipboardCopiedLabel = "";
     int failedAttempts;
     DateTime lastActivity = DateTime.Now;
     CursorPoint lastCursor;
@@ -41,7 +52,8 @@ public partial class MainWindow : Window
 
     readonly DispatcherTimer idleTimer = new() { Interval = TimeSpan.FromSeconds(10) };
     readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(3.5) };
-    readonly DispatcherTimer revealTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    readonly DispatcherTimer revealTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    readonly DispatcherTimer clipboardBannerTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public MainWindow(DataPaths paths)
     {
@@ -72,16 +84,17 @@ public partial class MainWindow : Window
         InputManager.Current.PreProcessInput += OnAnyInput;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerMode;
-        Deactivated += (_, _) => HideKey();
+        Deactivated += (_, _) => HideSensitiveInputs();
         idleTimer.Tick += (_, _) => CheckIdle();
         idleTimer.Start();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
-        revealTimer.Tick += (_, _) => { revealTimer.Stop(); keyRevealed = false; UpdateKeyText(); };
+        revealTimer.Tick += (_, _) => OnRevealTick();
+        clipboardBannerTimer.Tick += (_, _) => OnClipboardBannerTick();
         PreviewKeyDown += OnShortcut;
         Loaded += (_, _) =>
         {
             ShowLockScreen();
-            if (!IsCreating && DeviceUnlock.IsEnabled(paths)) QuickUnlock();
+            if (!IsCreating && DeviceUnlock.IsEnabled(paths)) _ = QuickUnlockAsync();
         };
         Closed += OnClosed;
     }
@@ -91,12 +104,171 @@ public partial class MainWindow : Window
 
     // ───────────────────────── lock / unlock ─────────────────────────
 
+    string CurrentMasterPassword => masterRevealed ? MasterPlainBox.Text : MasterBox.Password;
+    string CurrentConfirmPassword => confirmRevealed ? ConfirmPlainBox.Text : ConfirmBox.Password;
+
+    void ClearLockInputs()
+    {
+        settingLockPassword = true;
+        try
+        {
+            MasterBox.Clear();
+            MasterPlainBox.Clear();
+            ConfirmBox.Clear();
+            ConfirmPlainBox.Clear();
+        }
+        finally { settingLockPassword = false; }
+        SetMasterRevealed(false);
+        SetConfirmRevealed(false);
+        UpdateCreatePasswordCues();
+    }
+
+    void SetMasterRevealed(bool revealed)
+    {
+        settingLockPassword = true;
+        try
+        {
+            if (revealed)
+            {
+                MasterPlainBox.Text = MasterBox.Password;
+                MasterBox.Visibility = Visibility.Collapsed;
+                MasterPlainBox.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                if (masterRevealed) MasterBox.Password = MasterPlainBox.Text;
+                MasterPlainBox.Visibility = Visibility.Collapsed;
+                MasterBox.Visibility = Visibility.Visible;
+            }
+            masterRevealed = revealed;
+        }
+        finally { settingLockPassword = false; }
+        MasterRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
+        MasterRevealButton.ToolTip = revealed ? "隐藏" : "显示";
+    }
+
+    void SetConfirmRevealed(bool revealed)
+    {
+        settingLockPassword = true;
+        try
+        {
+            if (revealed)
+            {
+                ConfirmPlainBox.Text = ConfirmBox.Password;
+                ConfirmBox.Visibility = Visibility.Collapsed;
+                ConfirmPlainBox.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                if (confirmRevealed) ConfirmBox.Password = ConfirmPlainBox.Text;
+                ConfirmPlainBox.Visibility = Visibility.Collapsed;
+                ConfirmBox.Visibility = Visibility.Visible;
+            }
+            confirmRevealed = revealed;
+        }
+        finally { settingLockPassword = false; }
+        ConfirmRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
+        ConfirmRevealButton.ToolTip = revealed ? "隐藏" : "显示";
+    }
+
+    void ToggleMasterRevealClick(object sender, RoutedEventArgs e)
+    {
+        SetMasterRevealed(!masterRevealed);
+        if (masterRevealed)
+        {
+            MasterPlainBox.Focus();
+            MasterPlainBox.CaretIndex = MasterPlainBox.Text.Length;
+        }
+        else
+        {
+            MasterBox.Focus();
+        }
+    }
+
+    void ToggleConfirmRevealClick(object sender, RoutedEventArgs e)
+    {
+        SetConfirmRevealed(!confirmRevealed);
+        if (confirmRevealed)
+        {
+            ConfirmPlainBox.Focus();
+            ConfirmPlainBox.CaretIndex = ConfirmPlainBox.Text.Length;
+        }
+        else
+        {
+            ConfirmBox.Focus();
+        }
+    }
+
+    void LockPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (settingLockPassword) return;
+        UpdateCreatePasswordCues();
+    }
+
+    void MasterPlainChanged(object sender, TextChangedEventArgs e)
+    {
+        if (settingLockPassword) return;
+        settingLockPassword = true;
+        try { MasterBox.Password = MasterPlainBox.Text; }
+        finally { settingLockPassword = false; }
+        UpdateCreatePasswordCues();
+    }
+
+    void ConfirmPlainChanged(object sender, TextChangedEventArgs e)
+    {
+        if (settingLockPassword) return;
+        settingLockPassword = true;
+        try { ConfirmBox.Password = ConfirmPlainBox.Text; }
+        finally { settingLockPassword = false; }
+        UpdateCreatePasswordCues();
+    }
+
+    void UpdateCreatePasswordCues()
+    {
+        var pw = CurrentMasterPassword;
+        var cf = CurrentConfirmPassword;
+
+        if (pw.Length >= 8)
+        {
+            LengthCueText.Text = $"✓ 已满足至少 8 位（{pw.Length} 位）";
+            LengthCueText.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
+        }
+        else
+        {
+            LengthCueText.Text = pw.Length == 0 ? "○ 至少 8 位字符" : $"○ 至少 8 位字符（还差 {8 - pw.Length} 位）";
+            LengthCueText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
+        }
+
+        if (cf.Length == 0)
+        {
+            MatchCueText.Text = "○ 两次输入一致";
+            MatchCueText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
+        }
+        else if (pw == cf)
+        {
+            MatchCueText.Text = "✓ 两次输入一致";
+            MatchCueText.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
+        }
+        else
+        {
+            MatchCueText.Text = "✗ 两次输入不一致";
+            MatchCueText.SetResourceReference(ForegroundProperty, "SystemFillColorCriticalBrush");
+        }
+    }
+
+    void HideSensitiveInputs()
+    {
+        HideKey();
+        if (editKeyRevealed) SetEditKeyRevealed(false);
+        if (masterRevealed) SetMasterRevealed(false);
+        if (confirmRevealed) SetConfirmRevealed(false);
+    }
+
     void ShowLockScreen(string? message = null)
     {
         VaultView.Visibility = Visibility.Collapsed;
         LockView.Visibility = Visibility.Visible;
-        MasterBox.Clear();
-        ConfirmBox.Clear();
+        ClearLockInputs();
         bool creating = IsCreating;
         ConfirmPanel.Visibility = CreateHint.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
         LockSubtitle.Text = message ?? (creating ? "第一次使用：先设置一个主密码" : "输入主密码解锁");
@@ -116,8 +288,8 @@ public partial class MainWindow : Window
     {
         if (e.Key != Key.Enter) return;
         e.Handled = true;
-        if (sender == MasterBox && ConfirmPanel.Visibility == Visibility.Visible && ConfirmBox.Password.Length == 0)
-            ConfirmBox.Focus();
+        if ((sender == MasterBox || sender == MasterPlainBox) && ConfirmPanel.Visibility == Visibility.Visible && CurrentConfirmPassword.Length == 0)
+            (confirmRevealed ? (Control)ConfirmPlainBox : ConfirmBox).Focus();
         else
             UnlockClick(sender, e);
     }
@@ -125,12 +297,12 @@ public partial class MainWindow : Window
     async void UnlockClick(object sender, RoutedEventArgs e)
     {
         if (!UnlockButton.IsEnabled) return;
-        var password = MasterBox.Password;
+        var password = CurrentMasterPassword;
         bool creating = IsCreating;
         if (creating)
         {
             if (password.Length < 8) { ShowLockError("主密码至少 8 位。可以用一句只有你知道的话。"); return; }
-            if (password != ConfirmBox.Password) { ShowLockError("两次输入的主密码不一样。"); return; }
+            if (password != CurrentConfirmPassword) { ShowLockError("两次输入的主密码不一样。"); return; }
         }
         else if (password.Length == 0) { ShowLockError("请输入主密码。"); return; }
 
@@ -144,15 +316,15 @@ public partial class MainWindow : Window
             if (generation != lockGeneration) { opened.Close(); ShowLockScreen(); return; }
             failedAttempts = 0;
             OnUnlocked(opened);
-            if (creating) ShowToast("密钥匣已创建，开始添加你的第一个 Key 吧");
+            if (creating) ShowToast("密钥匣已创建，开始添加你的第一个 Key 吧", ToastSeverity.Success);
         }
         catch (WrongPasswordException)
         {
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            MasterBox.SelectAll();
-            MasterBox.Focus();
+            if (masterRevealed) { MasterPlainBox.SelectAll(); MasterPlainBox.Focus(); }
+            else { MasterBox.SelectAll(); MasterBox.Focus(); }
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -165,25 +337,42 @@ public partial class MainWindow : Window
         }
     }
 
-    void QuickUnlockClick(object sender, RoutedEventArgs e) => QuickUnlock();
+    void QuickUnlockClick(object sender, RoutedEventArgs e) => _ = QuickUnlockAsync();
 
-    void QuickUnlock()
+    async Task QuickUnlockAsync()
     {
-        var opened = DeviceUnlock.TryOpen(paths);
-        if (opened is null)
+        if (!UnlockButton.IsEnabled || !QuickUnlockButton.IsEnabled || vault is not null) return;
+        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = false;
+        QuickUnlockButton.Content = "正在解锁…";
+        LockError.Visibility = Visibility.Collapsed;
+        var generation = lockGeneration;
+        try
         {
-            QuickUnlockButton.Visibility = Visibility.Collapsed;
-            ShowLockError("本机免密解锁已失效（主密码可能改过），请输入主密码。");
-            return;
+            var opened = await Task.Run(() => DeviceUnlock.TryOpen(paths));
+            if (generation != lockGeneration)
+            {
+                opened?.Close();
+                return;
+            }
+            if (opened is null)
+            {
+                QuickUnlockButton.Visibility = Visibility.Collapsed;
+                ShowLockError("本机免密解锁已失效（主密码可能改过），请输入主密码。");
+                return;
+            }
+            OnUnlocked(opened);
         }
-        OnUnlocked(opened);
+        finally
+        {
+            UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = true;
+            QuickUnlockButton.Content = "用本机 Windows 账户解锁";
+        }
     }
 
     void OnUnlocked(Vault opened)
     {
         vault = opened;
-        MasterBox.Clear();
-        ConfirmBox.Clear();
+        ClearLockInputs();
         entries.Clear();
         foreach (var entry in opened.Data.Entries) entries.Add(entry);
         SearchBox.Text = "";
@@ -199,10 +388,11 @@ public partial class MainWindow : Window
     void Lock(string? reason = null)
     {
         lockGeneration++;
-        if (vault is null) { MasterBox.Clear(); ConfirmBox.Clear(); return; }
+        if (vault is null) { ClearLockInputs(); return; }
         CancelTest();
         foreach (var w in OwnedWindows.Cast<Window>().ToList()) w.Close();
         SecureClipboard.ClearIfOurs();
+        DismissClipboardBanner();
         if (draft is not null) EndEdit();
         vault.Close();
         vault = null;
@@ -212,7 +402,9 @@ public partial class MainWindow : Window
         KeyText.Text = "";
         ToastText.Text = TestResultText.Text = EnvStatus.Text = EditTitle.Text = EditError.Text = "";
         keyRevealed = false;
+        revealSecondsRemaining = 0;
         revealTimer.Stop();
+        UpdateRevealCountdown();
         Toast.Visibility = Visibility.Collapsed;
         ShowLockScreen(reason);
     }
@@ -264,6 +456,7 @@ public partial class MainWindow : Window
         idleTimer.Stop();
         revealTimer.Stop();
         toastTimer.Stop();
+        clipboardBannerTimer.Stop();
         SecureClipboard.ClearIfOurs();
         vault?.Close();
         SystemEvents.SessionSwitch -= OnSessionSwitch;
@@ -384,6 +577,7 @@ public partial class MainWindow : Window
     {
         CancelTest();
         keyRevealed = false;
+        revealSecondsRemaining = 0;
         revealTimer.Stop();
         DetailView.DataContext = entry;
         UpdateKeyText();
@@ -415,10 +609,45 @@ public partial class MainWindow : Window
 
     void UpdateKeyText()
     {
-        if (Current is not { } entry) return;
+        if (Current is not { } entry)
+        {
+            UpdateRevealCountdown();
+            return;
+        }
         KeyText.Text = keyRevealed ? entry.Key : entry.MaskedKey;
-        RevealGlyph.Text = keyRevealed ? "" : "";
+        RevealGlyph.Text = keyRevealed ? "\uED1A" : "\uE890";
         RevealButton.ToolTip = keyRevealed ? "隐藏" : "显示 30 秒";
+        UpdateRevealCountdown();
+    }
+
+    void UpdateRevealCountdown()
+    {
+        if (keyRevealed && revealSecondsRemaining > 0)
+        {
+            RevealCountdownText.Text = $"{revealSecondsRemaining} 秒";
+            RevealCountdownText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            RevealCountdownText.Text = "";
+            RevealCountdownText.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    void OnRevealTick()
+    {
+        if (!keyRevealed)
+        {
+            revealTimer.Stop();
+            revealSecondsRemaining = 0;
+            UpdateRevealCountdown();
+            return;
+        }
+        revealSecondsRemaining--;
+        if (revealSecondsRemaining <= 0)
+            HideKey();
+        else
+            UpdateRevealCountdown();
     }
 
     void UpdateMeta(ApiEntry entry) =>
@@ -435,8 +664,9 @@ public partial class MainWindow : Window
 
     void HideKey()
     {
-        if (!keyRevealed) return;
+        if (!keyRevealed && revealSecondsRemaining == 0) return;
         keyRevealed = false;
+        revealSecondsRemaining = 0;
         revealTimer.Stop();
         UpdateKeyText();
     }
@@ -445,21 +675,77 @@ public partial class MainWindow : Window
     {
         keyRevealed = !keyRevealed;
         revealTimer.Stop();
-        if (keyRevealed) revealTimer.Start();
+        if (keyRevealed)
+        {
+            revealSecondsRemaining = RevealDurationSeconds;
+            revealTimer.Start();
+        }
+        else
+        {
+            revealSecondsRemaining = 0;
+        }
         UpdateKeyText();
+    }
+
+    void StartClipboardBanner(string what, int seconds)
+    {
+        clipboardBannerTimer.Stop();
+        if (seconds <= 0)
+        {
+            DismissClipboardBanner();
+            return;
+        }
+        clipboardCopiedLabel = what;
+        clipboardSecondsRemaining = seconds;
+        UpdateClipboardBannerText();
+        ClipboardBanner.Visibility = Visibility.Visible;
+        clipboardBannerTimer.Start();
+    }
+
+    void UpdateClipboardBannerText() =>
+        ClipboardBannerText.Text = $"剪贴板中的{clipboardCopiedLabel}将在 {clipboardSecondsRemaining} 秒后自动清除";
+
+    void OnClipboardBannerTick()
+    {
+        if (!SecureClipboard.StillOwnsClipboard())
+        {
+            DismissClipboardBanner();
+            return;
+        }
+        clipboardSecondsRemaining--;
+        if (clipboardSecondsRemaining <= 0)
+            DismissClipboardBanner();
+        else
+            UpdateClipboardBannerText();
+    }
+
+    void ClearClipboardClick(object sender, RoutedEventArgs e)
+    {
+        SecureClipboard.ClearIfOurs();
+        DismissClipboardBanner();
+    }
+
+    void DismissClipboardBanner()
+    {
+        clipboardBannerTimer.Stop();
+        clipboardSecondsRemaining = 0;
+        clipboardCopiedLabel = "";
+        ClipboardBanner.Visibility = Visibility.Collapsed;
+        ClipboardBannerText.Text = "";
     }
 
     void CopySecret(ApiEntry entry, string text, string what)
     {
         if (vault is null || !entries.Contains(entry)) return;
         try { SecureClipboard.Copy(text, settings.ClipboardSeconds); }
-        catch (ExternalException) { ShowToast("无法写入剪贴板，请重试。"); return; }
+        catch (ExternalException) { ShowToast("无法写入剪贴板，请重试。", ToastSeverity.Error); return; }
+        StartClipboardBanner(what, settings.ClipboardSeconds);
         var previous = entry.LastCopied;
         entry.LastCopied = DateTime.Now;
         if (!TryPersist(entries.ToList())) entry.LastCopied = previous;
         if (vault is null) return;
         if (Current == entry) UpdateMeta(entry);
-        ShowToast(settings.ClipboardSeconds > 0 ? $"已复制{what}，{settings.ClipboardSeconds} 秒后自动从剪贴板清除" : $"已复制{what}");
+        ShowToast(settings.ClipboardSeconds > 0 ? $"已复制{what}，{settings.ClipboardSeconds} 秒后自动从剪贴板清除" : $"已复制{what}", ToastSeverity.Success);
     }
 
     void CopyKey(ApiEntry entry) => CopySecret(entry, entry.Key, "「" + entry.DisplayName + "」的 Key");
@@ -488,7 +774,8 @@ public partial class MainWindow : Window
     {
         if (Current is not { } x) return;
         SecureClipboard.CopyPlain(x.BaseUrl);
-        ShowToast("已复制 Base URL");
+        DismissClipboardBanner();
+        ShowToast("已复制 Base URL", ToastSeverity.Success);
     }
 
     async void WriteEnvClick(object sender, RoutedEventArgs e)
@@ -510,17 +797,19 @@ public partial class MainWindow : Window
             || Current != entry || vault is null) return;
 
         WriteEnvButton.IsEnabled = false;
+        WriteEnvButton.Content = "正在写入…";
         try
         {
             await Task.Run(() => Environment.SetEnvironmentVariable(name, value, EnvironmentVariableTarget.User));
-            if (Current == entry) ShowToast($"已写入用户环境变量 {name}，新开的终端生效");
+            if (Current == entry) ShowToast($"已写入用户环境变量 {name}，新开的终端生效", ToastSeverity.Success);
         }
         catch (Exception ex) when (ex is SecurityException or UnauthorizedAccessException or ArgumentException)
         {
-            if (Current == entry) EnvStatus.Text = "写入失败，请检查变量及系统权限。";
+            if (Current == entry) ShowToast("写入失败，请检查变量及系统权限。", ToastSeverity.Error);
         }
         finally
         {
+            WriteEnvButton.Content = "写入用户环境变量";
             WriteEnvButton.IsEnabled = true;
             if (Current == entry) EnvStatus.Text = EnvStatusText(entry);
         }
@@ -543,6 +832,8 @@ public partial class MainWindow : Window
         CancelTest();
         using var cts = testCts = new CancellationTokenSource();
         TestButton.IsEnabled = false;
+        TestProgress.Visibility = Visibility.Visible;
+        CancelTestButton.Visibility = Visibility.Visible;
         TestResultText.Text = "正在测试…";
         TestResultText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
         try
@@ -558,15 +849,27 @@ public partial class MainWindow : Window
             if (testCts == cts)
             {
                 testCts = null;
+                TestProgress.Visibility = Visibility.Collapsed;
+                CancelTestButton.Visibility = Visibility.Collapsed;
                 TestButton.IsEnabled = Current is { } c && KeyTester.CanTest(c);
             }
         }
+    }
+
+    void CancelTestClick(object sender, RoutedEventArgs e)
+    {
+        CancelTest();
+        TestResultText.Text = "已取消测试";
+        TestResultText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
     }
 
     void CancelTest()
     {
         testCts?.Cancel();
         testCts = null;
+        TestProgress.Visibility = Visibility.Collapsed;
+        CancelTestButton.Visibility = Visibility.Collapsed;
+        TestButton.IsEnabled = Current is { } c && KeyTester.CanTest(c);
     }
 
     void DeleteClick(object sender, RoutedEventArgs e) { if (Current is { } x) DeleteEntry(x); }
@@ -596,6 +899,7 @@ public partial class MainWindow : Window
         editing = entry;
         draft = entry?.Clone() ?? new ApiEntry();
         HideKey();
+        SetEditKeyRevealed(false);
         fill = new DraftFill(draft);
         SetPassword(draft.Key);
         draft.PropertyChanged += DraftChanged;
@@ -625,10 +929,52 @@ public partial class MainWindow : Window
             fill.Conflict ? "SystemFillColorCriticalBrush" : "AccentTextFillColorPrimaryBrush");
     }
 
+    void SetEditKeyRevealed(bool revealed)
+    {
+        settingKey = true;
+        try
+        {
+            if (revealed)
+            {
+                KeyPlainInput.Text = KeyInput.Password;
+                KeyInput.Visibility = Visibility.Collapsed;
+                KeyPlainInput.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                if (editKeyRevealed) KeyInput.Password = KeyPlainInput.Text;
+                KeyPlainInput.Visibility = Visibility.Collapsed;
+                KeyInput.Visibility = Visibility.Visible;
+            }
+            editKeyRevealed = revealed;
+        }
+        finally { settingKey = false; }
+        EditKeyRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
+        EditKeyRevealButton.ToolTip = revealed ? "隐藏" : "显示";
+    }
+
+    void ToggleEditKeyRevealClick(object sender, RoutedEventArgs e)
+    {
+        SetEditKeyRevealed(!editKeyRevealed);
+        if (editKeyRevealed)
+        {
+            KeyPlainInput.Focus();
+            KeyPlainInput.CaretIndex = KeyPlainInput.Text.Length;
+        }
+        else
+        {
+            KeyInput.Focus();
+        }
+    }
+
     void SetPassword(string value)
     {
         settingKey = true;
-        try { KeyInput.Password = value; }
+        try
+        {
+            KeyInput.Password = value;
+            KeyPlainInput.Text = value;
+        }
         finally { settingKey = false; }
     }
 
@@ -636,6 +982,17 @@ public partial class MainWindow : Window
     {
         if (settingKey || fill is null) return;
         fill.SetKey(KeyInput.Password);
+        EditError.Visibility = Visibility.Collapsed;
+        UpdateFillHint();
+    }
+
+    void KeyPlainInputChanged(object sender, TextChangedEventArgs e)
+    {
+        if (settingKey || fill is null) return;
+        settingKey = true;
+        try { KeyInput.Password = KeyPlainInput.Text; }
+        finally { settingKey = false; }
+        fill.SetKey(KeyPlainInput.Text);
         EditError.Visibility = Visibility.Collapsed;
         UpdateFillHint();
     }
@@ -669,16 +1026,16 @@ public partial class MainWindow : Window
         if (vault is null || draft != null) return;
         SmartPaste paste;
         try { paste = SmartPaste.Parse(SecureClipboard.ReadPaste(), entries); }
-        catch (ExternalException) { ShowToast("剪贴板暂时不可用，请重试。"); return; }
+        catch (ExternalException) { ShowToast("剪贴板暂时不可用，请重试。", ToastSeverity.Error); return; }
         if (vault is null) return;
-        if (paste.Error != null) { ShowToast(paste.Error); return; }
+        if (paste.Error != null) { ShowToast(paste.Error, ToastSeverity.Error); return; }
         if (paste.Candidates.Count == 1 && paste.Repeated + paste.Skipped == 0)
         {
             var item = paste.Candidates[0];
             if (item.AlreadyStored)
             {
                 Select(entries.First(x => x.Key.Trim() == item.Value));
-                ShowToast("这个 Key 已保存，已定位到原条目。");
+                ShowToast("这个 Key 已保存，已定位到原条目。", ToastSeverity.Info);
                 return;
             }
             BeginEdit(null);
@@ -739,6 +1096,7 @@ public partial class MainWindow : Window
         if (draft is not null) draft.PropertyChanged -= DraftChanged;
         draft = null;
         fill = null;
+        SetEditKeyRevealed(false);
         SetPassword("");
         KeyGuessHint.Text = EditError.Text = "";
         editing = null;
@@ -776,9 +1134,16 @@ public partial class MainWindow : Window
         new SettingsWindow(paths, settings, vault) { Owner = this }.ShowDialog();
     }
 
-    void ShowToast(string text)
+    void ShowToast(string text, ToastSeverity severity = ToastSeverity.Success)
     {
         ToastText.Text = text;
+        (ToastGlyph.Text, var brushKey) = severity switch
+        {
+            ToastSeverity.Info => ("\uE946", "AccentTextFillColorPrimaryBrush"),
+            ToastSeverity.Error => ("\uE783", "SystemFillColorCriticalBrush"),
+            _ => ("\uE73E", "SystemFillColorSuccessBrush"),
+        };
+        ToastGlyph.SetResourceReference(ForegroundProperty, brushKey);
         Toast.Visibility = Visibility.Visible;
         toastTimer.Stop();
         toastTimer.Start();

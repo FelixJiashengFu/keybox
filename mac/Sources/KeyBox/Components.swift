@@ -130,18 +130,74 @@ struct Field<Content: View>: View {
     }
 }
 
-struct ToastView: View {
+enum ToastSeverity: Equatable {
+    case success
+    case info
+    case error
+}
+
+struct ToastMessage: Equatable {
     let text: String
+    let severity: ToastSeverity
+}
+
+struct ToastView: View {
+    let toast: ToastMessage
+
+    private var iconName: String {
+        switch toast.severity {
+        case .success: return "checkmark.circle.fill"
+        case .info: return "info.circle.fill"
+        case .error: return "xmark.circle.fill"
+        }
+    }
+
+    private var iconColor: Color {
+        switch toast.severity {
+        case .success: return .green
+        case .info: return .accentColor
+        case .error: return .red
+        }
+    }
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "info.circle.fill").foregroundColor(.accentColor)
-            Text(text)
+            Image(systemName: iconName).foregroundColor(iconColor)
+            Text(toast.text)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
         .modifier(VaultSurface(radius: 22, floating: true))
         .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    }
+}
+
+struct ClipboardBannerState: Equatable {
+    let label: String
+    var remainingSeconds: Int
+}
+
+struct ClipboardBannerView: View {
+    let banner: ClipboardBannerState
+    let onClear: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.on.clipboard")
+                .foregroundColor(.accentColor)
+            Text("剪贴板中的\(banner.label)将在 \(banner.remainingSeconds) 秒后自动清除")
+                .font(.callout)
+                .monospacedDigit()
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 8)
+            Button("立即清除", action: onClear)
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.6)))
     }
 }
 

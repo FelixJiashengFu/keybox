@@ -29,8 +29,16 @@ enum SecureClipboard {
         return true
     }
 
+    /// Returns true if the pasteboard still holds the last secret we copied.
+    static var stillOwnsClipboard: Bool {
+        guard let count = ourChangeCount else { return false }
+        return NSPasteboard.general.changeCount == count
+    }
+
     /// Ordinary copy for things that are not secret (a Base URL).
     static func copyPlain(_ text: String) {
+        clearTask?.cancel()
+        clearTask = nil
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(text, forType: .string)

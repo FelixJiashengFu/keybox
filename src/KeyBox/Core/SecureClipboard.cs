@@ -48,8 +48,17 @@ public static class SecureClipboard
         return text;
     }
 
+    /// <summary>Returns true if the clipboard still holds the last secret we copied.</summary>
+    public static bool StillOwnsClipboard() =>
+        copiedSequence != 0 && copiedSequence == GetClipboardSequenceNumber();
+
     /// <summary>Ordinary copy for things that are not secret (a Base URL).</summary>
-    public static void CopyPlain(string text) => Retry(() => Clipboard.SetDataObject(text, copy: true));
+    public static void CopyPlain(string text)
+    {
+        timer?.Stop();
+        copiedSequence = 0;
+        Retry(() => Clipboard.SetDataObject(text, copy: true));
+    }
 
     /// <summary>Clears the clipboard only if it still contains the last secret we copied.</summary>
     public static void ClearIfOurs()

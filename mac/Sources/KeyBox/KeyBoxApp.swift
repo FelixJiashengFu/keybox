@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
     func applicationDidResignActive(_ notification: Notification) {
-        model?.revealed = false
+        model?.hideSensitiveInputs()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

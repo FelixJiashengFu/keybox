@@ -90,10 +90,42 @@
                            TextAlignment="Center" Margin="0,0,0,26" Text="输入主密码解锁" />
 
                 <TextBlock Text="主密码" Style="{StaticResource Caption}" />
-                <PasswordBox x:Name="MasterBox" AutomationProperties.Name="主密码" KeyDown="PasswordKeyDown" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <PasswordBox x:Name="MasterBox" AutomationProperties.Name="主密码" KeyDown="PasswordKeyDown" PasswordChanged="LockPasswordChanged" />
+                    <TextBox x:Name="MasterPlainBox" AutomationProperties.Name="主密码（明文）" IsUndoEnabled="False"
+                             Visibility="Collapsed" KeyDown="PasswordKeyDown" TextChanged="MasterPlainChanged" />
+                    <Button x:Name="MasterRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
+                            Click="ToggleMasterRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏主密码"
+                            Padding="10,7" Margin="8,0,0,0">
+                        <TextBlock x:Name="MasterRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
+                    </Button>
+                </Grid>
                 <StackPanel x:Name="ConfirmPanel" Visibility="Collapsed">
                     <TextBlock Text="再输入一次" Style="{StaticResource FieldCaption}" />
-                    <PasswordBox x:Name="ConfirmBox" AutomationProperties.Name="确认主密码" KeyDown="PasswordKeyDown" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <PasswordBox x:Name="ConfirmBox" AutomationProperties.Name="确认主密码" KeyDown="PasswordKeyDown" PasswordChanged="LockPasswordChanged" />
+                        <TextBox x:Name="ConfirmPlainBox" AutomationProperties.Name="确认主密码（明文）" IsUndoEnabled="False"
+                                 Visibility="Collapsed" KeyDown="PasswordKeyDown" TextChanged="ConfirmPlainChanged" />
+                        <Button x:Name="ConfirmRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
+                                Click="ToggleConfirmRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏确认主密码"
+                                Padding="10,7" Margin="8,0,0,0">
+                            <TextBlock x:Name="ConfirmRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
+                        </Button>
+                    </Grid>
+                    <StackPanel Margin="0,8,0,0">
+                        <TextBlock x:Name="LengthCueText" FontSize="12" Margin="0,0,0,2"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="○ 至少 8 位字符" />
+                        <TextBlock x:Name="MatchCueText" FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="○ 两次输入一致" />
+                    </StackPanel>
                 </StackPanel>
 
                 <TextBlock x:Name="LockError" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
@@ -227,6 +259,7 @@
             <Grid Grid.Column="1">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
 
@@ -237,8 +270,23 @@
                             ToolTip="立即锁定（Ctrl+L）" />
                 </StackPanel>
 
+                <!-- clipboard countdown banner -->
+                <Border x:Name="ClipboardBanner" Grid.Row="1" Margin="28,0,28,8" Padding="14,7" CornerRadius="12"
+                        Visibility="Collapsed" Background="{DynamicResource ReadingSurface}"
+                        BorderBrush="{DynamicResource ControlLine}" BorderThickness="1">
+                    <DockPanel>
+                        <Button x:Name="ClearClipboardButton" DockPanel.Dock="Right" Style="{StaticResource GlassButton}"
+                                Content="立即清除" Click="ClearClipboardClick" Padding="12,4" MinHeight="28" Margin="12,0,0,0" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE77F;" Margin="0,1,8,0"
+                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                            <TextBlock x:Name="ClipboardBannerText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
                 <!-- empty -->
-                <StackPanel x:Name="EmptyView" Grid.Row="1" HorizontalAlignment="Center" VerticalAlignment="Center"
+                <StackPanel x:Name="EmptyView" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center"
                             Margin="40,0,40,60" MaxWidth="390">
                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE8D7;" FontSize="44" HorizontalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
@@ -251,7 +299,7 @@
                 </StackPanel>
 
                 <!-- detail -->
-                <ScrollViewer x:Name="DetailView" Grid.Row="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                <ScrollViewer x:Name="DetailView" Grid.Row="2" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                     <StackPanel Margin="28,6,28,22" MaxWidth="780">
                         <Grid Margin="0,0,0,20">
                             <Grid.ColumnDefinitions>
@@ -288,6 +336,8 @@
                                              TextWrapping="Wrap" BorderThickness="0" Background="Transparent" Padding="0"
                                              VerticalAlignment="Center" Margin="0,0,12,0" />
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock x:Name="RevealCountdownText" Style="{StaticResource Secondary}" FontSize="12"
+                                                   VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed" />
                                         <Button x:Name="RevealButton" Style="{StaticResource GlassButton}" Click="RevealClick" ToolTip="显示 / 隐藏" AutomationProperties.Name="显示或隐藏 Key" Padding="10,7" Margin="0,0,8,0">
                                             <TextBlock x:Name="RevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                                         </Button>
@@ -359,9 +409,17 @@
                             <StackPanel>
                                 <TextBlock Text="连接测试" Style="{StaticResource Caption}" />
                                 <DockPanel>
-                                    <Button x:Name="TestButton" Style="{StaticResource IconButton}" Tag="&#xE945;" Content="测试这个 Key"
-                                            Click="TestClick" DockPanel.Dock="Left" VerticalAlignment="Top" />
-                                    <TextBlock x:Name="TestResultText" TextWrapping="Wrap" VerticalAlignment="Center" Margin="14,0,0,0" />
+                                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Top">
+                                        <Button x:Name="TestButton" Style="{StaticResource IconButton}" Tag="&#xE945;" Content="测试这个 Key"
+                                                Click="TestClick" />
+                                        <Button x:Name="CancelTestButton" Style="{StaticResource GlassButton}" Content="取消"
+                                                Click="CancelTestClick" Margin="8,0,0,0" Visibility="Collapsed" />
+                                    </StackPanel>
+                                    <DockPanel VerticalAlignment="Center" Margin="14,0,0,0">
+                                        <ProgressBar x:Name="TestProgress" DockPanel.Dock="Left" IsIndeterminate="True" Width="64" Height="4"
+                                                     VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed" />
+                                        <TextBlock x:Name="TestResultText" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                    </DockPanel>
                                 </DockPanel>
                                 <TextBlock x:Name="TestHint" Style="{StaticResource Secondary}" FontSize="12" Margin="0,10,0,0"
                                            Text="点击后才会把 Key 发往目标服务器。DeepSeek 还会查询余额。" />
@@ -374,7 +432,7 @@
                 </ScrollViewer>
 
                 <!-- edit -->
-                <ScrollViewer x:Name="EditView" Grid.Row="1" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
+                <ScrollViewer x:Name="EditView" Grid.Row="2" VerticalScrollBarVisibility="Auto" Visibility="Collapsed">
                     <Border Style="{StaticResource Card}" VerticalAlignment="Top" Margin="24,4,28,20" Padding="24,20" MaxWidth="760">
                     <StackPanel>
                         <Grid>
@@ -394,8 +452,22 @@
                                    TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed" />
 
                         <TextBlock Text="API Key（必填）" Style="{StaticResource FieldCaption}" />
-                        <PasswordBox x:Name="KeyInput" AutomationProperties.Name="API Key" PasswordChanged="KeyInputChanged"
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <PasswordBox x:Name="KeyInput" AutomationProperties.Name="API Key" PasswordChanged="KeyInputChanged"
+                                         DataObject.Pasting="KeyPasting" FontFamily="{StaticResource MonoFont}" />
+                            <TextBox x:Name="KeyPlainInput" AutomationProperties.Name="API Key（明文）" IsUndoEnabled="False"
+                                     Visibility="Collapsed" TextChanged="KeyPlainInputChanged"
                                      DataObject.Pasting="KeyPasting" FontFamily="{StaticResource MonoFont}" />
+                            <Button x:Name="EditKeyRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
+                                    Click="ToggleEditKeyRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏 API Key"
+                                    Padding="10,7" Margin="8,0,0,0">
+                                <TextBlock x:Name="EditKeyRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
+                            </Button>
+                        </Grid>
                         <TextBlock Style="{StaticResource Secondary}" FontSize="12" Margin="0,6,0,0"
                                    Text="直接粘贴 Key、.env、export、$env:、请求头或 JSON。多条请用「智能粘贴」。" />
                         <TextBlock x:Name="KeyGuessHint" TextWrapping="Wrap" FontSize="12" Margin="0,6,0,0" Visibility="Collapsed"
@@ -445,7 +517,7 @@
                 </ScrollViewer>
 
                 <!-- toast -->
-                <Border x:Name="Toast" Grid.Row="1" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22"
+                <Border x:Name="Toast" Grid.Row="2" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,22"
                         Padding="16,9" CornerRadius="8" Visibility="Collapsed" IsHitTestVisible="False"
                         Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
                         BorderBrush="{DynamicResource SurfaceStrokeColorFlyoutBrush}" BorderThickness="1">
@@ -453,7 +525,7 @@
                         <DropShadowEffect BlurRadius="18" ShadowDepth="3" Opacity="0.25" />
                     </Border.Effect>
                     <StackPanel Orientation="Horizontal">
-                        <TextBlock Style="{StaticResource Glyph}" Text="&#xE73E;" Margin="0,1,10,0"
+                        <TextBlock x:Name="ToastGlyph" Style="{StaticResource Glyph}" Text="&#xE73E;" Margin="0,1,10,0"
                                    Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
                         <TextBlock x:Name="ToastText" TextWrapping="Wrap" MaxWidth="414" />
                     </StackPanel>
