@@ -143,6 +143,38 @@ final class KeychainTests: XCTestCase {
         XCTAssertNil(KeychainUnlock.open(paths), "stale key is refused")
         XCTAssertNil(KeychainUnlock.open(paths), "…and removed")
     }
+
+    @MainActor
+    func testQuickUnlockOffMainThreadAndStaleClose() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["KEYBOX_KEYCHAIN_TESTS"] == "1",
+                          "needs an unlocked throwaway keychain (CI sets one up)")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("keybox-kc-async-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let paths = DataPaths(dir: dir)
+        let vault = try Vault.create(at: paths.vault, password: "keychain-async-1", iterations: 100_000)
+        vault.data.entries = [ApiEntry(name: "OpenAI", provider: "OpenAI", key: "sk-proj-keychainasync123")]
+        try vault.save()
+        try KeychainUnlock.store(vault, paths: paths)
+        vault.close()
+        defer { KeychainUnlock.remove(paths) }
+
+        var lockGeneration = UUID()
+        let generation = lockGeneration
+        let (ranOnMain, opened) = await Task.detached {
+            (Thread.isMainThread, KeychainUnlock.open(paths))
+        }.value
+        XCTAssertFalse(ranOnMain, "KeychainUnlock.open must run off the main thread")
+        let reopened = try XCTUnwrap(opened)
+        XCTAssertTrue(reopened.isOpen)
+        XCTAssertEqual(reopened.data.entries.count, 1)
+
+        lockGeneration = UUID()
+        if generation != lockGeneration {
+            reopened.close()
+        }
+        XCTAssertFalse(reopened.isOpen)
+        XCTAssertTrue(reopened.data.entries.isEmpty)
+    }
 }
 
 /// Answers like an OpenAI-compatible API: "good-key" is accepted, anything else gets 401.

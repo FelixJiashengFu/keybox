@@ -146,7 +146,13 @@ final class VaultModel: ObservableObject {
             return // cancelled, or no Touch ID / password available
         }
         guard generation == lockGeneration else { return }
-        guard let opened = KeychainUnlock.open(paths) else {
+        let paths = self.paths
+        let opened = await Task.detached { KeychainUnlock.open(paths) }.value
+        guard generation == lockGeneration else {
+            opened?.close()
+            return
+        }
+        guard let opened else {
             settings.quickUnlock = false
             lockError = "免密解锁已失效（主密码可能改过），请输入主密码。"
             return
