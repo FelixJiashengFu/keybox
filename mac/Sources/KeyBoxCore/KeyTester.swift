@@ -116,6 +116,7 @@ public enum KeyTester {
         guard let request else { return TestResult(ok: false, message: "Base URL 不是有效的网址") }
         let client = session ?? (dest.local ? loopback : http)
         do {
+            async let balance: String = dest.checkBalance ? deepSeekBalance(base, key, client) : ""
             let (data, code) = try await send(request, client)
             switch code {
             case 401, 403: return TestResult(ok: false, message: "Key 被拒绝或权限不足（HTTP \(code)）")
@@ -127,7 +128,7 @@ public enum KeyTester {
             guard var detail = describe(dest.kind, data) else {
                 return TestResult(ok: false, message: "响应格式不符合预期，无法判断 Key 是否有效。")
             }
-            if dest.checkBalance { detail += await deepSeekBalance(base, key, client) }
+            detail += await balance
             try Task.checkCancellation()
             return TestResult(ok: true, message: "接口响应正常 · " + detail)
         } catch let error as URLError where error.code == .timedOut {

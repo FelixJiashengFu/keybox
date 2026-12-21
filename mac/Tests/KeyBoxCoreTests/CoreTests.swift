@@ -147,29 +147,142 @@ final class KeychainTests: XCTestCase {
 
 /// Answers like an OpenAI-compatible API: "good-key" is accepted, anything else gets 401.
 final class MockAPI: URLProtocol {
-    static var lastRequest: URLRequest?
+    private static let lock = NSLock()
+    private static var _lastRequest: URLRequest?
+    private static var balanceStarted: DispatchSemaphore?
+    private static var _balanceCancelled = false
+
+    static var lastRequest: URLRequest? {
+        get { lock.withLock { _lastRequest } }
+        set { lock.withLock { _lastRequest = newValue } }
+    }
+
+    static var balanceCancelled: Bool {
+        lock.withLock { _balanceCancelled }
+    }
+
+    static func resetBalanceTracking() {
+        lock.withLock {
+            balanceStarted = DispatchSemaphore(value: 0)
+            _balanceCancelled = false
+        }
+    }
+
+    private static func signalBalanceStarted() {
+        let sem = lock.withLock { balanceStarted }
+        sem?.signal()
+    }
+
+    private static func markBalanceCancelled() {
+        lock.withLock { _balanceCancelled = true }
+    }
+
+    static func waitBalanceStartedSync(timeout: TimeInterval = 1.5) -> Bool {
+        let sem = lock.withLock { balanceStarted }
+        guard let sem else { return false }
+        return sem.wait(timeout: .now() + timeout) == .success
+    }
+
+    static func waitBalanceStarted(timeout: TimeInterval = 1.5) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(returning: waitBalanceStartedSync(timeout: timeout))
+            }
+        }
+    }
+
+    private let instanceLock = NSLock()
+    private var workItem: DispatchWorkItem?
+    private var stopped = false
+    private var finished = false
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+
+    override func stopLoading() {
+        let (item, cancelledBeforeFinish): (DispatchWorkItem?, Bool) = instanceLock.withLock {
+            stopped = true
+            let current = workItem
+            workItem = nil
+            return (current, !finished)
+        }
+        item?.cancel()
+        if cancelledBeforeFinish && request.url?.path.hasSuffix("/user/balance") == true {
+            MockAPI.markBalanceCancelled()
+        }
+    }
+
+    private func respond(statusCode: Int, body: String) {
+        let shouldSend = instanceLock.withLock {
+            guard !stopped else { return false }
+            finished = true
+            return true
+        }
+        guard shouldSend, let url = request.url else { return }
+        let response = HTTPURLResponse(url: url, statusCode: statusCode, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
 
     override func startLoading() {
         MockAPI.lastRequest = request
         let good = request.value(forHTTPHeaderField: "Authorization") == "Bearer good-key"
             || request.value(forHTTPHeaderField: "x-api-key") == "good-key"
         let path = request.url?.path ?? ""
+
+        if path.hasPrefix("/slow/") {
+            let body = path.hasSuffix("/user/balance")
+                ? #"{"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}"#
+                : #"{"object":"list","data":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#
+            let item = DispatchWorkItem { [weak self] in
+                self?.respond(statusCode: 200, body: body)
+            }
+            instanceLock.withLock { workItem = item }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.30, execute: item)
+            return
+        }
+
+        if path.hasPrefix("/cancel-balance/") {
+            if path.hasSuffix("/user/balance") {
+                MockAPI.signalBalanceStarted()
+                let item = DispatchWorkItem { [weak self] in
+                    self?.respond(statusCode: 200, body: #"{"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}"#)
+                }
+                instanceLock.withLock { workItem = item }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 5.0, execute: item)
+                return
+            }
+            if path.hasPrefix("/cancel-balance/caller/") {
+                let item = DispatchWorkItem { [weak self] in
+                    self?.respond(statusCode: 200, body: #"{"object":"list","data":[{"id":"a"}]}"#)
+                }
+                instanceLock.withLock { workItem = item }
+                DispatchQueue.global().asyncAfter(deadline: .now() + 5.0, execute: item)
+                return
+            }
+            let (code, body): (Int, String) = !good
+                ? (401, #"{"error":{"message":"invalid key bad-key"}}"#)
+                : (200, #"{"error":"good-key"}"#)
+            let item = DispatchWorkItem { [weak self] in
+                _ = MockAPI.waitBalanceStartedSync(timeout: 0.5)
+                self?.respond(statusCode: code, body: body)
+            }
+            instanceLock.withLock { workItem = item }
+            DispatchQueue.global().async(execute: item)
+            return
+        }
+
         let (code, body): (Int, String)
         if !good { (code, body) = (401, #"{"error":{"message":"invalid key bad-key"}}"#) }
+        else if path.hasPrefix("/balance-fail/") && path.hasSuffix("/user/balance") { (code, body) = (500, #"{"error":"balance unavailable"}"#) }
         else if path.hasSuffix("/user/balance") { (code, body) = (200, #"{"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}"#) }
         else if path.hasPrefix("/limited/") { (code, body) = (429, "good-key") }
         else if path.hasPrefix("/redirect/") { (code, body) = (302, "good-key") }
         else if path.hasPrefix("/malformed/") { (code, body) = (200, #"{"error":"good-key"}"#) }
         else if path.hasPrefix("/large/") { (code, body) = (200, String(repeating: " ", count: 2 * 1024 * 1024) + #"{"data":[]}"#) }
         else { (code, body) = (200, #"{"object":"list","data":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#) }
-        let response = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
-        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(body.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        respond(statusCode: code, body: body)
     }
 
     static var session: URLSession {
@@ -241,6 +354,64 @@ final class KeyTesterTests: XCTestCase {
                                      session: MockAPI.session, confirmedOrigin: "https://ds.test")
         XCTAssertTrue(r.ok)
         XCTAssertTrue(r.message.contains("余额 ¥110.00"), r.message)
+    }
+
+    func testDeepSeekProbesRunConcurrently() async {
+        let start = Date()
+        let r = await KeyTester.test(ApiEntry(provider: "DeepSeek", key: "good-key", baseUrl: "https://ds.test/slow"),
+                                     session: MockAPI.session, confirmedOrigin: "https://ds.test")
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertTrue(r.ok, r.message)
+        XCTAssertTrue(r.message.contains("可用模型 3 个"), r.message)
+        XCTAssertTrue(r.message.contains("余额 ¥110.00"), r.message)
+        XCTAssertLessThan(elapsed, 0.55, "expected concurrent probes (< 0.55s), took \(elapsed)s")
+    }
+
+    func testDeepSeekIgnoresBalanceFailure() async {
+        let r = await KeyTester.test(ApiEntry(provider: "DeepSeek", key: "good-key", baseUrl: "https://ds.test/balance-fail"),
+                                     session: MockAPI.session, confirmedOrigin: "https://ds.test")
+        XCTAssertTrue(r.ok, r.message)
+        XCTAssertTrue(r.message.contains("可用模型 3 个"), r.message)
+        XCTAssertFalse(r.message.contains("余额"), r.message)
+    }
+
+    func testDeepSeekModelsFailureCancelsBalance() async {
+        MockAPI.resetBalanceTracking()
+        var start = Date()
+        let r401 = await KeyTester.test(ApiEntry(provider: "DeepSeek", key: "bad-key", baseUrl: "https://ds.test/cancel-balance"),
+                                        session: MockAPI.session, confirmedOrigin: "https://ds.test")
+        var elapsed = Date().timeIntervalSince(start)
+        XCTAssertFalse(r401.ok)
+        XCTAssertTrue(r401.message.contains("401"), r401.message)
+        XCTAssertFalse(r401.message.contains("bad-key"), r401.message)
+        XCTAssertLessThan(elapsed, 2.0, "expected fast cancellation on 401, took \(elapsed)s")
+        XCTAssertTrue(MockAPI.balanceCancelled, "expected /user/balance probe to be cancelled on 401")
+
+        MockAPI.resetBalanceTracking()
+        start = Date()
+        let rMalformed = await KeyTester.test(ApiEntry(provider: "DeepSeek", key: "good-key", baseUrl: "https://ds.test/cancel-balance/malformed"),
+                                              session: MockAPI.session, confirmedOrigin: "https://ds.test")
+        elapsed = Date().timeIntervalSince(start)
+        XCTAssertFalse(rMalformed.ok)
+        XCTAssertTrue(rMalformed.message.contains("格式"), rMalformed.message)
+        XCTAssertFalse(rMalformed.message.contains("good-key"), rMalformed.message)
+        XCTAssertLessThan(elapsed, 2.0, "expected fast cancellation on malformed JSON, took \(elapsed)s")
+        XCTAssertTrue(MockAPI.balanceCancelled, "expected /user/balance probe to be cancelled on malformed JSON")
+    }
+
+    func testDeepSeekTaskCancellationCancelsBothProbes() async {
+        MockAPI.resetBalanceTracking()
+        let entry = ApiEntry(provider: "DeepSeek", key: "good-key", baseUrl: "https://ds.test/cancel-balance/caller")
+        let task = Task {
+            await KeyTester.test(entry, session: MockAPI.session, confirmedOrigin: "https://ds.test")
+        }
+        let started = await MockAPI.waitBalanceStarted(timeout: 1.5)
+        XCTAssertTrue(started)
+        task.cancel()
+        let r = await task.value
+        XCTAssertFalse(r.ok)
+        XCTAssertTrue(r.message.contains("取消"), r.message)
+        XCTAssertTrue(MockAPI.balanceCancelled)
     }
 
     func testAnthropicUsesApiKeyHeader() async {
