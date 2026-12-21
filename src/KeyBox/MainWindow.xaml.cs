@@ -184,13 +184,16 @@ public partial class MainWindow : Window
         vault = opened;
         MasterBox.Clear();
         ConfirmBox.Clear();
-        entries.Clear();
-        foreach (var entry in opened.Data.Entries) entries.Add(entry);
         SearchBox.Text = "";
+        using (view.DeferRefresh())
+        {
+            entries.Clear();
+            foreach (var entry in opened.Data.Entries) entries.Add(entry);
+        }
         LockView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = Visibility.Visible;
         lastActivity = DateTime.Now;
-        RefreshList();
+        UpdateListStatus();
         if (view.Count > 0) EntryList.SelectedIndex = 0;
         else ShowEmpty();
         SearchBox.Focus();
@@ -313,6 +316,11 @@ public partial class MainWindow : Window
     void RefreshList()
     {
         view.Refresh();
+        UpdateListStatus();
+    }
+
+    void UpdateListStatus()
+    {
         CountText.Text = entries.Count == 0 ? "" : view.Count == entries.Count ? $"{entries.Count} 个" : $"{view.Count} / {entries.Count}";
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         ListHint.Text = entries.Count == 0 ? "保存的 Key 会列在这里" : "没有匹配的 Key";
@@ -764,8 +772,9 @@ public partial class MainWindow : Window
         if (dialog.ShowDialog() != true || vault is null || dialog.Selected.Count == 0) return;
         var added = dialog.Selected.Select(EnvScanner.ToEntry).ToList();
         if (!TryPersist([.. entries, .. added])) return;
-        foreach (var entry in added) entries.Add(entry);
-        RefreshList();
+        using (view.DeferRefresh())
+            foreach (var entry in added) entries.Add(entry);
+        UpdateListStatus();
         Select(added[0]);
         ShowToast($"已导入 {added.Count} 个 Key");
     }
