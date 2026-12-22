@@ -105,6 +105,68 @@ struct LockView: View {
                         .focused($focused, equals: .confirm)
                         .onSubmit(submit)
                 }
+                if !creating, let recovery = model.lockRecovery {
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: "exclamationmark.circle")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.red)
+                                .padding(.top, 1)
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text("无法读取 vault.json")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(.red)
+                                Text(recovery.message + (recovery.canRestore
+                                     ? " 自动备份（vault.json.bak）可用，可直接恢复。"
+                                     : " 未找到可用的自动备份（vault.json.bak）。"))
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+
+                        HStack(spacing: 8) {
+                            if recovery.canRestore {
+                                Button(action: restoreBackup) {
+                                    Label("从备份恢复", systemImage: "arrow.counterclockwise")
+                                        .font(.caption.weight(.semibold))
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.bordered)
+                                .tint(.accentColor)
+                                .controlSize(.regular)
+                                .disabled(model.busy)
+                            }
+                            Button {
+                                model.revealDataFolder()
+                            } label: {
+                                Label("在访达中显示", systemImage: "folder")
+                                    .font(.caption.weight(.medium))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.regular)
+                        }
+
+                        if recovery.canRestore {
+                            Text("恢复前会将损坏的文件另存为备份副本。")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .center)
+                        }
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.red.opacity(0.08))
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.red.opacity(0.22))
+                    )
+                    .padding(.top, 8)
+                }
+
                 if let error = model.lockError {
                     Text(error).foregroundStyle(.red).font(.callout).padding(.top, 6)
                         .fixedSize(horizontal: false, vertical: true)
@@ -160,11 +222,18 @@ struct LockView: View {
                 await model.create(password: password, confirm: confirm)
             } else {
                 await model.unlock(password: password)
-                if !model.isUnlocked {
+                if !model.isUnlocked && model.lockRecovery == nil {
                     password = ""
                     focused = .password
                 }
             }
+        }
+    }
+
+    private func restoreBackup() {
+        Task {
+            await model.restoreFromBackup(password: password)
+            if model.isUnlocked || model.lockError != nil { password = "" }
         }
     }
 }

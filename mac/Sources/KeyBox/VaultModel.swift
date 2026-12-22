@@ -9,6 +9,11 @@ struct ImportRequest: Identifiable {
     var summary: String? = nil
 }
 
+struct LockRecovery: Equatable {
+    let message: String
+    let canRestore: Bool
+}
+
 /// Everything the window shows, and every action its buttons take. Mirrors MainWindow.xaml.cs.
 @MainActor
 final class VaultModel: ObservableObject {
@@ -43,6 +48,7 @@ final class VaultModel: ObservableObject {
 
     @Published var lockMessage: String?
     @Published var lockError: String?
+    @Published var lockRecovery: LockRecovery?
     @Published private(set) var busy = false
     @Published private(set) var saving = false
 
@@ -108,6 +114,7 @@ final class VaultModel: ObservableObject {
         if password != confirm { lockError = "两次输入的主密码不一样。"; return }
         busy = true
         lockError = nil
+        lockRecovery = nil
         let url = paths.vault
         do {
             await closingTask?.value
@@ -119,7 +126,7 @@ final class VaultModel: ObservableObject {
             showToast("密钥匣已创建，开始添加你的第一个 Key 吧")
         } catch {
             busy = false
-            lockError = "创建失败：" + error.localizedDescription
+            lockError = "无法创建密钥库。请检查磁盘空间和文件访问权限。"
         }
     }
 
@@ -139,14 +146,49 @@ final class VaultModel: ObservableObject {
             failedAttempts = 0
             didUnlock(opened)
         } catch VaultError.wrongPassword {
+            lockRecovery = nil
             failedAttempts += 1
             try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
             busy = false
             lockError = "主密码不对，再试一次。"
         } catch {
             busy = false
-            lockError = "打不开密钥库文件：" + error.localizedDescription
+            lockError = nil
+            lockRecovery = LockRecovery(message: Vault.describeOpenError(error), canRestore: Vault.hasValidBackup(for: url))
         }
+    }
+
+    func restoreFromBackup(password: String) async {
+        guard !busy, !isUnlocked, !isCreating else { return }
+        let generation = lockGeneration
+        if password.isEmpty { lockError = "请输入主密码以验证并恢复备份。"; return }
+        busy = true
+        lockError = nil
+        let url = paths.vault
+        do {
+            await closingTask?.value
+            guard generation == lockGeneration else { busy = false; return }
+            let opened = try await Task.detached { try Vault.restoreFromBackup(at: url, password: password) }.value
+            busy = false
+            guard generation == lockGeneration else { opened.close(); return }
+            failedAttempts = 0
+            didUnlock(opened)
+            showToast("已从自动备份恢复密钥库")
+        } catch VaultError.wrongPassword {
+            failedAttempts += 1
+            try? await Task.sleep(nanoseconds: UInt64(min(failedAttempts, 6)) * 300_000_000) // slow down guessing
+            busy = false
+            lockError = "主密码不对，再试一次。"
+        } catch {
+            busy = false
+            lockError = nil
+            lockRecovery = LockRecovery(message: Vault.describeOpenError(error), canRestore: Vault.hasValidBackup(for: url))
+        }
+    }
+
+    func revealDataFolder() {
+        let target = FileManager.default.fileExists(atPath: paths.vault.path) ? paths.vault : paths.dir
+        NSWorkspace.shared.activateFileViewerSelecting([target])
     }
 
     func quickUnlock() async {
@@ -183,6 +225,7 @@ final class VaultModel: ObservableObject {
         search = ""
         lockMessage = nil
         lockError = nil
+        lockRecovery = nil
         lastActivity = Date()
         refreshShellCache(force: true)
         selection = filtered.first?.id
@@ -227,6 +270,7 @@ final class VaultModel: ObservableObject {
         revealed = false
         toast = nil
         shellCache.clear()
+        lockRecovery = nil
         lockMessage = reason
     }
 
@@ -241,9 +285,9 @@ final class VaultModel: ObservableObject {
 
     // MARK: list
 
-    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, showErrorToast: Bool = true) async -> Bool {
+    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, rotateBackup: Bool = true, showErrorToast: Bool = true) async -> Bool {
         do {
-            try await targetVault.saveAsync(entries: next)
+            try await targetVault.saveAsync(entries: next, rotateBackup: rotateBackup)
             return generation == lockGeneration && vault === targetVault
         } catch VaultError.locked {
             return false
@@ -314,7 +358,7 @@ final class VaultModel: ObservableObject {
         let entryID = e.id
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let ok = await self.persistAsync(snapshot, on: v, generation: generation, showErrorToast: false)
+            let ok = await self.persistAsync(snapshot, on: v, generation: generation, rotateBackup: false, showErrorToast: false)
             guard !ok, generation == self.lockGeneration, self.vault === v else { return }
             if let idx = self.entries.firstIndex(where: { $0.id == entryID }),
                self.entries[idx].lastCopied == stampedAt {

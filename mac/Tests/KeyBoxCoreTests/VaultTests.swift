@@ -406,4 +406,98 @@ final class VaultTests: XCTestCase {
             XCTAssertEqual(error, .locked)
         }
     }
+
+    func testCopyOnlySavePreservesPreDeletionBackup() throws {
+        let password = "correct horse 电池"
+        let v = try makeVault(password)
+        v.data.entries.append(ApiEntry(name: "Deleted Entry", provider: "OpenAI", key: "sk-proj-delete-me-0123456789"))
+        try v.save()
+        v.data.entries.removeLast()
+        try v.save() // structural delete: .bak now holds the 2-entry pre-deletion snapshot
+
+        let backup = Vault.backupURL(for: file)
+        let preDeleteBackup = try Data(contentsOf: backup)
+        v.data.entries[0].lastCopied = Date()
+        try v.save(rotateBackup: false)
+
+        XCTAssertEqual(try Data(contentsOf: backup), preDeleteBackup)
+        let restoredCheck = try Vault.open(at: backup, password: password)
+        XCTAssertEqual(restoredCheck.data.entries.count, 2)
+        let primaryCheck = try Vault.open(at: file, password: password)
+        XCTAssertEqual(primaryCheck.data.entries.count, 1)
+        XCTAssertNotNil(primaryCheck.data.entries[0].lastCopied)
+    }
+
+    func testPlainLanguageErrorsNeverExposeInternalTokens() throws {
+        _ = try makeVault()
+        let badBase64 = try mutateHeader { json in
+            json["data"] = "!not-valid-base64!"
+        }
+        do {
+            _ = try Vault.open(at: badBase64, password: "correct horse 电池")
+            XCTFail("expected corrupt error")
+        } catch {
+            let rawDesc = error.localizedDescription.lowercased()
+            let userDesc = Vault.describeOpenError(error).lowercased()
+            XCTAssertFalse(rawDesc.contains("salt"))
+            XCTAssertFalse(rawDesc.contains("base64"))
+            XCTAssertFalse(userDesc.contains("salt"))
+            XCTAssertFalse(userDesc.contains("base64"))
+        }
+
+        let sizeMsg = Vault.describeOpenError(VaultError.corrupt("文件为空或超过 16 MiB"))
+        let formatMsg = Vault.describeOpenError(VaultError.corrupt("不认识的密钥库格式"))
+        let permMsg = Vault.describeOpenError(CocoaError(.fileReadNoPermission))
+        XCTAssertTrue(sizeMsg.contains("16 MiB"))
+        XCTAssertTrue(formatMsg.contains("格式"))
+        XCTAssertTrue(permMsg.contains("权限"))
+    }
+
+    func testRestoreFromBackupArchivesCorruptAndUnlocks() throws {
+        let password = "correct horse 电池"
+        let v = try makeVault(password)
+        v.data.entries.append(ApiEntry(name: "Second", provider: "Anthropic", key: "sk-ant-api03-second-0123456789"))
+        try v.save()
+        v.data.entries.removeLast()
+        try v.save() // .bak has 2 entries
+        v.close()
+
+        let backup = Vault.backupURL(for: file)
+        let backupData = try Data(contentsOf: backup)
+        let damaged = Data("{truncated-json".utf8)
+        try damaged.write(to: file)
+
+        XCTAssertTrue(Vault.hasValidBackup(for: file))
+
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 19
+        components.hour = 16
+        components.minute = 30
+        components.second = 45
+        let stamp = try XCTUnwrap(Calendar.current.date(from: components))
+        let expectedArchive = dir.appendingPathComponent("vault.json.corrupt.20261219-163045")
+
+        XCTAssertThrowsError(try Vault.restoreFromBackup(at: file, password: "wrong-password", timestamp: stamp)) {
+            XCTAssertEqual($0 as? VaultError, .wrongPassword)
+        }
+        XCTAssertEqual(try Data(contentsOf: file), damaged)
+        XCTAssertEqual(try Data(contentsOf: backup), backupData)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expectedArchive.path))
+
+        let restored = try Vault.restoreFromBackup(at: file, password: password, timestamp: stamp)
+        XCTAssertTrue(restored.isOpen)
+        XCTAssertEqual(restored.fileURL, file)
+        XCTAssertEqual(restored.data.entries.count, 2)
+        XCTAssertEqual(try Data(contentsOf: expectedArchive), damaged)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: backup.path))
+
+        try restored.save()
+        XCTAssertEqual(try Vault.open(at: file, password: password).data.entries.count, 2)
+        XCTAssertTrue(Vault.hasValidBackup(for: file))
+
+        try Data("not-json".utf8).write(to: backup)
+        XCTAssertFalse(Vault.hasValidBackup(for: file))
+    }
 }

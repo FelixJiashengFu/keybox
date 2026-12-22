@@ -79,7 +79,7 @@ struct SettingsView: View {
 
             Section("数据") {
                 Text(model.paths.dir.path).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
-                Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 保留上一版，改主密码时会同步更新备份。")
+                Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改主密码时会同步更新备份。")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("在访达中显示", action: showInFinder)
             }
@@ -139,7 +139,7 @@ struct SettingsView: View {
         if fm.fileExists(atPath: model.paths.vault.path) {
             NSWorkspace.shared.activateFileViewerSelecting([model.paths.vault])
         } else {
-            try? fm.createDirectory(at: model.paths.dir, withIntermediateDirectories: true)
+            try? fm.createDirectory(at: model.paths.dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             NSWorkspace.shared.open(model.paths.dir)
         }
     }

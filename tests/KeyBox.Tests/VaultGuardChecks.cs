@@ -81,6 +81,66 @@ static class VaultGuardChecks
         check("intentional zero and short custom timeout preserved", AppSettings.Load(paths.Settings) is { AutoLockMinutes: 0, ClipboardSeconds: 3 });
         File.WriteAllText(paths.Settings, """{"autoLockMinutes":5,"autoLockMinutes":0}""");
         check("ambiguous duplicate settings rejected", AppSettings.Load(paths.Settings).AutoLockMinutes == 5);
+
+        // Structural-only backup rotation and lock-screen recovery.
+        var recPaths = new DataPaths(Path.Combine(tmp, "vault-recovery"));
+        var recVault = Vault.Create(recPaths.Vault, password, 100_000);
+        recVault.Data.Entries.Add(new ApiEntry { Name = "Keep Me", Key = "sk-keep-0123456789abcdef" });
+        recVault.Data.Entries.Add(new ApiEntry { Name = "Delete Me", Key = "sk-del-0123456789abcdef" });
+        recVault.Save(); // writes vault.json (2 entries) and rotates empty vault to .bak
+        recVault.Data.Entries.RemoveAt(1);
+        recVault.Save(); // structural delete: .bak now has the 2-entry pre-deletion snapshot
+        var preDeleteBackup = File.ReadAllBytes(Vault.BackupPath(recPaths.Vault));
+        recVault.Data.Entries[0].LastCopied = DateTime.Now;
+        recVault.Save(rotateBackup: false); // copying a key must not overwrite .bak
+        check("copy-only save updates vault.json without overwriting vault.json.bak",
+            File.ReadAllBytes(Vault.BackupPath(recPaths.Vault)).SequenceEqual(preDeleteBackup));
+        var backupSnapshot = Vault.Open(Vault.BackupPath(recPaths.Vault), password);
+        check("pre-deletion snapshot remains intact in vault.json.bak", backupSnapshot.Data.Entries.Count == 2);
+        backupSnapshot.Close();
+        recVault.Close();
+
+        // Corrupt vault.json and verify plain-language classification + guided recovery.
+        const string damagedPayload = "{truncated-json";
+        File.WriteAllText(recPaths.Vault, damagedPayload);
+        check("HasValidBackup detects valid vault.json.bak", Vault.HasValidBackup(recPaths.Vault));
+        var openErr = "";
+        try { Vault.Open(recPaths.Vault, password); }
+        catch (Exception ex) { openErr = Vault.DescribeOpenError(ex); }
+        var sizeErr = Vault.DescribeOpenError(new InvalidDataException("文件为空或超过大小限制"));
+        var permErr = Vault.DescribeOpenError(new UnauthorizedAccessException("denied"));
+        var fmtErr = Vault.DescribeOpenError(new InvalidDataException("不认识的密钥库格式"));
+        check("plain-language open errors never expose salt or base64",
+            new[] { openErr, sizeErr, permErr, fmtErr }.All(m =>
+                m.Length > 0
+                && !m.Contains("salt", StringComparison.OrdinalIgnoreCase)
+                && !m.Contains("base64", StringComparison.OrdinalIgnoreCase)));
+        check("size, permission, and format errors map to distinct guidance",
+            sizeErr.Contains("16 MiB") && permErr.Contains("权限") && fmtErr.Contains("格式"));
+
+        var stamp = new DateTime(2026, 12, 19, 16, 30, 45);
+        check("RestoreFromBackup rejects wrong password without touching files",
+            Throws<WrongPasswordException>(() => Vault.RestoreFromBackup(recPaths.Vault, "wrong-password", stamp))
+            && File.ReadAllText(recPaths.Vault) == damagedPayload
+            && File.ReadAllBytes(Vault.BackupPath(recPaths.Vault)).SequenceEqual(preDeleteBackup)
+            && !File.Exists(recPaths.Vault + ".corrupt.20261219-163045"));
+
+        var restored = Vault.RestoreFromBackup(recPaths.Vault, password, stamp);
+        var archivedPath = recPaths.Vault + ".corrupt.20261219-163045";
+        check("RestoreFromBackup archives damaged file, promotes backup, and unlocks",
+            restored.IsOpen
+            && restored.FilePath == recPaths.Vault
+            && restored.Data.Entries.Count == 2
+            && File.Exists(archivedPath)
+            && File.ReadAllText(archivedPath) == damagedPayload
+            && !File.Exists(Vault.BackupPath(recPaths.Vault)));
+        restored.Save();
+        check("restored vault saves back to primary vault.json",
+            Vault.Open(recPaths.Vault, password).Data.Entries.Count == 2 && Vault.HasValidBackup(recPaths.Vault));
+        restored.Close();
+
+        File.WriteAllText(Vault.BackupPath(recPaths.Vault), "not-json");
+        check("HasValidBackup rejects corrupt vault.json.bak", !Vault.HasValidBackup(recPaths.Vault));
     }
 
     static async Task<bool> ThrowsAsync<T>(Func<Task> action) where T : Exception

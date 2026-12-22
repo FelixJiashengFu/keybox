@@ -61,5 +61,15 @@ static class Glass
             Solid(dark ? "80FE932C" : "99FE932C");
         resources["WarningCardBackground"] = highContrast ? SystemColors.WindowBrush :
             Solid(dark ? "1FFE932C" : "33FFDCC3");
+        resources["RecoverySurface"] = highContrast ? SystemColors.WindowBrush :
+            Solid(dark ? "28C83C4B" : "C4FFF1F2");
+        resources["RecoveryBorder"] = highContrast ? SystemColors.WindowTextBrush :
+            Solid(dark ? "5CE0606E" : "B8FECDD3");
+        resources["RecoveryAccentSurface"] = highContrast ? SystemColors.HighlightBrush :
+            Solid(dark ? "333B82F6" : "E6EFF6FF");
+        resources["RecoveryAccentBorder"] = highContrast ? SystemColors.HighlightBrush :
+            Solid(dark ? "6660A5FA" : "CCBFDBFE");
+        resources["RecoveryAccentText"] = highContrast ? SystemColors.HighlightTextBrush :
+            Solid(dark ? "93C5FD" : "1D4ED8");
     }
 }
