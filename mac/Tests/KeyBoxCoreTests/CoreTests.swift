@@ -35,7 +35,6 @@ final class ProvidersTests: XCTestCase {
 
 final class SnippetsTests: XCTestCase {
     func testQuoting() {
-        XCTAssertEqual(Snippets.powerShell("K", "a'b"), "$env:K = 'a''b'")
         XCTAssertEqual(Snippets.bash("K", "a'b"), "export K='a'\\''b'")
         XCTAssertEqual(Snippets.dotEnv("K", "abc123"), "K=abc123")
         XCTAssertEqual(Snippets.dotEnv("K", "a b\"c"), "K=\"a b\\\"c\"")
@@ -129,7 +128,18 @@ final class EnvTests: XCTestCase {
 }
 
 final class KeychainTests: XCTestCase {
-    func testStoreOpenAndStaleKey() throws {
+    func testDecodesLegacyAndCurrentPayload() throws {
+        let legacy = Data(#"{"salt":"AAAA","key":"BBBB"}"#.utf8)
+        let decodedLegacy = try JSONDecoder().decode(KeychainUnlock.Stored.self, from: legacy)
+        XCTAssertEqual(decodedLegacy.key, "BBBB")
+
+        let current = try JSONEncoder().encode(KeychainUnlock.Stored(key: "BBBB"))
+        XCTAssertFalse(try XCTUnwrap(String(data: current, encoding: .utf8)).contains("salt"))
+        let decodedCurrent = try JSONDecoder().decode(KeychainUnlock.Stored.self, from: current)
+        XCTAssertEqual(decodedCurrent.key, "BBBB")
+    }
+
+    func testStoreOpenAndStaleKey() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["KEYBOX_KEYCHAIN_TESTS"] == "1",
                           "needs an unlocked throwaway keychain (CI sets one up)")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("keybox-kc-" + UUID().uuidString)
@@ -139,7 +149,9 @@ final class KeychainTests: XCTestCase {
         try KeychainUnlock.store(vault, paths: paths)
         defer { KeychainUnlock.remove(paths) }
         XCTAssertEqual(KeychainUnlock.open(paths)?.isOpen, true)
-        try vault.changePassword("another-password")
+        let prepared = await vault.prepareChange(current: "keychain-test-1", new: "another-password").value
+        let pending = try XCTUnwrap(prepared)
+        try vault.rekey(pending)
         XCTAssertNil(KeychainUnlock.open(paths), "stale key is refused")
         XCTAssertNil(KeychainUnlock.open(paths), "…and removed")
     }

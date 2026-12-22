@@ -15,7 +15,6 @@ public enum KeychainUnlock {
     static let service = "密钥匣 KeyBox"
 
     struct Stored: Codable {
-        let salt: String
         let key: String
     }
 
@@ -27,8 +26,7 @@ public enum KeychainUnlock {
 
     public static func store(_ vault: Vault, paths: DataPaths) throws {
         remove(paths)
-        let payload = try JSONEncoder().encode(Stored(salt: vault.saltData.base64EncodedString(),
-                                                      key: vault.exportKey().base64EncodedString()))
+        let payload = try JSONEncoder().encode(Stored(key: vault.exportKey().base64EncodedString()))
         var query = baseQuery(paths)
         query[kSecAttrLabel as String] = "密钥匣 KeyBox 解锁钥匙"
         query[kSecValueData as String] = payload

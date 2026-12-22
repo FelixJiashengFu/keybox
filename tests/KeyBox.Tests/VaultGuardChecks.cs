@@ -53,7 +53,8 @@ static class VaultGuardChecks
         bool failed = false;
         using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
-            try { vault.ChangePassword(next); }
+            using var pending = Vault.PrepareKey(next);
+            try { vault.Rekey(pending); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { failed = true; }
         }
         check("failed password change is reported", failed);
@@ -61,7 +62,7 @@ static class VaultGuardChecks
             vault.CheckPassword(password) && File.ReadAllText(path) == raw);
         check("failed writes leave no temporary file", before.SetEquals(Directory.GetFiles(paths.Dir)));
         vault.Save();
-        vault.ChangePassword(next);
+        using (var pending = Vault.PrepareKey(next)) vault.Rekey(pending);
         check("old password does not unlock the automatic backup", Throws<WrongPasswordException>(() => Vault.Open(path + ".bak", password)));
         var backup = Vault.Open(path + ".bak", next);
         check("new password recovers the current snapshot from backup", backup.Data.Entries.Single().Key == "demo-entry");

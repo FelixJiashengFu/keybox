@@ -112,11 +112,13 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(pinned.pinSymbol, "pin.fill")
     }
 
-    func testChangePassword() throws {
+    func testChangePassword() async throws {
         let v = try makeVault()
-        XCTAssertTrue(v.checkPassword("correct horse 电池"))
-        XCTAssertFalse(v.checkPassword("nope nope"))
-        try v.changePassword("a brand new secret")
+        let wrong = await v.prepareChange(current: "nope nope", new: "a brand new secret").value
+        XCTAssertNil(wrong)
+        let prepared = await v.prepareChange(current: "correct horse 电池", new: "a brand new secret").value
+        let pending = try XCTUnwrap(prepared)
+        try v.rekey(pending)
         XCTAssertEqual(try Vault.open(at: file, password: "a brand new secret").data.entries.count, 1)
         XCTAssertThrowsError(try Vault.open(at: file, password: "correct horse 电池"))
         let backup = file.appendingPathExtension("bak")
@@ -146,13 +148,18 @@ final class VaultTests: XCTestCase {
         XCTAssertThrowsError(try Vault.open(at: file, key: Data(count: 16)))
     }
 
-    func testOversizeVaultAndFailedRekey() throws {
+    func testOversizeVaultAndFailedRekey() async throws {
         let v = try makeVault()
         let original = try Data(contentsOf: file)
         v.data.entries[0].notes = String(repeating: "a", count: Vault.maxFileSize * 3 / 4)
         XCTAssertThrowsError(try v.save())
-        XCTAssertThrowsError(try v.changePassword("other password"))
-        XCTAssertTrue(v.checkPassword("correct horse 电池"))
+        let prepared = await v.prepareChange(current: "correct horse 电池", new: "other password").value
+        let pending = try XCTUnwrap(prepared)
+        XCTAssertThrowsError(try v.rekey(pending))
+        let stillOld = await v.prepareChange(current: "correct horse 电池", new: "still works").value
+        XCTAssertNotNil(stillOld)
+        let notNew = await v.prepareChange(current: "other password", new: "should fail").value
+        XCTAssertNil(notNew)
         XCTAssertEqual(try Data(contentsOf: file), original)
         let large = dir.appendingPathComponent("large.json")
         try Data(count: Vault.maxFileSize + 1).write(to: large)

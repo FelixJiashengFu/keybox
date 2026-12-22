@@ -58,7 +58,7 @@ static class SmartFillChecks
         check("snippets reject control codes, invalid names and unsafe substitution", new Action[]
         {
             () => Snippets.PowerShell("X;run", "abc"), () => Snippets.Bash("X", "a\nb"),
-            () => Snippets.PowerShell("X", "word\u2019"), () => Snippets.Cmd("X", "%X%"),
+            () => Snippets.PowerShell("X", "word\u2019"),
             () => Snippets.DotEnv("X", "$(x)"), () => Snippets.TemporaryShell("PATH", key)
         }.All(Rejected));
 

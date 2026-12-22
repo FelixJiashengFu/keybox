@@ -30,13 +30,6 @@ public static class Snippets
         return $"export {name}='{value.Replace("'", "'\\''")}'";
     }
 
-    public static string Cmd(string name, string value)
-    {
-        Validate(name, value);
-        if (value.IndexOfAny(['"', '%', '!']) >= 0) throw new ArgumentException("无法安全地生成 CMD 命令。");
-        return $"set \"{name}={value}\"";
-    }
-
     public static string DotEnv(string name, string value)
     {
         Validate(name, value);

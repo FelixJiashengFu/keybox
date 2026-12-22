@@ -15,11 +15,6 @@ public enum Snippets {
         return "export \(name)='\(value.replacingOccurrences(of: "'", with: "'\\''"))'"
     }
 
-    public static func powerShell(_ name: String, _ value: String) -> String {
-        guard valid(name, value) else { return "" }
-        return "$env:\(name) = '\(value.replacingOccurrences(of: "'", with: "''"))'"
-    }
-
     public static func dotEnv(_ name: String, _ value: String) -> String {
         guard valid(name, value), !value.contains("$"), !value.contains("\u{60}") else { return "" }
         if value.allSatisfy({ $0.isLetter || $0.isNumber || "-_./+:".contains($0) }) { return "\(name)=\(value)" }

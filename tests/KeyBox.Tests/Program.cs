@@ -83,7 +83,8 @@ try
     Check("quick unlock opens the vault", quick is not null && quick.Data.Entries.Count == 1);
     Check("device.key does not hold the raw key", !File.ReadAllText(paths.DeviceKey).Contains(Convert.ToBase64String(reopened.ExportKey())));
 
-    reopened.ChangePassword("a brand new secret");
+    using (var pending = Vault.PrepareKey("a brand new secret"))
+        reopened.Rekey(pending);
     Check("new password works after change", Vault.Open(paths.Vault, "a brand new secret").Data.Entries.Count == 1);
     Throws<WrongPasswordException>("old password stops working", () => Vault.Open(paths.Vault, "correct horse 电池"));
     Check("stale device key is refused and removed", DeviceUnlock.TryOpen(paths) is null && !DeviceUnlock.IsEnabled(paths));
