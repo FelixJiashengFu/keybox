@@ -236,7 +236,9 @@ public partial class MainWindow : Window
     }
 
     [StructLayout(LayoutKind.Sequential)] record struct CursorPoint(int X, int Y);
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out CursorPoint point);
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetCursorPos(out CursorPoint point);
 
     void CheckIdle()
     {
