@@ -13,7 +13,7 @@
 
         <StackPanel>
             <TextBlock x:Name="Heading" Text="从环境变量导入" FontSize="22" FontWeight="SemiBold" />
-            <TextBlock x:Name="Summary" TextWrapping="Wrap" Margin="0,6,0,14" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+            <TextBlock x:Name="Summary" Style="{StaticResource Secondary}" Margin="0,6,0,14"
                        Text="下面是 Windows 用户环境变量里看起来像 Key 的条目（变量名里有 KEY、TOKEN、SECRET 等）。勾选要收进密钥匣的；环境变量本身不会被改动。" />
         </StackPanel>
 
@@ -21,16 +21,13 @@
             <ItemsControl x:Name="Rows">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Background="{DynamicResource ReadingSurface}"
-                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="1"
-                                CornerRadius="15" Padding="14,10" Margin="0,0,0,8">
+                        <Border Style="{StaticResource Card}" Padding="14,10" Margin="0,0,0,8">
                             <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch">
                                 <StackPanel Margin="4,0,0,0">
                                     <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" />
                                     <TextBlock Text="{Binding Masked}" FontFamily="{StaticResource MonoFont}" FontSize="12"
                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding Note}" TextWrapping="Wrap" FontSize="12" Margin="0,2,0,0"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    <TextBlock Text="{Binding Note}" Style="{StaticResource Note}" Margin="0,2,0,0" />
                                 </StackPanel>
                             </CheckBox>
                         </Border>
@@ -38,8 +35,8 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
-        <TextBlock x:Name="NoneText" Grid.Row="1" Visibility="Collapsed" TextWrapping="Wrap" HorizontalAlignment="Center"
-                   VerticalAlignment="Center" TextAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+        <TextBlock x:Name="NoneText" Grid.Row="1" Visibility="Collapsed" Style="{StaticResource Secondary}" HorizontalAlignment="Center"
+                   VerticalAlignment="Center" TextAlignment="Center"
                    Text="没找到像 Key 的用户环境变量。&#10;可以回到主界面点「新增」手动粘贴。" />
 
         <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">

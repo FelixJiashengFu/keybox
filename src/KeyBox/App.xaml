@@ -57,6 +57,21 @@
             <Setter Property="BorderBrush" Value="{DynamicResource ControlLine}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
+        <Style x:Key="Card" TargetType="Border">
+            <Setter Property="Background" Value="{DynamicResource ReadingSurface}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="Padding" Value="18,14" />
+            <Setter Property="Margin" Value="0,0,0,10" />
+        </Style>
+        <Style x:Key="Secondary" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style x:Key="Note" TargetType="TextBlock" BasedOn="{StaticResource Secondary}">
+            <Setter Property="FontSize" Value="12" />
+        </Style>
 
         <!-- Slim scrollbars: a quiet pill in its own gutter instead of the theme's bright line over the content.
              The thumb keeps a wide transparent hit area, widens on hover/drag and shows a faint rail so the
@@ -73,17 +88,24 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="SlimVerticalThumb" TargetType="Thumb">
+        <Style x:Key="SlimScrollThumbPill" TargetType="Border">
+            <Setter Property="CornerRadius" Value="3" />
+            <Setter Property="Background" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="Opacity" Value="0.42" />
+        </Style>
+        <Style x:Key="SlimScrollThumbBase" TargetType="Thumb">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="Focusable" Value="False" />
             <Setter Property="IsTabStop" Value="False" />
+        </Style>
+        <Style x:Key="SlimVerticalThumb" TargetType="Thumb" BasedOn="{StaticResource SlimScrollThumbBase}">
             <Setter Property="MinHeight" Value="30" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Thumb">
                         <Grid Background="Transparent">
-                            <Border x:Name="Pill" Width="4" Margin="0,2" CornerRadius="3" HorizontalAlignment="Center"
-                                    Background="{DynamicResource TextFillColorSecondaryBrush}" Opacity="0.42" />
+                            <Border x:Name="Pill" Style="{StaticResource SlimScrollThumbPill}"
+                                    Width="4" Margin="0,2" HorizontalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -99,17 +121,14 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <Style x:Key="SlimHorizontalThumb" TargetType="Thumb">
-            <Setter Property="OverridesDefaultStyle" Value="True" />
-            <Setter Property="Focusable" Value="False" />
-            <Setter Property="IsTabStop" Value="False" />
+        <Style x:Key="SlimHorizontalThumb" TargetType="Thumb" BasedOn="{StaticResource SlimScrollThumbBase}">
             <Setter Property="MinWidth" Value="30" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Thumb">
                         <Grid Background="Transparent">
-                            <Border x:Name="Pill" Height="4" Margin="2,0" CornerRadius="3" VerticalAlignment="Center"
-                                    Background="{DynamicResource TextFillColorSecondaryBrush}" Opacity="0.42" />
+                            <Border x:Name="Pill" Style="{StaticResource SlimScrollThumbPill}"
+                                    Height="4" Margin="2,0" VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -125,45 +144,34 @@
                 </Setter.Value>
             </Setter>
         </Style>
-        <ControlTemplate x:Key="SlimVerticalScrollBarTemplate" TargetType="ScrollBar">
+        <ControlTemplate x:Key="SlimScrollBarTemplate" TargetType="ScrollBar">
             <Grid Background="Transparent" SnapsToDevicePixels="True">
                 <Border x:Name="Rail" Width="4" Margin="0,2" CornerRadius="3" HorizontalAlignment="Center"
                         Background="{DynamicResource TextFillColorSecondaryBrush}" Opacity="0" IsHitTestVisible="False" />
                 <Track x:Name="PART_Track" IsDirectionReversed="True">
                     <Track.DecreaseRepeatButton>
-                        <RepeatButton Command="{x:Static ScrollBar.PageUpCommand}" Style="{StaticResource SlimScrollPageButton}" />
+                        <RepeatButton x:Name="DecreaseButton" Command="{x:Static ScrollBar.PageUpCommand}" Style="{StaticResource SlimScrollPageButton}" />
                     </Track.DecreaseRepeatButton>
                     <Track.Thumb>
-                        <Thumb Style="{StaticResource SlimVerticalThumb}" />
+                        <Thumb x:Name="Thumb" Style="{StaticResource SlimVerticalThumb}" />
                     </Track.Thumb>
                     <Track.IncreaseRepeatButton>
-                        <RepeatButton Command="{x:Static ScrollBar.PageDownCommand}" Style="{StaticResource SlimScrollPageButton}" />
+                        <RepeatButton x:Name="IncreaseButton" Command="{x:Static ScrollBar.PageDownCommand}" Style="{StaticResource SlimScrollPageButton}" />
                     </Track.IncreaseRepeatButton>
                 </Track>
             </Grid>
             <ControlTemplate.Triggers>
-                <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="Rail" Property="Opacity" Value="0.14" />
+                <Trigger Property="Orientation" Value="Horizontal">
+                    <Setter TargetName="Rail" Property="Width" Value="Auto" />
+                    <Setter TargetName="Rail" Property="Height" Value="4" />
+                    <Setter TargetName="Rail" Property="Margin" Value="2,0" />
+                    <Setter TargetName="Rail" Property="HorizontalAlignment" Value="Stretch" />
+                    <Setter TargetName="Rail" Property="VerticalAlignment" Value="Center" />
+                    <Setter TargetName="PART_Track" Property="IsDirectionReversed" Value="False" />
+                    <Setter TargetName="DecreaseButton" Property="Command" Value="{x:Static ScrollBar.PageLeftCommand}" />
+                    <Setter TargetName="Thumb" Property="Style" Value="{StaticResource SlimHorizontalThumb}" />
+                    <Setter TargetName="IncreaseButton" Property="Command" Value="{x:Static ScrollBar.PageRightCommand}" />
                 </Trigger>
-            </ControlTemplate.Triggers>
-        </ControlTemplate>
-        <ControlTemplate x:Key="SlimHorizontalScrollBarTemplate" TargetType="ScrollBar">
-            <Grid Background="Transparent" SnapsToDevicePixels="True">
-                <Border x:Name="Rail" Height="4" Margin="2,0" CornerRadius="3" VerticalAlignment="Center"
-                        Background="{DynamicResource TextFillColorSecondaryBrush}" Opacity="0" IsHitTestVisible="False" />
-                <Track x:Name="PART_Track" IsDirectionReversed="False">
-                    <Track.DecreaseRepeatButton>
-                        <RepeatButton Command="{x:Static ScrollBar.PageLeftCommand}" Style="{StaticResource SlimScrollPageButton}" />
-                    </Track.DecreaseRepeatButton>
-                    <Track.Thumb>
-                        <Thumb Style="{StaticResource SlimHorizontalThumb}" />
-                    </Track.Thumb>
-                    <Track.IncreaseRepeatButton>
-                        <RepeatButton Command="{x:Static ScrollBar.PageRightCommand}" Style="{StaticResource SlimScrollPageButton}" />
-                    </Track.IncreaseRepeatButton>
-                </Track>
-            </Grid>
-            <ControlTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
                     <Setter TargetName="Rail" Property="Opacity" Value="0.14" />
                 </Trigger>
@@ -179,13 +187,12 @@
             <Setter Property="Width" Value="12" />
             <Setter Property="MinWidth" Value="12" />
             <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Template" Value="{StaticResource SlimVerticalScrollBarTemplate}" />
+            <Setter Property="Template" Value="{StaticResource SlimScrollBarTemplate}" />
             <Style.Triggers>
                 <Trigger Property="Orientation" Value="Horizontal">
                     <Setter Property="Width" Value="Auto" />
                     <Setter Property="MinWidth" Value="0" />
                     <Setter Property="Height" Value="12" />
-                    <Setter Property="Template" Value="{StaticResource SlimHorizontalScrollBarTemplate}" />
                 </Trigger>
             </Style.Triggers>
         </Style>
