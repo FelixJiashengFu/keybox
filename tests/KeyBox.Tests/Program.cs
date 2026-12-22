@@ -1,5 +1,6 @@
 // Plain console checks for KeyBox's core (no test framework needed): dotnet run --project tests/KeyBox.Tests
 using System.Collections;
+using System.Diagnostics;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -216,6 +217,43 @@ try
     var large = await KeyTester.TestAsync(Relay("large"), confirmedOrigin: target);
     Check("response size limited", !large.Ok && large.Message.Contains("过大"));
 
+    var sw = Stopwatch.StartNew();
+    var dsSlow = await KeyTester.TestAsync(Relay("slow", provider: "DeepSeek"), confirmedOrigin: target);
+    sw.Stop();
+    Check($"DeepSeek probes run concurrently ({sw.ElapsedMilliseconds} ms): " + dsSlow.Message,
+        dsSlow.Ok && dsSlow.Message.Contains("可用模型 3 个") && dsSlow.Message.Contains("余额 ¥110.00") && sw.ElapsedMilliseconds < 550);
+
+    var dsNoBal = await KeyTester.TestAsync(Relay("balance-fail", provider: "DeepSeek"), confirmedOrigin: target);
+    Check("DeepSeek ignores balance failure: " + dsNoBal.Message,
+        dsNoBal.Ok && dsNoBal.Message.Contains("可用模型 3 个") && !dsNoBal.Message.Contains("余额"));
+
+    server.ResetBalanceTracking();
+    sw.Restart();
+    var ds401 = await KeyTester.TestAsync(Relay("cancel-balance", key: "bad-key", provider: "DeepSeek"), confirmedOrigin: target);
+    sw.Stop();
+    var abortedOn401 = await server.WaitBalanceAbortedAsync(1500);
+    Check($"DeepSeek 401 cancels balance probe ({sw.ElapsedMilliseconds} ms): " + ds401.Message,
+        !ds401.Ok && ds401.Message.Contains("401") && !ds401.Message.Contains("bad-key") && sw.ElapsedMilliseconds < 2000 && abortedOn401);
+
+    server.ResetBalanceTracking();
+    sw.Restart();
+    var dsMalformed = await KeyTester.TestAsync(Relay("cancel-balance/malformed", provider: "DeepSeek"), confirmedOrigin: target);
+    sw.Stop();
+    var abortedOnMalformed = await server.WaitBalanceAbortedAsync(1500);
+    Check($"DeepSeek malformed /models cancels balance probe ({sw.ElapsedMilliseconds} ms): " + dsMalformed.Message,
+        !dsMalformed.Ok && dsMalformed.Message.Contains("格式") && !dsMalformed.Message.Contains("good-key") && sw.ElapsedMilliseconds < 2000 && abortedOnMalformed);
+
+    server.ResetBalanceTracking();
+    using var cancelCts = new CancellationTokenSource();
+    var cancelTask = KeyTester.TestAsync(Relay("cancel-balance/caller", provider: "DeepSeek"), cancelCts.Token, confirmedOrigin: target);
+    var startedForCancel = await server.WaitBalanceStartedAsync(1500);
+    cancelCts.Cancel();
+    var callerCancelled = false;
+    try { await cancelTask; }
+    catch (OperationCanceledException) { callerCancelled = true; }
+    var abortedOnCancel = await server.WaitBalanceAbortedAsync(1500);
+    Check("DeepSeek caller cancellation cancels both probes", startedForCancel && callerCancelled && abortedOnCancel);
+
     Console.WriteLine("Cross-platform vault files (tests/fixtures)");
     var win = Fixtures.Check("windows-vault.json", "windows-expect.json");
     Check("Windows fixture still opens: " + string.Join("; ", win ?? ["missing"]), win is { Count: 0 });
@@ -236,6 +274,8 @@ return failures.Count == 0 ? 0 : 1;
 sealed class MockServer : IDisposable
 {
     readonly HttpListener listener = new();
+    TaskCompletionSource balanceStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    TaskCompletionSource balanceAborted = new(TaskCreationOptions.RunContinuationsAsynchronously);
     public string Url { get; }
     public System.Collections.Specialized.NameValueCollection? LastHeaders { get; private set; }
     public bool Followed { get; private set; }
@@ -249,32 +289,96 @@ sealed class MockServer : IDisposable
         _ = Task.Run(Loop);
     }
 
+    public void ResetBalanceTracking()
+    {
+        balanceStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        balanceAborted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    public async Task<bool> WaitBalanceStartedAsync(int timeoutMs)
+    {
+        var completed = await Task.WhenAny(balanceStarted.Task, Task.Delay(timeoutMs));
+        return completed == balanceStarted.Task;
+    }
+
+    public async Task<bool> WaitBalanceAbortedAsync(int timeoutMs)
+    {
+        var completed = await Task.WhenAny(balanceAborted.Task, Task.Delay(timeoutMs));
+        return completed == balanceAborted.Task;
+    }
+
     async Task Loop()
     {
         while (listener.IsListening)
         {
             HttpListenerContext ctx;
             try { ctx = await listener.GetContextAsync(); } catch { return; }
-            LastHeaders = ctx.Request.Headers;
-            var auth = ctx.Request.Headers["Authorization"] ?? "";
-            var good = auth == "Bearer good-key" || ctx.Request.Headers["x-api-key"] == "good-key";
-            var path = ctx.Request.Url!.AbsolutePath;
-            string body;
-            if (path == "/followed") Followed = true;
-            if (!good) { ctx.Response.StatusCode = 401; body = """{"error":{"message":"invalid key: bad-key"}}"""; }
-            else if (path.StartsWith("/redirect/")) { ctx.Response.Redirect(Url + "followed"); body = ""; }
-            else if (path.StartsWith("/limited/")) { ctx.Response.StatusCode = 429; body = "good-key"; }
-            else if (path.StartsWith("/malformed/")) body = """{"error":"good-key"}""";
-            else if (path.StartsWith("/large/")) body = new string(' ', 2 * 1024 * 1024) + """{"data":[]}""";
-            else if (path.EndsWith("/user/balance")) body = """{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}""";
-            else body = """{"object":"list","data":[{"id":"a"},{"id":"b"},{"id":"c"}]}""";
-            var bytes = Encoding.UTF8.GetBytes(body);
-            ctx.Response.ContentType = "application/json";
-            ctx.Response.Headers.Add("Set-Cookie", "mock=1; Path=/");
-            ctx.Response.ContentLength64 = bytes.Length;
-            try { await ctx.Response.OutputStream.WriteAsync(bytes); ctx.Response.Close(); }
-            catch (HttpListenerException) when (path.StartsWith("/large/")) { } // client stopped early
+            _ = Task.Run(() => Handle(ctx));
         }
+    }
+
+    async Task Handle(HttpListenerContext ctx)
+    {
+        LastHeaders = ctx.Request.Headers;
+        var auth = ctx.Request.Headers["Authorization"] ?? "";
+        var good = auth == "Bearer good-key" || ctx.Request.Headers["x-api-key"] == "good-key";
+        var path = ctx.Request.Url!.AbsolutePath;
+        if (path == "/followed") Followed = true;
+
+        if (path.StartsWith("/slow/"))
+            await Task.Delay(300);
+
+        if (path.StartsWith("/cancel-balance/"))
+        {
+            if (path.EndsWith("/user/balance"))
+            {
+                var started = balanceStarted;
+                var aborted = balanceAborted;
+                started.TrySetResult();
+                ctx.Response.StatusCode = 200;
+                ctx.Response.ContentType = "application/json";
+                ctx.Response.SendChunked = true;
+                try
+                {
+                    var space = new byte[] { (byte)' ' };
+                    for (int i = 0; i < 200; i++)
+                    {
+                        await ctx.Response.OutputStream.WriteAsync(space);
+                        await ctx.Response.OutputStream.FlushAsync();
+                        await Task.Delay(25);
+                    }
+                    var tail = """{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}"""u8.ToArray();
+                    await ctx.Response.OutputStream.WriteAsync(tail);
+                    ctx.Response.Close();
+                }
+                catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException)
+                {
+                    aborted.TrySetResult();
+                }
+                return;
+            }
+            await WaitBalanceStartedAsync(1000);
+            if (path.StartsWith("/cancel-balance/caller/"))
+            {
+                await Task.Delay(5000);
+            }
+        }
+
+        string body;
+        if (!good) { ctx.Response.StatusCode = 401; body = """{"error":{"message":"invalid key: bad-key"}}"""; }
+        else if (path.StartsWith("/redirect/")) { ctx.Response.Redirect(Url + "followed"); body = ""; }
+        else if (path.StartsWith("/limited/")) { ctx.Response.StatusCode = 429; body = "good-key"; }
+        else if (path.StartsWith("/malformed/") || path.StartsWith("/cancel-balance/malformed/")) body = """{"error":"good-key"}""";
+        else if (path.StartsWith("/large/")) body = new string(' ', 2 * 1024 * 1024) + """{"data":[]}""";
+        else if (path.StartsWith("/balance-fail/") && path.EndsWith("/user/balance")) { ctx.Response.StatusCode = 500; body = """{"error":"balance unavailable"}"""; }
+        else if (path.EndsWith("/user/balance")) body = """{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00"}]}""";
+        else body = """{"object":"list","data":[{"id":"a"},{"id":"b"},{"id":"c"}]}""";
+        var bytes = Encoding.UTF8.GetBytes(body);
+        ctx.Response.ContentType = "application/json";
+        ctx.Response.Headers.Add("Set-Cookie", "mock=1; Path=/");
+        ctx.Response.ContentLength64 = bytes.Length;
+        try { await ctx.Response.OutputStream.WriteAsync(bytes); ctx.Response.Close(); }
+        catch (Exception ex) when (ex is HttpListenerException or IOException or ObjectDisposedException) { } // client stopped early
     }
 
     public void Dispose() => listener.Close();

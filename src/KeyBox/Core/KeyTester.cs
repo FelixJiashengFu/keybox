@@ -95,6 +95,10 @@ public static class KeyTester
             _ => Bearer($"{baseUrl}/models", key),
         };
 
+        using var balanceCts = dest.CheckBalance ? CancellationTokenSource.CreateLinkedTokenSource(ct) : null;
+        var balanceTask = balanceCts is null ? null : DeepSeekBalance(dest, key, balanceCts.Token);
+        var balanceAwaited = false;
+
         try
         {
             // Default ResponseContentRead respects MaxResponseContentBufferSize and the timeout.
@@ -112,7 +116,11 @@ public static class KeyTester
             using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(ct));
             var detail = Describe(dest.Kind, doc.RootElement);
             if (detail is null) return new(false, "响应格式不符合预期，无法判断 Key 是否有效。");
-            if (dest.CheckBalance) detail += await DeepSeekBalance(dest, key, ct);
+            if (balanceTask is not null)
+            {
+                balanceAwaited = true;
+                detail += await balanceTask;
+            }
             return new(true, "接口响应正常 · " + detail);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -127,6 +135,18 @@ public static class KeyTester
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return new(false, "响应格式不符合预期，无法判断 Key 是否有效。");
+        }
+        finally
+        {
+            if (balanceTask is not null && !balanceAwaited)
+            {
+                balanceCts!.Cancel();
+                _ = balanceTask.ContinueWith(
+                    static t => _ = t.Exception,
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+                    TaskScheduler.Default);
+            }
         }
     }
 
