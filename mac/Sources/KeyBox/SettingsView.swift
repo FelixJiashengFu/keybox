@@ -37,7 +37,7 @@ struct SettingsView: View {
                     .disabled(!model.isUnlocked)
                 Text(quickUnlockError ?? "解密钥匙存进你的「钥匙串」，打开密钥匣时先验证 \(model.biometryName)。方便，但以你的账户运行、且被你允许访问这条钥匙串项目的程序也能取到它。")
                     .font(.caption)
-                    .foregroundColor(quickUnlockError == nil ? .secondary : .red)
+                    .foregroundStyle(quickUnlockError == nil ? Color.secondary : .red)
             }
 
             Section("修改主密码") {
@@ -55,7 +55,7 @@ struct SettingsView: View {
                     }
                     .disabled(!model.isUnlocked || working)
                     if let s = status {
-                        Text(s.message).foregroundColor(s.ok ? .green : .red)
+                        Text(s.message).foregroundStyle(s.ok ? .green : .red)
                     } else if !model.isUnlocked {
                         Text("解锁后才能修改").foregroundStyle(.secondary)
                     }

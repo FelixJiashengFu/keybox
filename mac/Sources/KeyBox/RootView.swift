@@ -98,7 +98,7 @@ struct LockView: View {
                         .onSubmit(submit)
                 }
                 if let error = model.lockError {
-                    Text(error).foregroundColor(.red).font(.callout).padding(.top, 6)
+                    Text(error).foregroundStyle(.red).font(.callout).padding(.top, 6)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Button(action: submit) {
@@ -260,7 +260,7 @@ struct EntryRow: View {
             if entry.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundColor(.accentColor)
+                    .foregroundStyle(Color.accentColor)
                     .help("已置顶")
             }
         }

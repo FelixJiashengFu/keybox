@@ -82,7 +82,7 @@ struct Avatar: View {
     var body: some View {
         Circle()
             .fill(Color(hex: entry.color).gradient)
-            .overlay(Text(entry.initial).font(.system(size: size * 0.44, weight: .semibold)).foregroundColor(.white))
+            .overlay(Text(entry.initial).font(.system(size: size * 0.44, weight: .semibold)).foregroundStyle(.white))
             .frame(width: size, height: size)
     }
 }
@@ -135,7 +135,7 @@ struct ToastView: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "info.circle.fill").foregroundColor(.accentColor)
+            Image(systemName: "info.circle.fill").foregroundStyle(Color.accentColor)
             Text(text)
         }
         .padding(.horizontal, 16)

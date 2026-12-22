@@ -140,7 +140,7 @@ struct DetailView: View {
 
     @ViewBuilder private var testText: some View {
         if let r = model.testResult {
-            Text((r.ok ? "✓ " : "✗ ") + r.message).foregroundColor(r.ok ? .green : .red)
+            Text((r.ok ? "✓ " : "✗ ") + r.message).foregroundStyle(r.ok ? .green : .red)
                 .fixedSize(horizontal: false, vertical: true)
         } else if !KeyTester.canTest(entry) {
             Text(KeyTester.unavailableReason(entry) ?? "暂不支持连接测试。").foregroundStyle(.secondary)
@@ -182,7 +182,7 @@ struct EditView: View {
                         .help("保存（⌘S）")
                 }
                 if let error = model.editError {
-                    Text(error).foregroundColor(.red).padding(.top, 8)
+                    Text(error).foregroundStyle(.red).padding(.top, 8)
                 }
 
                 Field("API Key（必填）") {
@@ -198,7 +198,7 @@ struct EditView: View {
                     }
                 }
                 if let hint = model.keyGuessHint {
-                    Text(hint).font(.caption).foregroundColor(model.draftConflict ? .red : .accentColor).padding(.top, 5)
+                    Text(hint).font(.caption).foregroundStyle(model.draftConflict ? .red : Color.accentColor).padding(.top, 5)
                 }
 
                 HStack(alignment: .top, spacing: 16) {
