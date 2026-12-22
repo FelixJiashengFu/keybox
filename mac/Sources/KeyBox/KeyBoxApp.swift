@@ -40,6 +40,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard let model, model.isUnlocked else { return }
+        model.refreshShellCache()
+    }
+
     func applicationDidResignActive(_ notification: Notification) {
         model?.revealed = false
     }

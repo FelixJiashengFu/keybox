@@ -31,6 +31,89 @@ final class ProvidersTests: XCTestCase {
         XCTAssertTrue(e.matches("openai molastria"))
         XCTAssertFalse(e.matches("openai deepseek"))
     }
+
+    func testPreTokenizedSearchEquivalence() {
+        let entries = [
+            ApiEntry(name: "工作账号", provider: "OpenAI", baseUrl: "https://api.openai.com/v1", envVar: "OPENAI_API_KEY", notes: "MolAstria 用"),
+            ApiEntry(name: "DeepSeek 主账号", provider: "DeepSeek", baseUrl: "https://api.deepseek.com", envVar: "DEEPSEEK_API_KEY", notes: "每月看余额"),
+            ApiEntry(name: "本地代理", provider: "", baseUrl: "http://localhost:8080/v1", envVar: "LOCAL_API_KEY", notes: "测试环境"),
+        ]
+        let queries = [
+            "",
+            "   ",
+            "openai",
+            "OPENAI molastria",
+            "deepseek 余额",
+            "LOCALHOST:8080 测试",
+            "openai deepseek",
+            "OPENAI_API_KEY api.openai.com",
+            "  multi   space   query  ",
+        ]
+        for query in queries {
+            let terms = ApiEntry.searchTerms(for: query)
+            for entry in entries {
+                XCTAssertEqual(
+                    entry.matches(terms: terms),
+                    entry.matches(query),
+                    "Mismatch for query '\(query)' on entry '\(entry.name)'"
+                )
+            }
+        }
+    }
+
+    func testEntryFilterCacheOrderingAndCachingRegression() {
+        var pinned = ApiEntry(name: "张伟", provider: "OpenAI", key: "sk-1")
+        pinned.pinned = true
+        let beta = ApiEntry(name: "Beta", provider: "DeepSeek", key: "sk-2")
+        let alpha = ApiEntry(name: "Alpha", provider: "Anthropic", key: "sk-3")
+        let entries = [beta, pinned, alpha]
+
+        var cache = EntryFilterCache()
+        let first = cache.update(entries: entries, query: "")
+        XCTAssertEqual(first.map(\.id), [pinned.id, alpha.id, beta.id])
+        XCTAssertEqual(cache.sortCount, 1)
+
+        // Repeated reads and unchanged updates must not re-sort.
+        for _ in 0..<20 {
+            XCTAssertEqual(cache.filtered.count, 3)
+            _ = cache.update(entries: entries, query: "")
+        }
+        XCTAssertEqual(cache.sortCount, 1, "Unchanged entries/query must not trigger re-sorting")
+
+        // Each search keystroke triggers exactly one sort pass.
+        _ = cache.update(entries: entries, query: "a")
+        XCTAssertEqual(cache.sortCount, 2)
+        _ = cache.update(entries: entries, query: "al")
+        XCTAssertEqual(cache.sortCount, 3)
+        XCTAssertEqual(cache.filtered.map(\.id), [alpha.id])
+    }
+
+    func testEntryFilterCache500EntriesPerformance() {
+        let entries: [ApiEntry] = (0..<500).map { i in
+            var entry = ApiEntry(
+                name: "Entry \(String(format: "%03d", 500 - i))",
+                provider: i % 2 == 0 ? "OpenAI" : "DeepSeek",
+                key: "sk-synthetic-\(i)",
+                baseUrl: "https://api.example\(i % 10).com/v1",
+                envVar: "SYNTHETIC_\(i)_API_KEY",
+                notes: "Synthetic note #\(i)"
+            )
+            entry.pinned = (i % 50 == 0)
+            return entry
+        }
+
+        var cache = EntryFilterCache()
+        _ = cache.update(entries: entries, query: "deepseek 2")
+        XCTAssertEqual(cache.sortCount, 1)
+        let expected = EntryFilterCache.filterAndSort(entries, query: "deepseek 2")
+        XCTAssertEqual(cache.filtered, expected)
+
+        // Simulate 20 unrelated UI updates reading cached filtered state.
+        for _ in 0..<20 {
+            XCTAssertEqual(cache.filtered.count, expected.count)
+        }
+        XCTAssertEqual(cache.sortCount, 1)
+    }
 }
 
 final class SnippetsTests: XCTestCase {
@@ -124,6 +207,79 @@ final class EnvTests: XCTestCase {
         try ShellProfile.set("OPENAI_API_KEY", to: "sk-proj-x", in: link)
         XCTAssertEqual(try FileManager.default.destinationOfSymbolicLink(atPath: link.path), real.path)
         XCTAssertEqual(ShellProfile.value(of: "OPENAI_API_KEY", in: real), "sk-proj-x")
+    }
+
+    func testShellProfileValuesFullMapParsing() throws {
+        let zshrc = ShellProfile.zshrc(home: home)
+        XCTAssertEqual(ShellProfile.values(in: zshrc), [:])
+
+        let content = """
+        export OPENAI_API_KEY='sk-first'
+        export DEEPSEEK_API_KEY="sk-ds-1"
+        export OPENAI_API_KEY='sk-second'
+        IGNORED_DYNAMIC="$OTHER"
+        """
+        try content.write(to: zshrc, atomically: true, encoding: .utf8)
+        let map = ShellProfile.values(in: zshrc)
+        XCTAssertEqual(map["OPENAI_API_KEY"], "sk-second", "last assignment should win")
+        XCTAssertEqual(map["DEEPSEEK_API_KEY"], "sk-ds-1")
+        XCTAssertNil(map["IGNORED_DYNAMIC"])
+        XCTAssertEqual(map["OPENAI_API_KEY"], ShellProfile.value(of: "OPENAI_API_KEY", in: zshrc))
+    }
+
+    func testShellProfileCacheNoRedundantReadsAndDetectsExternalEdits() throws {
+        let zshrc = ShellProfile.zshrc(home: home)
+        var largeLines = (0..<900).map { "# padding comment line \($0) for 50 KiB zshrc test file\n" }.joined()
+        largeLines += "export DEEPSEEK_API_KEY='sk-initial-key'\n"
+        XCTAssertGreaterThan(largeLines.utf8.count, 50_000)
+        try largeLines.write(to: zshrc, atomically: true, encoding: .utf8)
+
+        var cache = ShellProfileCache(url: zshrc)
+        XCTAssertTrue(cache.refresh(force: true))
+        XCTAssertEqual(cache.readCount, 1)
+        XCTAssertEqual(cache.value(for: "DEEPSEEK_API_KEY"), "sk-initial-key")
+
+        // 20 unrelated UI renders reading cached state + unchanged metadata refreshes must not re-read disk.
+        for _ in 0..<20 {
+            XCTAssertEqual(cache.value(for: "DEEPSEEK_API_KEY"), "sk-initial-key")
+            XCTAssertFalse(cache.refresh())
+        }
+        XCTAssertEqual(cache.readCount, 1, "Unchanged file metadata must not trigger disk reads")
+
+        // Writing via ShellProfile.set + forced refresh immediately reflects the new value.
+        try ShellProfile.set("DEEPSEEK_API_KEY", to: "sk-written-by-app", in: zshrc)
+        XCTAssertTrue(cache.refresh(force: true))
+        XCTAssertEqual(cache.readCount, 2)
+        XCTAssertEqual(cache.value(for: "DEEPSEEK_API_KEY"), "sk-written-by-app")
+
+        // External edit changes file metadata (atomic write changes inode/size) and is picked up by refresh().
+        let external = largeLines + "export OPENAI_API_KEY='sk-external-edit'\n"
+        try external.write(to: zshrc, atomically: true, encoding: .utf8)
+        XCTAssertTrue(cache.refresh())
+        XCTAssertEqual(cache.readCount, 3)
+        XCTAssertEqual(cache.value(for: "OPENAI_API_KEY"), "sk-external-edit")
+
+        // Clearing wipes cached values and forces reload on next refresh.
+        cache.clear()
+        XCTAssertNil(cache.value(for: "OPENAI_API_KEY"))
+        XCTAssertTrue(cache.refresh())
+        XCTAssertEqual(cache.readCount, 4)
+        XCTAssertEqual(cache.value(for: "OPENAI_API_KEY"), "sk-external-edit")
+    }
+
+    func testShellProfileCacheDetectsSymlinkTargetEdit() throws {
+        let real = home.appendingPathComponent("real-zshrc")
+        let link = ShellProfile.zshrc(home: home)
+        try "export OPENAI_API_KEY='sk-v1'\n".write(to: real, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+
+        var cache = ShellProfileCache(url: link)
+        XCTAssertTrue(cache.refresh(force: true))
+        XCTAssertEqual(cache.value(for: "OPENAI_API_KEY"), "sk-v1")
+
+        try "export OPENAI_API_KEY='sk-v2-longer'\n".write(to: real, atomically: true, encoding: .utf8)
+        XCTAssertTrue(cache.refresh())
+        XCTAssertEqual(cache.value(for: "OPENAI_API_KEY"), "sk-v2-longer")
     }
 }
 
@@ -436,5 +592,33 @@ final class KeyTesterTests: XCTestCase {
 
     func testUnknownProviderWithoutBaseUrlIsNotTestable() {
         XCTAssertFalse(KeyTester.canTest(ApiEntry(provider: "某云", key: "k")))
+    }
+
+    func testSinglePassEligibilityMatchesLegacyHelpers() {
+        let samples = [
+            ApiEntry(provider: "OpenAI", key: "sk-proj-test"),
+            ApiEntry(provider: "OpenAI", key: "sk-ant-test"),
+            ApiEntry(provider: "DeepSeek", key: "sk-0123456789abcdef"),
+            ApiEntry(provider: "某云", key: "k"),
+            ApiEntry(provider: "OpenAI", key: "two words"),
+            ApiEntry(key: "test", baseUrl: "https://relay.test:8080/v1"),
+            ApiEntry(key: "test", baseUrl: "http://relay.test/v1"),
+            ApiEntry(key: "test", baseUrl: "http://localhost:8080/v1"),
+        ]
+        for entry in samples {
+            let e = KeyTester.eligibility(entry)
+            XCTAssertEqual(e.canTest, KeyTester.canTest(entry))
+            XCTAssertEqual(e.unavailableReason, KeyTester.unavailableReason(entry))
+            XCTAssertEqual(e.confirmationTarget, KeyTester.confirmationTarget(entry))
+            XCTAssertEqual(e.canTest, e.unavailableReason == nil)
+        }
+
+        // Verify 1,000 single-pass eligibility evaluations stay consistent.
+        let sample = ApiEntry(provider: "DeepSeek", key: "sk-0123456789abcdef")
+        for _ in 0..<1000 {
+            let e = KeyTester.eligibility(sample)
+            XCTAssertTrue(e.canTest)
+            XCTAssertNil(e.unavailableReason)
+        }
     }
 }

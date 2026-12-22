@@ -14,15 +14,26 @@ struct ImportRequest: Identifiable {
 final class VaultModel: ObservableObject {
     let paths: DataPaths
     /// Where ~/.zshrc and friends are read and written (the snapshot run points it at a temp folder).
-    var homeDir = FileManager.default.homeDirectoryForCurrentUser
+    var homeDir = FileManager.default.homeDirectoryForCurrentUser {
+        didSet {
+            if homeDir != oldValue {
+                refreshShellCache(force: true)
+            }
+        }
+    }
     /// Seconds before the idle lock, overriding settings (snapshot run only).
     var idleLimitOverride: TimeInterval?
 
     @Published var settings: AppSettings { didSet { if settings != oldValue { settings.save(to: paths.settings) } } }
     @Published private(set) var vault: Vault?
-    @Published private(set) var entries: [ApiEntry] = []
+    @Published private(set) var entries: [ApiEntry] = [] { didSet { rebuildFiltered() } }
     @Published var selection: ApiEntry.ID? { didSet { if selection != oldValue { revealed = false; cancelTest() } } }
-    @Published var search = "" { didSet { keepSelectionVisible() } }
+    @Published var search = "" {
+        didSet {
+            if search != oldValue { rebuildFiltered() }
+            keepSelectionVisible()
+        }
+    }
 
     @Published var draft: ApiEntry?
     @Published private(set) var editingID: String?
@@ -42,6 +53,9 @@ final class VaultModel: ObservableObject {
     @Published private(set) var shellRevision = 0
 
     private var fill = DraftFill(ApiEntry())
+    private var filterCache = EntryFilterCache()
+    private var shellCache = ShellProfileCache(url: ShellProfile.zshrc(home: FileManager.default.homeDirectoryForCurrentUser))
+    private(set) var filtered: [ApiEntry] = []
     private var lockGeneration = UUID()
     private var failedAttempts = 0
     private var lastActivity = Date()
@@ -63,13 +77,8 @@ final class VaultModel: ObservableObject {
     var isUnlocked: Bool { vault != nil }
     var isCreating: Bool { !Vault.exists(at: paths.vault) }
 
-    var filtered: [ApiEntry] {
-        let zh = Locale(identifier: "zh_CN")
-        return entries.filter { $0.matches(search) }
-            .sorted {
-                if $0.pinned != $1.pinned { return $0.pinned }
-                return $0.displayName.compare($1.displayName, locale: zh) == .orderedAscending
-            }
+    private func rebuildFiltered() {
+        filtered = filterCache.update(entries: entries, query: search)
     }
 
     var selected: ApiEntry? { entries.first { $0.id == selection } }
@@ -161,6 +170,7 @@ final class VaultModel: ObservableObject {
         lockMessage = nil
         lockError = nil
         lastActivity = Date()
+        refreshShellCache(force: true)
         selection = filtered.first?.id
     }
 
@@ -180,6 +190,7 @@ final class VaultModel: ObservableObject {
         selection = nil
         revealed = false
         toast = nil
+        shellCache.clear()
         lockMessage = reason
     }
 
@@ -269,8 +280,9 @@ final class VaultModel: ObservableObject {
     }
 
     func test(_ e: ApiEntry, confirmedOrigin: String? = nil) {
-        guard isUnlocked, selected == e, KeyTester.canTest(e),
-              KeyTester.confirmationTarget(e) == confirmedOrigin else { return }
+        let eligibility = KeyTester.eligibility(e)
+        guard isUnlocked, selected == e, eligibility.canTest,
+              eligibility.confirmationTarget == confirmedOrigin else { return }
         cancelTest()
         testing = true
         let id = e.id
@@ -293,10 +305,23 @@ final class VaultModel: ObservableObject {
 
     var zshrcURL: URL { ShellProfile.zshrc(home: homeDir) }
 
+    func refreshShellCache(force: Bool = false) {
+        let target = zshrcURL
+        let changed: Bool
+        if shellCache.url != target {
+            changed = shellCache.setURL(target)
+        } else {
+            changed = shellCache.refresh(force: force)
+        }
+        if changed {
+            shellRevision += 1
+        }
+    }
+
     func zshrcStatus(_ e: ApiEntry) -> String {
         _ = shellRevision
         guard EnvScanner.isSecretName(e.envVar) else { return "仅允许将密钥变量（如 *_API_KEY、*_TOKEN）写入 ~/.zshrc" }
-        guard let current = ShellProfile.value(of: e.envVar, in: zshrcURL) else { return "~/.zshrc 里还没有 \(e.envVar)" }
+        guard let current = shellCache.value(for: e.envVar) else { return "~/.zshrc 里还没有 \(e.envVar)" }
         return current == e.key ? "✓ ~/.zshrc 里的 \(e.envVar) 就是这个 Key" : "~/.zshrc 里的 \(e.envVar) 是另一个值"
     }
 
@@ -305,7 +330,7 @@ final class VaultModel: ObservableObject {
               current.key == e.key, current.envVar == e.envVar else { return }
         do {
             try ShellProfile.set(e.envVar, to: e.key, in: zshrcURL)
-            shellRevision += 1
+            refreshShellCache(force: true)
             showToast("已写入 ~/.zshrc，新开的终端生效")
         } catch {
             showToast("写入失败：" + error.localizedDescription)
@@ -399,9 +424,11 @@ final class VaultModel: ObservableObject {
         let isNew = editingID == nil
         let saved: ApiEntry
         if let id = editingID, let i = entries.firstIndex(where: { $0.id == id }) {
-            entries[i].copyFields(from: d)
-            entries[i].updated = Date()
-            saved = entries[i]
+            var updated = entries[i]
+            updated.copyFields(from: d)
+            updated.updated = Date()
+            entries[i] = updated
+            saved = updated
         } else {
             var fresh = ApiEntry()
             fresh.copyFields(from: d)

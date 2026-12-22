@@ -97,11 +97,59 @@ public struct ApiEntry: Codable, Identifiable, Hashable {
         notes = other.notes.replacing(#/\s+$/#, with: "")
     }
 
-    public func matches(_ query: String) -> Bool {
-        let terms = query.split(separator: " ").map(String.init)
+    public static func searchTerms(for query: String) -> [Substring] {
+        query.split(separator: " ")
+    }
+
+    public func matches<S: StringProtocol>(terms: [S]) -> Bool {
+        guard !terms.isEmpty else { return true }
         return terms.allSatisfy { t in
-            [name, provider, envVar, baseUrl, notes].contains { $0.range(of: t, options: [.caseInsensitive]) != nil }
+            name.range(of: t, options: [.caseInsensitive]) != nil
+                || provider.range(of: t, options: [.caseInsensitive]) != nil
+                || envVar.range(of: t, options: [.caseInsensitive]) != nil
+                || baseUrl.range(of: t, options: [.caseInsensitive]) != nil
+                || notes.range(of: t, options: [.caseInsensitive]) != nil
         }
+    }
+
+    public func matches(_ query: String) -> Bool {
+        matches(terms: Self.searchTerms(for: query))
+    }
+}
+
+/// Caches the filtered and locale-sorted entry list so unrelated UI updates do not re-sort.
+public struct EntryFilterCache {
+    public static let sortLocale = Locale(identifier: "zh_CN")
+
+    public private(set) var filtered: [ApiEntry] = []
+    public private(set) var sortCount = 0
+
+    private var cachedEntries: [ApiEntry] = []
+    private var cachedQuery = ""
+    private var hasComputed = false
+
+    public init() {}
+
+    public static func filterAndSort(_ entries: [ApiEntry], query: String) -> [ApiEntry] {
+        let terms = ApiEntry.searchTerms(for: query)
+        let matched = terms.isEmpty ? entries : entries.filter { $0.matches(terms: terms) }
+        return matched.sorted {
+            if $0.pinned != $1.pinned { return $0.pinned }
+            return $0.displayName.compare($1.displayName, locale: sortLocale) == .orderedAscending
+        }
+    }
+
+    @discardableResult
+    public mutating func update(entries: [ApiEntry], query: String) -> [ApiEntry] {
+        if hasComputed && cachedQuery == query && cachedEntries == entries {
+            return filtered
+        }
+        cachedEntries = entries
+        cachedQuery = query
+        hasComputed = true
+        sortCount += 1
+        filtered = Self.filterAndSort(entries, query: query)
+        return filtered
     }
 }
 

@@ -147,6 +147,16 @@ public enum ShellProfile {
         return EnvScanner.parseAssignments(text).last { $0.name == name }?.value
     }
 
+    /// All literal assignments in the file, keeping the last value for each variable name.
+    public static func values(in file: URL) -> [String: String] {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return [:] }
+        var map: [String: String] = [:]
+        for item in EnvScanner.parseAssignments(text) {
+            map[item.name] = item.value
+        }
+        return map
+    }
+
     /// A symlinked profile must resolve inside the same home directory. Keep both plaintext
     /// files private from the start, including the short interval before the final rename.
     public static func set(_ name: String, to value: String, in file: URL) throws {
@@ -195,5 +205,81 @@ public enum ShellProfile {
 
     static func isAssignment(_ line: String, of name: String) -> Bool {
         EnvScanner.stripExportPrefix(line).hasPrefix(name + "=")
+    }
+}
+
+/// Caches parsed assignments from a shell profile file (such as ~/.zshrc) so UI status checks
+/// perform O(1) dictionary lookups instead of reading and parsing the file on every render.
+public struct ShellProfileCache {
+    public struct FileStamp: Equatable {
+        let resolvedPath: String
+        let modificationDate: Date?
+        let fileSize: UInt64?
+        let inode: UInt64?
+
+        static func current(for url: URL) -> FileStamp? {
+            let resolved = url.resolvingSymlinksInPath()
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolved.path) else {
+                return nil
+            }
+            return FileStamp(
+                resolvedPath: resolved.path,
+                modificationDate: attrs[.modificationDate] as? Date,
+                fileSize: (attrs[.size] as? NSNumber)?.uint64Value,
+                inode: (attrs[.systemFileNumber] as? NSNumber)?.uint64Value
+            )
+        }
+    }
+
+    public private(set) var url: URL
+    public private(set) var values: [String: String] = [:]
+    public private(set) var readCount = 0
+
+    private var stamp: FileStamp?
+    private var hasLoaded = false
+
+    public init(url: URL) {
+        self.url = url
+    }
+
+    /// O(1) lookup of a cached variable value without touching disk.
+    public func value(for name: String) -> String? {
+        values[name]
+    }
+
+    /// Updates the target file URL and reloads the cache immediately.
+    @discardableResult
+    public mutating func setURL(_ newURL: URL) -> Bool {
+        url = newURL
+        return refresh(force: true)
+    }
+
+    /// Reloads from disk when `force` is true or when the file's metadata has changed.
+    /// Returns true if the cached assignment map changed.
+    @discardableResult
+    public mutating func refresh(force: Bool = false) -> Bool {
+        let currentStamp = FileStamp.current(for: url)
+        if !force && hasLoaded && currentStamp == stamp {
+            return false
+        }
+        stamp = currentStamp
+        hasLoaded = true
+        let updated: [String: String]
+        if currentStamp == nil {
+            updated = [:]
+        } else {
+            readCount += 1
+            updated = ShellProfile.values(in: url)
+        }
+        let changed = updated != values
+        values = updated
+        return changed
+    }
+
+    /// Clears cached assignments and metadata (e.g. when the vault locks).
+    public mutating func clear() {
+        values = [:]
+        stamp = nil
+        hasLoaded = false
     }
 }

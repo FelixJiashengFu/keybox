@@ -208,7 +208,8 @@ struct SidebarView: View {
     @State private var deletion: ApiEntry?
 
     var body: some View {
-        List(model.filtered, selection: $model.selection) { entry in
+        let items = model.filtered
+        List(items, selection: $model.selection) { entry in
             EntryRow(entry: entry).tag(entry.id)
         }
         .contextMenu(forSelectionType: String.self) { ids in
@@ -229,7 +230,7 @@ struct SidebarView: View {
         } message: { _ in Text("删除后无法恢复。") }
         .disabled(model.draft != nil)
         .overlay {
-            if model.filtered.isEmpty {
+            if items.isEmpty {
                 Text(model.entries.isEmpty ? "保存的 Key 会列在这里" : "没有匹配的 Key")
                     .foregroundStyle(.secondary)
             }

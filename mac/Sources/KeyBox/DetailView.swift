@@ -68,20 +68,21 @@ struct DetailView: View {
                 }
 
                 Card("连接测试") {
+                    let testEligibility = KeyTester.eligibility(entry)
                     HStack(alignment: .firstTextBaseline, spacing: 12) {
                         Button {
-                            if let origin = KeyTester.confirmationTarget(entry) {
+                            if let origin = testEligibility.confirmationTarget {
                                 pendingOrigin = origin
                                 confirmTest = true
                             } else {
                                 model.test(entry)
                             }
                         } label: { Label("测试这个 Key", systemImage: "bolt") }
-                            .disabled(!KeyTester.canTest(entry) || model.testing)
+                            .disabled(!testEligibility.canTest || model.testing)
                         if model.testing { ProgressView().controlSize(.small) }
-                        testText
+                        testText(testEligibility)
                     }
-                    if KeyTester.canTest(entry) {
+                    if testEligibility.canTest {
                         let target = entry.baseUrl.isEmpty ? (Providers.find(entry.provider)?.baseUrl ?? "") : entry.baseUrl
                         let action = entry.provider == "DeepSeek" ? "点击后发送 Key 并查询余额" : "点击后发送 Key"
                         Text(verbatim: action + "  ·  " + target)
@@ -138,12 +139,12 @@ struct DetailView: View {
         .padding(.bottom, 8)
     }
 
-    @ViewBuilder private var testText: some View {
+    @ViewBuilder private func testText(_ eligibility: KeyTester.Eligibility) -> some View {
         if let r = model.testResult {
             Text((r.ok ? "✓ " : "✗ ") + r.message).foregroundStyle(r.ok ? .green : .red)
                 .fixedSize(horizontal: false, vertical: true)
-        } else if !KeyTester.canTest(entry) {
-            Text(KeyTester.unavailableReason(entry) ?? "暂不支持连接测试。").foregroundStyle(.secondary)
+        } else if !eligibility.canTest {
+            Text(eligibility.unavailableReason ?? "暂不支持连接测试。").foregroundStyle(.secondary)
         }
     }
 
