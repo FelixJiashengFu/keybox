@@ -73,6 +73,7 @@ public partial class MainWindow : Window
     Task closingTask = Task.CompletedTask;
 
     bool keyRevealed;
+    EntryFilter activeFilter = EntryFilter.All;
     int revealSecondsRemaining;
     int clipboardSecondsRemaining;
     string clipboardCopiedLabel = "";
@@ -93,7 +94,7 @@ public partial class MainWindow : Window
         settings = AppSettings.Load(paths.Settings);
 
         view = (ListCollectionView)CollectionViewSource.GetDefaultView(entries);
-        view.Filter = o => ((ApiEntry)o).Matches(SearchBox.Text);
+        view.Filter = o => ((ApiEntry)o).Matches(SearchBox.Text, activeFilter);
         view.Culture = CultureInfo.GetCultureInfo("zh-CN");
         view.SortDescriptions.Add(new SortDescription(nameof(ApiEntry.Pinned), ListSortDirection.Descending));
         view.SortDescriptions.Add(new SortDescription(nameof(ApiEntry.DisplayName), ListSortDirection.Ascending));
@@ -507,6 +508,7 @@ public partial class MainWindow : Window
         HideRecoveryPanel();
         ClearLockInputs();
         SearchBox.Text = "";
+        SetActiveFilter(EntryFilter.All, refresh: false);
         entries.ReplaceAll(opened.Data.Entries);
         LockView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = Visibility.Visible;
@@ -546,6 +548,7 @@ public partial class MainWindow : Window
         if (draft is not null) EndEdit();
         entries.Clear();
         SearchBox.Clear();
+        SetActiveFilter(EntryFilter.All, refresh: false);
         DetailView.DataContext = null;
         KeyText.Text = "";
         ToastText.Text = TestResultText.Text = EnvStatus.Text = EditTitle.Text = EditError.Text = "";
@@ -712,10 +715,31 @@ public partial class MainWindow : Window
 
     void UpdateListStatus()
     {
+        FilterBar.Visibility = Shown(entries.Count > 0);
         CountText.Text = entries.Count == 0 ? "" : view.Count == entries.Count ? $"{entries.Count} 个" : $"{view.Count} / {entries.Count}";
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ListHint.Text = entries.Count == 0 ? "保存的 Key 会列在这里" : "没有匹配的 Key";
+        ListHint.Text = entries.Count == 0 ? "保存的 Key 会列在这里" : activeFilter == EntryFilter.All ? "没有匹配的 Key" : "当前筛选下没有 Key";
         ListHint.Visibility = view.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void FilterClick(object sender, RoutedEventArgs e)
+    {
+        if (vault is null || draft is not null || saving) return;
+        var next = sender == FilterPinnedButton ? EntryFilter.Pinned
+            : sender == FilterTestableButton ? EntryFilter.Testable
+            : EntryFilter.All;
+        SetActiveFilter(next, refresh: true);
+        if (EntryList.SelectedItem is null && view.Count > 0) EntryList.SelectedIndex = 0;
+        else if (EntryList.SelectedItem is null) ShowEmpty();
+    }
+
+    void SetActiveFilter(EntryFilter filter, bool refresh)
+    {
+        activeFilter = filter;
+        FilterAllButton.Tag = filter == EntryFilter.All ? "active" : null;
+        FilterPinnedButton.Tag = filter == EntryFilter.Pinned ? "active" : null;
+        FilterTestableButton.Tag = filter == EntryFilter.Testable ? "active" : null;
+        if (refresh) RefreshList();
     }
 
     void SearchChanged(object sender, TextChangedEventArgs e)
@@ -735,7 +759,11 @@ public partial class MainWindow : Window
 
     void Select(ApiEntry entry)
     {
-        if (!view.Contains(entry)) SearchBox.Text = "";
+        if (!view.Contains(entry))
+        {
+            SearchBox.Text = "";
+            SetActiveFilter(EntryFilter.All, refresh: true);
+        }
         EntryList.SelectedItem = entry;
         EntryList.ScrollIntoView(entry);
         ShowDetail(entry);
@@ -749,6 +777,7 @@ public partial class MainWindow : Window
     static ApiEntry? MenuTarget(object sender) => (sender as FrameworkElement)?.DataContext as ApiEntry;
     void MenuCopyClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) CopyKey(x); }
     void MenuEditClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginEdit(x); } }
+    void MenuDuplicateClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginEdit(null, restoredDraft: x.CreateDuplicateDraft(), restoredBaseline: new ApiEntry()); } }
     void MenuDeleteClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) DeleteEntry(x); }
     void MenuPinClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) TogglePin(x); }
 
@@ -881,7 +910,7 @@ public partial class MainWindow : Window
     }
 
     void UpdateMeta(ApiEntry entry) =>
-        MetaText.Text = $"创建于 {entry.Created:yyyy-MM-dd HH:mm}　·　修改于 {entry.Updated:yyyy-MM-dd HH:mm}　·　上次复制 {entry.LastCopiedText}";
+        MetaText.Text = $"创建于 {entry.Created:yyyy-MM-dd HH:mm}　·　修改于 {entry.Updated:yyyy-MM-dd HH:mm}（{ApiEntry.FormatRelativeAge(entry.Updated, DateTime.Now)}）　·　上次复制 {entry.LastCopiedText}";
 
     static string EnvStatusText(ApiEntry entry)
     {
@@ -1430,7 +1459,7 @@ public partial class MainWindow : Window
     }
 
     void SetListEnabled(bool enabled) =>
-        EntryList.IsEnabled = SearchBox.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
+        EntryList.IsEnabled = SearchBox.IsEnabled = FilterBar.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
 
     // ───────────────────────── dialogs ─────────────────────────
 

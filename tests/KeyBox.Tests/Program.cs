@@ -285,6 +285,44 @@ try
     var abortedOnCancel = await server.WaitBalanceAbortedAsync(1500);
     Check("DeepSeek caller cancellation cancels both probes", startedForCancel && callerCancelled && abortedOnCancel);
 
+    Console.WriteLine("KeyBox 1.2 helpers and encrypted backup export");
+    var now = new DateTime(2026, 12, 22, 12, 0, 0);
+    var testableEntry = new ApiEntry { Name = "DeepSeek 主账号", Provider = "DeepSeek", Key = "sk-0123456789abcdef0123456789abcd", EnvVar = "DEEPSEEK_API_KEY", Pinned = true, Updated = now };
+    var customEntry = new ApiEntry { Name = "内部网关", Provider = "Custom", Key = "sk-custom-0123456789abcdef", BaseUrl = "", EnvVar = "", Updated = now.AddDays(-200) };
+    var recentEntry = new ApiEntry { Name = "普通条目", Provider = "Custom", Key = "sk-plain-0123456789abcdef", EnvVar = "PLAIN_API_KEY", Updated = now.AddDays(-45) };
+    Check("EntryFilter.All matches all", testableEntry.Matches("", EntryFilter.All) && customEntry.Matches("", EntryFilter.All));
+    Check("EntryFilter.Pinned matches pinned only", testableEntry.Matches("", EntryFilter.Pinned) && !customEntry.Matches("", EntryFilter.Pinned));
+    Check("EntryFilter.Testable matches testable only", testableEntry.Matches("", EntryFilter.Testable) && !customEntry.Matches("", EntryFilter.Testable));
+    Check("FormatRelativeAge today", ApiEntry.FormatRelativeAge(now, now) == "今天");
+    Check("FormatRelativeAge days", ApiEntry.FormatRelativeAge(now.AddDays(-5), now) == "5 天前");
+    Check("FormatRelativeAge months", ApiEntry.FormatRelativeAge(now.AddDays(-45), now) == "1 个月前");
+    Check("FormatRelativeAge rotation hint", ApiEntry.FormatRelativeAge(now.AddDays(-200), now) == "200 天前 · 建议检查轮换");
+    var dup = testableEntry.CreateDuplicateDraft();
+    Check("CreateDuplicateDraft keeps metadata and clears key",
+        dup.Id != testableEntry.Id && !dup.Pinned && dup.Key.Length == 0 && dup.Name == "DeepSeek 主账号 副本"
+        && dup.Provider == testableEntry.Provider && dup.EnvVar == testableEntry.EnvVar);
+    var stats = VaultStats.Compute([testableEntry, customEntry, recentEntry], now);
+    Check("VaultStats counts entries, pinned, testable, missing env and stale",
+        stats.Total == 3 && stats.Pinned == 1 && stats.Testable == 1 && stats.MissingEnvVar == 1 && stats.Stale == 1
+        && stats.SummaryText.Contains("超 180 天未更新 1"));
+    var exportSource = Path.Combine(tmp, "export-src", "vault.json");
+    var exportDest = Path.Combine(tmp, "export-dst", "keybox-backup.json");
+    var exportVault = Vault.Create(exportSource, "export-pass-123", iterations: 100_000);
+    exportVault.Data.Entries.Add(testableEntry);
+    exportVault.Save();
+    exportVault.Close();
+    Vault.ExportEncryptedBackup(exportSource, exportDest);
+    Check("ExportEncryptedBackup writes identical encrypted bytes",
+        File.ReadAllBytes(exportSource).SequenceEqual(File.ReadAllBytes(exportDest)));
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses overwriting live vault",
+        () => Vault.ExportEncryptedBackup(exportSource, exportSource));
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses overwriting .bak",
+        () => Vault.ExportEncryptedBackup(exportSource, Vault.BackupPath(exportSource)));
+    var badSrc = Path.Combine(tmp, "bad-export.json");
+    File.WriteAllText(badSrc, "not-json");
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses corrupt source",
+        () => Vault.ExportEncryptedBackup(badSrc, Path.Combine(tmp, "never.json")));
+
     Console.WriteLine("Cross-platform vault files (tests/fixtures)");
     var win = Fixtures.Check("windows-vault.json", "windows-expect.json");
     Check("Windows fixture still opens: " + string.Join("; ", win ?? ["missing"]), win is { Count: 0 });

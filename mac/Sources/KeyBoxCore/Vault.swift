@@ -133,6 +133,25 @@ public final class Vault {
         url.appendingPathExtension("bak")
     }
 
+    /// Copies the already-encrypted vault file to `destination` with owner-only `0o600` permissions
+    /// after validating bounds and header. Never decrypts secrets and refuses to overwrite live files.
+    public static func exportEncryptedBackup(from source: URL, to destination: URL) throws {
+        let resolvedSource = source.resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedBackup = backupURL(for: source).resolvingSymlinksInPath().standardizedFileURL.path
+        let resolvedDest = destination.resolvingSymlinksInPath().standardizedFileURL.path
+        if resolvedDest == resolvedSource || resolvedDest == resolvedBackup {
+            throw VaultError.corrupt("不能覆盖正在使用的密钥库或自动备份文件")
+        }
+        _ = try readHeader(source)
+        let data = try readBounded(source)
+        try FileManager.default.createDirectory(
+            at: destination.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        try writePrivate(data, to: destination)
+    }
+
     public static func hasValidBackup(for url: URL) -> Bool {
         let backup = backupURL(for: url)
         guard FileManager.default.fileExists(atPath: backup.path) else { return false }

@@ -111,6 +111,24 @@ public sealed class Vault
 
     public static string BackupPath(string filePath) => filePath + ".bak";
 
+    /// <summary>
+    /// Copies the already-encrypted vault file to <paramref name="destinationPath"/> after validating
+    /// its bounds and header. Never decrypts secrets and refuses to overwrite the live vault or its .bak.
+    /// </summary>
+    public static void ExportEncryptedBackup(string sourcePath, string destinationPath)
+    {
+        var fullSource = Path.GetFullPath(sourcePath);
+        var fullBackup = Path.GetFullPath(BackupPath(sourcePath));
+        var fullDest = Path.GetFullPath(destinationPath);
+        if (string.Equals(fullDest, fullSource, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(fullDest, fullBackup, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("不能覆盖正在使用的密钥库或自动备份文件");
+
+        _ = ReadHeader(fullSource);
+        var bytes = AppFile.ReadBytes(fullSource, MaxFileSize);
+        AppFile.Write(fullDest, bytes);
+    }
+
     public static bool HasValidBackup(string filePath)
     {
         var backupPath = BackupPath(filePath);
@@ -467,13 +485,19 @@ public sealed class Vault
 /// <summary>Bounded JSON reads and same-directory atomic writes for KeyBox's local files.</summary>
 internal static class AppFile
 {
-    public static T Read<T>(string path, int limit) where T : class
+    public static byte[] ReadBytes(string path, int limit)
     {
         using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         var length = fs.Length;
         if (length <= 0 || length > limit) throw new InvalidDataException("文件为空或超过大小限制");
         var bytes = new byte[(int)length];
         fs.ReadExactly(bytes);
+        return bytes;
+    }
+
+    public static T Read<T>(string path, int limit) where T : class
+    {
+        var bytes = ReadBytes(path, limit);
         var json = bytes.AsSpan();
         if (json.StartsWith(Encoding.UTF8.Preamble)) json = json[3..];
         try { return JsonSerializer.Deserialize<T>(json, Vault.Json) ?? throw new InvalidDataException("文件为空"); }

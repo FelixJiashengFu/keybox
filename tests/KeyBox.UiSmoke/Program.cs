@@ -123,6 +123,13 @@ static partial class Program
                 CheckBatchPaste(app, w, deepseekKey);
                 total += 2;
             }
+            Invoke(w, "FilterPinnedButton");
+            Check("pinned filter pill shows only pinned entries", WaitText(w, "CountText", t => t == $"1 / {total}"));
+            Invoke(w, "FilterTestableButton");
+            Check("testable filter pill keeps testable entries", WaitText(w, "CountText", t => t == "2 个" || t == $"2 / {total}"));
+            Invoke(w, "FilterAllButton");
+            Check("all filter pill restores full list", WaitText(w, "CountText", t => t == $"{total} 个"));
+
             Set(w, "SearchBox", "deep");
             Check("search filters the list", WaitText(w, "CountText", t => t == $"1 / {total}"));
             Set(w, "SearchBox", "no-such-key-xyz");
@@ -172,6 +179,9 @@ static partial class Program
             if (settings is not null)
             {
                 Thread.Sleep(400);
+                Check("settings shows vault stats and export button",
+                    WaitText(settings, "StatsText", t => t.Contains("密钥库概览"), 3000)
+                    && Find(settings, "ExportBackupButton", 500) is not null);
                 Shot(settings, "06-settings");
                 ((WindowPattern)settings.GetCurrentPattern(WindowPattern.Pattern)).Close();
             }

@@ -229,7 +229,7 @@ final class EnvTests: XCTestCase {
 
     func testShellProfileCacheNoRedundantReadsAndDetectsExternalEdits() throws {
         let zshrc = ShellProfile.zshrc(home: home)
-        var largeLines = (0..<900).map { "# padding comment line \($0) for 50 KiB zshrc test file\n" }.joined()
+        var largeLines = (0..<1000).map { "# padding comment line \($0) for 50 KiB zshrc test file\n" }.joined()
         largeLines += "export DEEPSEEK_API_KEY='sk-initial-key'\n"
         XCTAssertGreaterThan(largeLines.utf8.count, 50_000)
         try largeLines.write(to: zshrc, atomically: true, encoding: .utf8)
@@ -350,6 +350,7 @@ final class MockAPI: URLProtocol {
     private static let lock = NSLock()
     private static var _lastRequest: URLRequest?
     private static var balanceStarted: DispatchSemaphore?
+    private static var balanceCancelledSem: DispatchSemaphore?
     private static var _balanceCancelled = false
 
     static var lastRequest: URLRequest? {
@@ -364,6 +365,7 @@ final class MockAPI: URLProtocol {
     static func resetBalanceTracking() {
         lock.withLock {
             balanceStarted = DispatchSemaphore(value: 0)
+            balanceCancelledSem = DispatchSemaphore(value: 0)
             _balanceCancelled = false
         }
     }
@@ -374,7 +376,22 @@ final class MockAPI: URLProtocol {
     }
 
     private static func markBalanceCancelled() {
-        lock.withLock { _balanceCancelled = true }
+        let sem = lock.withLock {
+            _balanceCancelled = true
+            return balanceCancelledSem
+        }
+        sem?.signal()
+    }
+
+    static func waitBalanceCancelled(timeout: TimeInterval = 1.5) async -> Bool {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                let (already, sem): (Bool, DispatchSemaphore?) = lock.withLock { (_balanceCancelled, balanceCancelledSem) }
+                if already { continuation.resume(returning: true); return }
+                guard let sem else { continuation.resume(returning: false); return }
+                continuation.resume(returning: sem.wait(timeout: .now() + timeout) == .success)
+            }
+        }
     }
 
     static func waitBalanceStartedSync(timeout: TimeInterval = 1.5) -> Bool {
@@ -585,7 +602,8 @@ final class KeyTesterTests: XCTestCase {
         XCTAssertTrue(r401.message.contains("401"), r401.message)
         XCTAssertFalse(r401.message.contains("bad-key"), r401.message)
         XCTAssertLessThan(elapsed, 2.0, "expected fast cancellation on 401, took \(elapsed)s")
-        XCTAssertTrue(MockAPI.balanceCancelled, "expected /user/balance probe to be cancelled on 401")
+        let cancelledOn401 = await MockAPI.waitBalanceCancelled(timeout: 1.5)
+        XCTAssertTrue(cancelledOn401, "expected /user/balance probe to be cancelled on 401")
 
         MockAPI.resetBalanceTracking()
         start = Date()
@@ -596,7 +614,8 @@ final class KeyTesterTests: XCTestCase {
         XCTAssertTrue(rMalformed.message.contains("格式"), rMalformed.message)
         XCTAssertFalse(rMalformed.message.contains("good-key"), rMalformed.message)
         XCTAssertLessThan(elapsed, 2.0, "expected fast cancellation on malformed JSON, took \(elapsed)s")
-        XCTAssertTrue(MockAPI.balanceCancelled, "expected /user/balance probe to be cancelled on malformed JSON")
+        let cancelledOnMalformed = await MockAPI.waitBalanceCancelled(timeout: 1.5)
+        XCTAssertTrue(cancelledOnMalformed, "expected /user/balance probe to be cancelled on malformed JSON")
     }
 
     func testDeepSeekTaskCancellationCancelsBothProbes() async {
@@ -611,7 +630,8 @@ final class KeyTesterTests: XCTestCase {
         let r = await task.value
         XCTAssertFalse(r.ok)
         XCTAssertTrue(r.message.contains("取消"), r.message)
-        XCTAssertTrue(MockAPI.balanceCancelled)
+        let cancelledByCaller = await MockAPI.waitBalanceCancelled(timeout: 1.5)
+        XCTAssertTrue(cancelledByCaller)
     }
 
     func testAnthropicUsesApiKeyHeader() async {

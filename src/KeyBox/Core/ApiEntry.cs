@@ -4,6 +4,31 @@ using System.Text.Json.Serialization;
 
 namespace KeyBox.Core;
 
+public enum EntryFilter { All, Pinned, Testable }
+
+public sealed record VaultStats(int Total, int Pinned, int Testable, int MissingEnvVar, int Stale)
+{
+    public const int StaleDaysThreshold = 180;
+
+    public static VaultStats Compute(IEnumerable<ApiEntry> entries, DateTime now)
+    {
+        int total = 0, pinned = 0, testable = 0, missingEnv = 0, stale = 0;
+        foreach (var entry in entries)
+        {
+            total++;
+            if (entry.Pinned) pinned++;
+            if (KeyTester.CanTest(entry)) testable++;
+            if (string.IsNullOrWhiteSpace(entry.EnvVar)) missingEnv++;
+            if ((now - entry.Updated).TotalDays >= StaleDaysThreshold) stale++;
+        }
+        return new VaultStats(total, pinned, testable, missingEnv, stale);
+    }
+
+    public string SummaryText => Total == 0
+        ? "暂无条目"
+        : $"共 {Total} 个 · 置顶 {Pinned} · 可测 {Testable} · 未填变量名 {MissingEnvVar} · 超 {StaleDaysThreshold} 天未更新 {Stale}";
+}
+
 public sealed class ApiEntry : INotifyPropertyChanged
 {
     string name = "", provider = "", key = "", baseUrl = "", envVar = "", consoleUrl = "", notes = "";
@@ -76,6 +101,35 @@ public sealed class ApiEntry : INotifyPropertyChanged
         && string.Equals(EnvVar.Trim(), other.EnvVar.Trim(), StringComparison.Ordinal)
         && string.Equals(ConsoleUrl.Trim(), other.ConsoleUrl.Trim(), StringComparison.Ordinal)
         && string.Equals(Notes.TrimEnd(), other.Notes.TrimEnd(), StringComparison.Ordinal);
+
+    /// <summary>Creates a fresh unsaved draft carrying this entry's non-secret configuration (key cleared).</summary>
+    public ApiEntry CreateDuplicateDraft() => new()
+    {
+        Name = DisplayName + " 副本",
+        Provider = Provider,
+        Key = "",
+        BaseUrl = BaseUrl,
+        EnvVar = EnvVar,
+        ConsoleUrl = ConsoleUrl,
+        Notes = Notes,
+    };
+
+    /// <summary>Formats a concise Chinese relative age with a rotation reminder past 180 days.</summary>
+    public static string FormatRelativeAge(DateTime updated, DateTime now)
+    {
+        int days = Math.Max(0, (int)(now - updated).TotalDays);
+        if (days == 0) return "今天";
+        if (days < 30) return $"{days} 天前";
+        if (days < VaultStats.StaleDaysThreshold) return $"{days / 30} 个月前";
+        return $"{days} 天前 · 建议检查轮换";
+    }
+
+    public bool Matches(string query, EntryFilter filter = EntryFilter.All)
+    {
+        if (filter == EntryFilter.Pinned && !Pinned) return false;
+        if (filter == EntryFilter.Testable && !KeyTester.CanTest(this)) return false;
+        return Matches(query);
+    }
 
     public bool Matches(string query)
     {

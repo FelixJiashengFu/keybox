@@ -75,7 +75,7 @@
                             <ColumnDefinition Width="Auto" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="ChangeButton" Content="修改主密码" Click="ChangePasswordClick" Padding="16,6" VerticalAlignment="Center" />
+                        <Button x:Name="ChangeButton" Style="{StaticResource GlassPrimary}" Content="修改主密码" Click="ChangePasswordClick" Padding="20,7" VerticalAlignment="Center" />
                         <ProgressBar x:Name="ChangeProgress" Grid.Column="1" IsIndeterminate="True" Width="64" Height="4"
                                      VerticalAlignment="Center" Margin="12,0,0,0" Visibility="Collapsed" />
                         <TextBlock x:Name="ChangeStatus" Grid.Column="2" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" />
@@ -86,11 +86,16 @@
             <Border Style="{StaticResource SettingsCard}">
                 <StackPanel>
                     <TextBlock Text="数据" Style="{StaticResource Heading}" />
+                    <TextBlock x:Name="StatsText" Style="{StaticResource Note}" Margin="0,0,0,10" />
                     <TextBox x:Name="DataPathText" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0"
                              FontFamily="{StaticResource MonoFont}" TextWrapping="Wrap" />
-                    <TextBlock Style="{StaticResource Note}" Margin="0,8,0,10"
+                    <TextBlock Style="{StaticResource Note}" Margin="0,8,0,12"
                                Text="备份时只需复制加密文件 vault.json。自动备份 vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改密成功后会更新为新密码加密的当前快照。" />
-                    <Button Content="打开数据文件夹" Click="OpenFolderClick" HorizontalAlignment="Left" Padding="16,6" />
+                    <WrapPanel>
+                        <Button x:Name="ExportBackupButton" Style="{StaticResource GlassButton}" Content="导出加密备份…" Click="ExportBackupClick" Padding="18,7" Margin="0,0,8,0" />
+                        <Button Style="{StaticResource GlassButton}" Content="打开数据文件夹" Click="OpenFolderClick" Padding="18,7" />
+                    </WrapPanel>
+                    <TextBlock x:Name="ExportStatus" Style="{StaticResource Note}" Margin="0,8,0,0" Visibility="Collapsed" />
                 </StackPanel>
             </Border>
 

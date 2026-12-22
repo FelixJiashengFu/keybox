@@ -191,6 +191,7 @@ struct LockView: View {
                         Image(systemName: model.lockPasswordRevealed ? "eye.slash" : "eye")
                     }
                     .controlSize(.large)
+                    .modifier(VaultSecondaryAction())
                     .help(model.lockPasswordRevealed ? "隐藏" : "显示")
                     .accessibilityLabel(model.lockPasswordRevealed ? "隐藏主密码" : "显示主密码")
                 }
@@ -213,6 +214,7 @@ struct LockView: View {
                             Image(systemName: model.lockConfirmRevealed ? "eye.slash" : "eye")
                         }
                         .controlSize(.large)
+                        .modifier(VaultSecondaryAction())
                         .help(model.lockConfirmRevealed ? "隐藏" : "显示")
                         .accessibilityLabel(model.lockConfirmRevealed ? "隐藏确认主密码" : "显示确认主密码")
                     }
@@ -262,7 +264,7 @@ struct LockView: View {
                                         .font(.caption.weight(.semibold))
                                         .frame(maxWidth: .infinity)
                                 }
-                                .buttonStyle(.bordered)
+                                .modifier(VaultSecondaryAction())
                                 .tint(.accentColor)
                                 .controlSize(.regular)
                                 .disabled(model.busy)
@@ -274,7 +276,7 @@ struct LockView: View {
                                     .font(.caption.weight(.medium))
                                     .frame(maxWidth: .infinity)
                             }
-                            .buttonStyle(.bordered)
+                            .modifier(VaultSecondaryAction())
                             .controlSize(.regular)
                         }
 
@@ -444,6 +446,7 @@ struct SidebarView: View {
                 Divider()
                 Button("复制 API Key") { model.copyKey(e) }
                 Button("编辑") { model.beginEdit(e) }
+                Button("以此新建（保留配置）") { model.beginDuplicate(e) }
                 Divider()
                 Button("删除", role: .destructive) { deletion = e }
             }
@@ -455,9 +458,24 @@ struct SidebarView: View {
             Button("删除", role: .destructive) { Task { await model.delete(item) } }
         } message: { _ in Text("删除后无法恢复。") }
         .disabled(model.draft != nil || model.saving)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !model.entries.isEmpty {
+                HStack(spacing: 6) {
+                    ForEach(EntryFilter.allCases) { f in
+                        Button(f.label) { model.entryFilter = f }
+                            .modifier(FilterPillAction(active: model.entryFilter == f))
+                            .controlSize(.small)
+                    }
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .disabled(model.draft != nil || model.saving)
+            }
+        }
         .overlay {
             if items.isEmpty {
-                Text(model.entries.isEmpty ? "保存的 Key 会列在这里" : "没有匹配的 Key")
+                Text(model.entries.isEmpty ? "保存的 Key 会列在这里" : model.entryFilter == .all ? "没有匹配的 Key" : "当前筛选下没有 Key")
                     .foregroundStyle(.secondary)
             }
         }
@@ -523,7 +541,9 @@ struct EmptyStateView: View {
                     Button { model.beginAdd() } label: { Label("新增", systemImage: "plus") }
                         .modifier(VaultAction())
                     Button { model.openPaste() } label: { Label("智能粘贴", systemImage: "doc.on.clipboard") }
+                        .modifier(VaultSecondaryAction())
                     Button { model.openImport() } label: { Label("环境变量", systemImage: "square.and.arrow.down") }
+                        .modifier(VaultSecondaryAction())
                 }
                 .controlSize(.large)
                 .padding(.top, 6)

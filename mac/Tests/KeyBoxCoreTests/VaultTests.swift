@@ -500,4 +500,56 @@ final class VaultTests: XCTestCase {
         try Data("not-json".utf8).write(to: backup)
         XCTAssertFalse(Vault.hasValidBackup(for: file))
     }
+
+    func testKeyBox12HelpersAndEncryptedBackupExport() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let testableEntry = ApiEntry(name: "DeepSeek 主账号", provider: "DeepSeek", key: "sk-0123456789abcdef0123456789abcd", envVar: "DEEPSEEK_API_KEY", updated: now, pinned: true)
+        let staleEntry = ApiEntry(name: "内部网关", provider: "Custom", key: "sk-custom-0123456789abcdef", envVar: "", updated: now.addingTimeInterval(-200 * 86_400))
+        let recentEntry = ApiEntry(name: "普通条目", provider: "Custom", key: "sk-plain-0123456789abcdef", envVar: "PLAIN_API_KEY", updated: now.addingTimeInterval(-45 * 86_400))
+
+        XCTAssertTrue(testableEntry.matches("", filter: .all))
+        XCTAssertTrue(testableEntry.matches("", filter: .pinned))
+        XCTAssertFalse(staleEntry.matches("", filter: .pinned))
+        XCTAssertTrue(testableEntry.matches("", filter: .testable))
+        XCTAssertFalse(staleEntry.matches("", filter: .testable))
+
+        var cache = EntryFilterCache()
+        XCTAssertEqual(cache.update(entries: [testableEntry, staleEntry, recentEntry], query: "", filter: .pinned), [testableEntry])
+        XCTAssertEqual(cache.update(entries: [testableEntry, staleEntry, recentEntry], query: "", filter: .testable), [testableEntry])
+
+        XCTAssertEqual(ApiEntry.relativeAge(from: now, now: now), "今天")
+        XCTAssertEqual(ApiEntry.relativeAge(from: now.addingTimeInterval(-5 * 86_400), now: now), "5 天前")
+        XCTAssertEqual(ApiEntry.relativeAge(from: now.addingTimeInterval(-45 * 86_400), now: now), "1 个月前")
+        XCTAssertEqual(ApiEntry.relativeAge(from: now.addingTimeInterval(-200 * 86_400), now: now), "200 天前 · 建议检查轮换")
+
+        let dup = testableEntry.duplicateDraft()
+        XCTAssertNotEqual(dup.id, testableEntry.id)
+        XCTAssertFalse(dup.pinned)
+        XCTAssertEqual(dup.key, "")
+        XCTAssertEqual(dup.name, "DeepSeek 主账号 副本")
+        XCTAssertEqual(dup.provider, testableEntry.provider)
+        XCTAssertEqual(dup.envVar, testableEntry.envVar)
+
+        let stats = VaultStats.compute([testableEntry, staleEntry, recentEntry], now: now)
+        XCTAssertEqual(stats, VaultStats(total: 3, pinned: 1, testable: 1, missingEnvVar: 1, stale: 1))
+        XCTAssertTrue(stats.summary.contains("超 180 天未更新 1"))
+
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let src = dir.appendingPathComponent("src/vault.json")
+        let dst = dir.appendingPathComponent("dst/keybox-backup.json")
+        let vault = try Vault.create(at: src, password: "export-pass-123", iterations: 100_000)
+        vault.data.entries = [testableEntry]
+        try vault.save()
+        vault.close()
+
+        try Vault.exportEncryptedBackup(from: src, to: dst)
+        XCTAssertEqual(try Data(contentsOf: src), try Data(contentsOf: dst))
+        XCTAssertEqual(try posixPermissions(of: dst), 0o600)
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: src))
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: Vault.backupURL(for: src)))
+        let bad = dir.appendingPathComponent("bad.json")
+        try Data("not-json".utf8).write(to: bad)
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: bad, to: dir.appendingPathComponent("never.json")))
+    }
 }

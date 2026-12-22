@@ -29,6 +29,7 @@ struct DetailView: View {
                         Button { model.toggleReveal() } label: {
                             Image(systemName: model.revealed ? "eye.slash" : "eye")
                         }
+                        .modifier(VaultSecondaryAction())
                         .help(model.revealed ? "隐藏" : "显示 30 秒")
                         Button { model.copyKey(entry) } label: { Label("复制", systemImage: "doc.on.doc") }
                             .modifier(VaultAction())
@@ -42,6 +43,7 @@ struct DetailView: View {
                             Text(entry.baseUrl).font(monoFont).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button { model.copyPlain(entry.baseUrl, " Base URL") } label: { Label("复制", systemImage: "doc.on.doc") }
+                                .modifier(VaultSecondaryAction())
                         }
                     }
                 }
@@ -51,8 +53,11 @@ struct DetailView: View {
                         Text(entry.envVar).font(monoFont).textSelection(.enabled)
                         HStack {
                             Button { model.copyExport(entry) } label: { Label("复制 export 行", systemImage: "terminal") }
+                                .modifier(VaultSecondaryAction())
                             Button { model.copyDotEnv(entry) } label: { Label("复制 .env 行", systemImage: "doc.plaintext") }
+                                .modifier(VaultSecondaryAction())
                             Button { confirmZshrc = true } label: { Label("写入 ~/.zshrc", systemImage: "square.and.pencil") }
+                                .modifier(VaultSecondaryAction())
                         }
                         .disabled(!EnvScanner.isSecretName(entry.envVar) || !Snippets.isKey(entry.key))
                         .padding(.top, 4)
@@ -83,10 +88,12 @@ struct DetailView: View {
                                 model.test(entry)
                             }
                         } label: { Label("测试这个 Key", systemImage: "bolt") }
+                            .modifier(VaultSecondaryAction())
                             .disabled(!testEligibility.canTest || model.testing)
                         if model.testing {
                             ProgressView().controlSize(.small)
                             Button("取消") { model.cancelTest() }
+                                .modifier(VaultSecondaryAction())
                         }
                         testText(testEligibility)
                     }
@@ -144,9 +151,11 @@ struct DetailView: View {
             .disabled(model.saving)
             .help(entry.pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面")
             Button { model.beginEdit(entry) } label: { Label("编辑", systemImage: "pencil") }
+                .modifier(VaultSecondaryAction())
                 .disabled(model.saving)
                 .help("编辑（⌘E）")
             Button { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
+                .modifier(VaultSecondaryAction())
                 .disabled(model.saving)
         }
         .padding(.bottom, 8)
@@ -171,7 +180,8 @@ struct DetailView: View {
     private var meta: String {
         let f = Self.metaDateFormatter
         let copied = entry.lastCopied.map { f.string(from: $0) } ?? "从未"
-        return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))　·　上次复制 \(copied)"
+        let age = ApiEntry.relativeAge(from: entry.updated)
+        return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))（\(age)）　·　上次复制 \(copied)"
     }
 }
 
@@ -195,6 +205,7 @@ struct EditView: View {
                         .lineLimit(1)
                     Spacer()
                     Button("取消") { model.requestCancelEdit() }
+                        .modifier(VaultSecondaryAction())
                         .keyboardShortcut(.cancelAction)
                         .disabled(model.saving)
                     Button { Task { await model.saveDraft() } } label: { Label("保存", systemImage: "checkmark") }
@@ -260,9 +271,11 @@ struct EditView: View {
                         Button { model.editKeyRevealed.toggle() } label: {
                             Image(systemName: model.editKeyRevealed ? "eye.slash" : "eye")
                         }
+                        .modifier(VaultSecondaryAction())
                         .help(model.editKeyRevealed ? "隐藏" : "显示")
                         .accessibilityLabel(model.editKeyRevealed ? "隐藏 API Key" : "显示 API Key")
                         Button { model.pasteKey() } label: { Label("粘贴识别", systemImage: "doc.on.clipboard") }
+                            .modifier(VaultSecondaryAction())
                             .help("读取剪贴板里的一个 Key。多项内容请使用「智能粘贴」。")
                     }
                 }
@@ -320,6 +333,7 @@ private struct PinAction: ViewModifier {
                 .tint(.accentColor)
         } else {
             content
+                .modifier(VaultSecondaryAction())
         }
     }
 }

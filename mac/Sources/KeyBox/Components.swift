@@ -12,19 +12,77 @@ extension Color {
 let monoFont = Font.system(.body, design: .monospaced)
 
 /// Keep glass on actions and floating feedback. Key values stay on a solid, readable surface.
+struct CapsuleButtonStyle: ButtonStyle {
+    var prominent: Bool
+    var tint: Color?
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = Capsule()
+        let baseFill: Color = prominent ? (tint ?? .accentColor) : Color(nsColor: .controlBackgroundColor).opacity(0.75)
+        let borderColor: Color = prominent ? Color.white.opacity(0.28) : Color(nsColor: .separatorColor).opacity(0.65)
+        configuration.label
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+            .foregroundStyle(prominent ? Color.white : Color.primary)
+            .background(baseFill.opacity(configuration.isPressed ? 0.78 : 1.0), in: shape)
+            .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
+            .contentShape(shape)
+    }
+}
+
 struct VaultAction: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
 
     @ViewBuilder func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), !opaque {
-            content.buttonStyle(.glassProminent)
+            content.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+        } else if #available(macOS 14.0, *) {
+            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
         } else {
-            content.buttonStyle(.borderedProminent)
+            content.buttonStyle(CapsuleButtonStyle(prominent: true))
         }
         #else
-        content.buttonStyle(.borderedProminent)
+        if #available(macOS 14.0, *) {
+            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+        } else {
+            content.buttonStyle(CapsuleButtonStyle(prominent: true))
+        }
         #endif
+    }
+}
+
+struct VaultSecondaryAction: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var opaque
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if compiler(>=6.2)
+        if #available(macOS 26.0, *), !opaque {
+            content.buttonStyle(.glass).buttonBorderShape(.capsule)
+        } else if #available(macOS 14.0, *) {
+            content.buttonStyle(.bordered).buttonBorderShape(.capsule)
+        } else {
+            content.buttonStyle(CapsuleButtonStyle(prominent: false))
+        }
+        #else
+        if #available(macOS 14.0, *) {
+            content.buttonStyle(.bordered).buttonBorderShape(.capsule)
+        } else {
+            content.buttonStyle(CapsuleButtonStyle(prominent: false))
+        }
+        #endif
+    }
+}
+
+struct FilterPillAction: ViewModifier {
+    let active: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if active {
+            content.modifier(VaultAction())
+        } else {
+            content.modifier(VaultSecondaryAction())
+        }
     }
 }
 
@@ -105,8 +163,8 @@ struct Card<Content: View>: View {
         .padding(.horizontal, 18)
         .padding(.vertical, 14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.55)))
+        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.55)))
     }
 }
 
@@ -203,6 +261,7 @@ struct ClipboardBannerView: View {
                 .truncationMode(.tail)
             Spacer(minLength: 8)
             Button("立即清除", action: onClear)
+                .modifier(VaultSecondaryAction())
                 .controlSize(.small)
         }
         .padding(.horizontal, 14)

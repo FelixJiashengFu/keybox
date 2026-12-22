@@ -124,8 +124,82 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
                 == other.notes.replacing(#/\s+$/#, with: "")
     }
 
+    /// Creates a fresh unsaved draft carrying this entry's non-secret configuration (key cleared).
+    public func duplicateDraft() -> ApiEntry {
+        ApiEntry(
+            name: displayName + " 副本",
+            provider: provider,
+            key: "",
+            baseUrl: baseUrl,
+            envVar: envVar,
+            consoleUrl: consoleUrl,
+            notes: notes
+        )
+    }
+
+    /// Formats a concise Chinese relative age with a rotation reminder past 180 days.
+    public static func relativeAge(from updated: Date, now: Date = Date()) -> String {
+        let days = max(0, Int(now.timeIntervalSince(updated) / 86_400))
+        if days == 0 { return "今天" }
+        if days < 30 { return "\(days) 天前" }
+        if days < VaultStats.staleDaysThreshold { return "\(days / 30) 个月前" }
+        return "\(days) 天前 · 建议检查轮换"
+    }
+
+    public func matches(_ query: String, filter: EntryFilter) -> Bool {
+        if filter == .pinned && !pinned { return false }
+        if filter == .testable && !KeyTester.canTest(self) { return false }
+        return matches(query)
+    }
+
     public func matches(_ query: String) -> Bool {
         matches(terms: Self.searchTerms(for: query))
+    }
+}
+
+public enum EntryFilter: String, CaseIterable, Identifiable, Sendable {
+    case all
+    case pinned
+    case testable
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .all: return "全部"
+        case .pinned: return "置顶"
+        case .testable: return "可测"
+        }
+    }
+}
+
+public struct VaultStats: Equatable, Sendable {
+    public static let staleDaysThreshold = 180
+
+    public let total: Int
+    public let pinned: Int
+    public let testable: Int
+    public let missingEnvVar: Int
+    public let stale: Int
+
+    public static func compute(_ entries: [ApiEntry], now: Date = Date()) -> VaultStats {
+        var pinned = 0
+        var testable = 0
+        var missingEnv = 0
+        var stale = 0
+        let threshold = TimeInterval(staleDaysThreshold * 86_400)
+        for entry in entries {
+            if entry.pinned { pinned += 1 }
+            if KeyTester.canTest(entry) { testable += 1 }
+            if entry.envVar.trimmed.isEmpty { missingEnv += 1 }
+            if now.timeIntervalSince(entry.updated) >= threshold { stale += 1 }
+        }
+        return VaultStats(total: entries.count, pinned: pinned, testable: testable, missingEnvVar: missingEnv, stale: stale)
+    }
+
+    public var summary: String {
+        guard total > 0 else { return "暂无条目" }
+        return "共 \(total) 个 · 置顶 \(pinned) · 可测 \(testable) · 未填变量名 \(missingEnvVar) · 超 \(Self.staleDaysThreshold) 天未更新 \(stale)"
     }
 }
 
@@ -138,13 +212,18 @@ public struct EntryFilterCache {
 
     private var cachedEntries: [ApiEntry] = []
     private var cachedQuery = ""
+    private var cachedFilter: EntryFilter = .all
     private var hasComputed = false
 
     public init() {}
 
-    public static func filterAndSort(_ entries: [ApiEntry], query: String) -> [ApiEntry] {
+    public static func filterAndSort(_ entries: [ApiEntry], query: String, filter: EntryFilter = .all) -> [ApiEntry] {
         let terms = ApiEntry.searchTerms(for: query)
-        let matched = terms.isEmpty ? entries : entries.filter { $0.matches(terms: terms) }
+        let matched = entries.filter { entry in
+            if filter == .pinned && !entry.pinned { return false }
+            if filter == .testable && !KeyTester.canTest(entry) { return false }
+            return terms.isEmpty || entry.matches(terms: terms)
+        }
         return matched.sorted {
             if $0.pinned != $1.pinned { return $0.pinned }
             return $0.displayName.compare($1.displayName, locale: sortLocale) == .orderedAscending
@@ -152,15 +231,16 @@ public struct EntryFilterCache {
     }
 
     @discardableResult
-    public mutating func update(entries: [ApiEntry], query: String) -> [ApiEntry] {
-        if hasComputed && cachedQuery == query && cachedEntries == entries {
+    public mutating func update(entries: [ApiEntry], query: String, filter: EntryFilter = .all) -> [ApiEntry] {
+        if hasComputed && cachedQuery == query && cachedFilter == filter && cachedEntries == entries {
             return filtered
         }
         cachedEntries = entries
         cachedQuery = query
+        cachedFilter = filter
         hasComputed = true
         sortCount += 1
-        filtered = Self.filterAndSort(entries, query: query)
+        filtered = Self.filterAndSort(entries, query: query, filter: filter)
         return filtered
     }
 }

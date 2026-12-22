@@ -46,6 +46,12 @@ final class VaultModel: ObservableObject {
             keepSelectionVisible()
         }
     }
+    @Published var entryFilter: EntryFilter = .all {
+        didSet {
+            if entryFilter != oldValue { rebuildFiltered() }
+            keepSelectionVisible()
+        }
+    }
 
     @Published var draft: ApiEntry?
     @Published private(set) var editingID: String?
@@ -118,7 +124,7 @@ final class VaultModel: ObservableObject {
     }
 
     private func rebuildFiltered() {
-        filtered = filterCache.update(entries: entries, query: search)
+        filtered = filterCache.update(entries: entries, query: search, filter: entryFilter)
     }
 
     var selected: ApiEntry? { entries.first { $0.id == selection } }
@@ -254,6 +260,7 @@ final class VaultModel: ObservableObject {
         vault = opened
         entries = opened.data.entries
         search = ""
+        entryFilter = .all
         lockMessage = nil
         lockError = nil
         lockRecovery = nil
@@ -333,6 +340,7 @@ final class VaultModel: ObservableObject {
         vault = nil
         entries = []
         search = ""
+        entryFilter = .all
         selection = nil
         toast = nil
         shellCache.clear()
@@ -585,6 +593,12 @@ final class VaultModel: ObservableObject {
         startEdit(e, editing: e.id)
     }
 
+    func beginDuplicate(_ e: ApiEntry) {
+        guard isUnlocked, draft == nil, !saving else { return }
+        selection = e.id
+        startEdit(e.duplicateDraft(), editing: nil, baseline: ApiEntry())
+    }
+
     private func startEdit(_ e: ApiEntry, editing id: String?, baseline: ApiEntry? = nil, recovered: Bool = false) {
         cancelTest()
         hideReveal()
@@ -762,7 +776,10 @@ final class VaultModel: ObservableObject {
         guard await persistAsync(next, on: v, generation: generation, inlineEditError: true) else { return false }
         entries = next
         cancelEdit()
-        if !filtered.contains(where: { $0.id == saved.id }) { search = "" }
+        if !filtered.contains(where: { $0.id == saved.id }) {
+            search = ""
+            entryFilter = .all
+        }
         selection = saved.id
         showToast((isNew ? "已保存「" : "已更新「") + saved.displayName + "」")
         return true

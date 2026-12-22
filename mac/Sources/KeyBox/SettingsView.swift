@@ -1,6 +1,7 @@
 import AppKit
 import KeyBoxCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SettingsView: View {
     private enum PasswordField { case current, new, again }
@@ -13,6 +14,7 @@ struct SettingsView: View {
     @State private var working = false
     @State private var settingsError: String?
     @State private var quickUnlockError: String?
+    @State private var exportStatus: (message: String, ok: Bool)?
     @FocusState private var passwordFocus: PasswordField?
 
     var body: some View {
@@ -67,6 +69,7 @@ struct SettingsView: View {
                     .onSubmit { handlePasswordSubmit(from: .again) }
                 HStack {
                     Button(working ? "正在修改…" : "修改主密码", action: submitPasswordChange)
+                        .modifier(VaultAction())
                         .disabled(!model.isUnlocked || working)
                     if working { ProgressView().controlSize(.small) }
                     if let s = status {
@@ -78,10 +81,25 @@ struct SettingsView: View {
             }
 
             Section("数据") {
+                if model.isUnlocked {
+                    Text("密钥库概览：" + VaultStats.compute(model.entries).summary)
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Text(model.paths.dir.path).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改主密码时会同步更新备份。")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("在访达中显示", action: showInFinder)
+                HStack(spacing: 8) {
+                    Button("导出加密备份…", action: exportEncryptedBackup)
+                        .modifier(VaultSecondaryAction())
+                        .disabled(!model.isUnlocked)
+                    Button("在访达中显示", action: showInFinder)
+                        .modifier(VaultSecondaryAction())
+                }
+                if let exportStatus {
+                    Text(exportStatus.message)
+                        .font(.caption)
+                        .foregroundStyle(exportStatus.ok ? .green : .red)
+                }
             }
 
             Section("关于") {
@@ -95,6 +113,7 @@ struct SettingsView: View {
                 status = nil
                 settingsError = nil
                 quickUnlockError = nil
+                exportStatus = nil
             }
         }
         .onDisappear { clearPasswords() }
@@ -132,6 +151,24 @@ struct SettingsView: View {
         current = ""
         newPassword = ""
         again = ""
+    }
+
+    private func exportEncryptedBackup() {
+        let panel = NSSavePanel()
+        panel.title = "导出加密备份"
+        panel.allowedContentTypes = [.json]
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        panel.nameFieldStringValue = "keybox-backup-\(formatter.string(from: Date())).json"
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let dest = panel.url else { return }
+        do {
+            try Vault.exportEncryptedBackup(from: model.paths.vault, to: dest)
+            exportStatus = ("已导出加密备份：" + dest.path, true)
+        } catch {
+            exportStatus = (error.localizedDescription, false)
+        }
     }
 
     private func showInFinder() {

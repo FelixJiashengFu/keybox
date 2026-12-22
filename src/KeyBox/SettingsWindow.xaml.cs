@@ -6,6 +6,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using KeyBox.Core;
+using Microsoft.Win32;
 
 namespace KeyBox;
 
@@ -26,6 +27,7 @@ public partial class SettingsWindow : Window
         SelectByTag(AutoLockBox, settings.AutoLockMinutes, " 分钟");
         SelectByTag(ClipboardBox, settings.ClipboardSeconds, " 秒");
         QuickUnlockCheck.IsChecked = DeviceUnlock.IsEnabled(paths);
+        StatsText.Text = "密钥库概览：" + VaultStats.Compute(vault.Data.Entries, DateTime.Now).SummaryText;
         DataPathText.Text = paths.Dir;
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
         AboutText.Text = $"密钥匣 KeyBox {version}\n"
@@ -181,6 +183,31 @@ public partial class SettingsWindow : Window
             false => "SystemFillColorCriticalBrush",
             null => "TextFillColorSecondaryBrush",
         });
+    }
+
+    void ExportBackupClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new SaveFileDialog
+        {
+            Title = "导出加密备份",
+            Filter = "KeyBox 加密密钥库 (*.json)|*.json",
+            DefaultExt = ".json",
+            FileName = $"keybox-backup-{DateTime.Now:yyyyMMdd-HHmmss}.json",
+            OverwritePrompt = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            Vault.ExportEncryptedBackup(paths.Vault, dialog.FileName);
+            ExportStatus.Text = "已导出加密备份：" + dialog.FileName;
+            ExportStatus.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        {
+            ExportStatus.Text = ex is InvalidDataException ? ex.Message : "导出失败，请检查目标路径权限与磁盘空间。";
+            ExportStatus.SetResourceReference(ForegroundProperty, "SystemFillColorCriticalBrush");
+        }
+        ExportStatus.Visibility = Visibility.Visible;
     }
 
     void OpenFolderClick(object sender, RoutedEventArgs e) =>

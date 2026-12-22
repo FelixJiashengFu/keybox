@@ -16,7 +16,7 @@
             <Setter Property="Background" Value="{DynamicResource ControlTint}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ControlLine}" />
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-            <Setter Property="Padding" Value="14,7" />
+            <Setter Property="Padding" Value="16,7" />
             <Setter Property="MinHeight" Value="34" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -25,8 +25,8 @@
                     <ControlTemplate TargetType="Button">
                         <Grid>
                             <Border x:Name="Face" Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="24" />
-                            <Border x:Name="Light" CornerRadius="24" Margin="1" IsHitTestVisible="False" />
+                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="28" />
+                            <Border x:Name="Light" CornerRadius="28" Margin="1" IsHitTestVisible="False" />
                             <ContentPresenter Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
@@ -57,11 +57,24 @@
             <Setter Property="BorderBrush" Value="{DynamicResource ControlLine}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
+        <Style x:Key="FilterPill" TargetType="Button" BasedOn="{StaticResource GlassButton}">
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="12,3" />
+            <Setter Property="FontSize" Value="12" />
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="active">
+                    <Setter Property="Background" Value="{DynamicResource PrimaryTint}" />
+                    <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource FocusLine}" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource ReadingSurface}" />
             <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="16" />
+            <Setter Property="CornerRadius" Value="20" />
             <Setter Property="Padding" Value="18,14" />
             <Setter Property="Margin" Value="0,0,0,10" />
         </Style>
