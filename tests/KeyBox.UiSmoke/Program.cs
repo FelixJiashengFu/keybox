@@ -113,6 +113,9 @@ static partial class Program
             Invoke(w, "SaveButton");
             Check("duplicate key is refused", WaitText(w, "EditError", t => t.Contains("已经保存在")));
             Invoke(w, "CancelButton");
+            var discardCancel = WaitFor(() => OtherWindow(app, w), 5000);
+            Check("dirty cancel asks for confirmation", discardCancel is not null);
+            if (discardCancel is not null) Invoke(discardCancel, "7"); // IDNO (discard)
 
             int total = 2;
             if (!skipClipboard)
@@ -182,6 +185,9 @@ static partial class Program
             Invoke(w, "AddButton");
             Set(w, "KeyInput", "sk-proj-unsaved-test-draft");
             Invoke(w, "LockButton");
+            var discardLock = WaitFor(() => OtherWindow(app, w), 5000);
+            Check("dirty manual lock asks for confirmation", discardLock is not null);
+            if (discardLock is not null) Invoke(discardLock, "7"); // IDNO (discard)
             if (!skipClipboard) Check("lock clears the active copy immediately", ReadClipboard() != deepseekKey);
             Check("lock hides editor, details and paste", Find(w, "MasterBox") is not null
                 && Find(w, "KeyInput", 200) is null && Find(w, "KeyText", 200) is null && Find(w, "PasteButton", 200) is null);

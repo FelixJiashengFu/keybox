@@ -70,6 +70,8 @@ public final class Vault {
     }
 
     public var isOpen: Bool { withStateLock { !key.isEmpty } }
+    /// Salt bytes bound into DraftStash AES-GCM AAD so recovered drafts only unlock the exact same vault.
+    public var saltData: Data { withStateLock { salt } }
 
     public static func exists(at url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
 

@@ -12,7 +12,10 @@ struct KeyBoxApp: App {
             RootView()
                 .environmentObject(model)
                 .onAppear { delegate.attach(model) }
-                .onDisappear { model.lock() }
+                .onDisappear {
+                    model.clearStashedDraft()
+                    model.lock()
+                }
         }
         .defaultSize(width: 1060, height: 700)
         .commands { KeyBoxCommands(model: model) }
@@ -49,8 +52,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         model?.revealed = false
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let model, model.hasUnsavedDraft else { return .terminateNow }
+        model.requestQuit()
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         SecureClipboard.clearIfOurs()
+        model?.clearStashedDraft()
         model?.lockAndDrain()
     }
 
@@ -66,7 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let lockOn: (Notification.Name, NotificationCenter, String) -> NSObjectProtocol = { name, center, reason in
             center.addObserver(forName: name, object: nil, queue: .main) { [weak model] _ in
                 guard let model else { return }
-                Task { @MainActor in model.lock(reason) }
+                Task { @MainActor in model.lock(reason, stashDirtyDraft: true) }
             }
         }
         observers.append(lockOn(Notification.Name("com.apple.screenIsLocked"), DistributedNotificationCenter.default(), "屏幕锁定时已自动锁定"))
@@ -104,7 +114,7 @@ struct KeyBoxCommands: Commands {
                 .keyboardShortcut("e")
                 .disabled(model.selected == nil || model.draft != nil || model.saving)
             Divider()
-            Button("立即锁定") { model.lock() }
+            Button("立即锁定") { model.requestLock() }
                 .keyboardShortcut("l")
                 .disabled(!model.isUnlocked)
         }

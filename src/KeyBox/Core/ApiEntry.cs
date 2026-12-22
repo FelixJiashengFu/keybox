@@ -67,6 +67,16 @@ public sealed class ApiEntry : INotifyPropertyChanged
         Notes = other.Notes.TrimEnd();
     }
 
+    /// <summary>Compares the trimmed user-editable fields against another entry snapshot.</summary>
+    public bool HasSameEditableFields(ApiEntry other) =>
+        string.Equals(Name.Trim(), other.Name.Trim(), StringComparison.Ordinal)
+        && string.Equals(Provider.Trim(), other.Provider.Trim(), StringComparison.Ordinal)
+        && string.Equals(Key.Trim(), other.Key.Trim(), StringComparison.Ordinal)
+        && string.Equals(BaseUrl.Trim(), other.BaseUrl.Trim(), StringComparison.Ordinal)
+        && string.Equals(EnvVar.Trim(), other.EnvVar.Trim(), StringComparison.Ordinal)
+        && string.Equals(ConsoleUrl.Trim(), other.ConsoleUrl.Trim(), StringComparison.Ordinal)
+        && string.Equals(Notes.TrimEnd(), other.Notes.TrimEnd(), StringComparison.Ordinal);
+
     public bool Matches(string query)
     {
         if (string.IsNullOrWhiteSpace(query)) return true;

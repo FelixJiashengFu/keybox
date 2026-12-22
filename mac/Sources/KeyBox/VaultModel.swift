@@ -14,6 +14,13 @@ struct LockRecovery: Equatable {
     let canRestore: Bool
 }
 
+enum PendingEditAction {
+    case cancelEdit
+    case lock
+    case closeWindow(NSWindow)
+    case quit
+}
+
 /// Everything the window shows, and every action its buttons take. Mirrors MainWindow.xaml.cs.
 @MainActor
 final class VaultModel: ObservableObject {
@@ -44,6 +51,8 @@ final class VaultModel: ObservableObject {
     @Published private(set) var editingID: String?
     @Published var editError: String?
     @Published var keyGuessHint: String?
+    @Published var draftRecovered = false
+    @Published var pendingEditAction: PendingEditAction?
     var draftConflict: Bool { fill.conflict }
 
     @Published var lockMessage: String?
@@ -60,6 +69,8 @@ final class VaultModel: ObservableObject {
     @Published private(set) var shellRevision = 0
 
     private var fill = DraftFill(ApiEntry())
+    private var editBaseline: ApiEntry?
+    private let draftStash = DraftStash()
     private var filterCache = EntryFilterCache()
     private var shellCache = ShellProfileCache(url: ShellProfile.zshrc(home: FileManager.default.homeDirectoryForCurrentUser))
     private(set) var filtered: [ApiEntry] = []
@@ -85,6 +96,20 @@ final class VaultModel: ObservableObject {
 
     var isUnlocked: Bool { vault != nil }
     var isCreating: Bool { !Vault.exists(at: paths.vault) }
+
+    var hasUnsavedDraft: Bool {
+        guard let draft, let editBaseline else { return false }
+        return !draft.hasSameEditableFields(as: editBaseline)
+    }
+
+    var unsavedPromptMessage: String {
+        guard let draft else { return "离开编辑前，是否保存未保存的修改？" }
+        let hasName = !draft.name.trimmed.isEmpty || !draft.provider.trimmed.isEmpty
+        if editingID != nil || hasName {
+            return "离开编辑前，是否保存对「\(draft.displayName)」的修改？"
+        }
+        return "离开编辑前，是否保存当前未保存的新建密钥？"
+    }
 
     private func rebuildFiltered() {
         filtered = filterCache.update(entries: entries, query: search)
@@ -229,12 +254,34 @@ final class VaultModel: ObservableObject {
         lastActivity = Date()
         refreshShellCache(force: true)
         selection = filtered.first?.id
+        if let restored = draftStash.restore(using: opened) {
+            let target = restored.editingID.flatMap { id in entries.first(where: { $0.id == id }) }
+            if let target { selection = target.id }
+            startEdit(restored.draft,
+                      editing: target?.id,
+                      baseline: target != nil ? restored.baseline : ApiEntry(),
+                      recovered: true)
+        }
     }
 
-    func lock(_ reason: String? = nil) {
+    func lock(_ reason: String? = nil, stashDirtyDraft: Bool = false) {
         lockGeneration = UUID()
         saving = false
-        guard let v = vault else { return }
+        if case .quit = pendingEditAction {
+            NSApp.reply(toApplicationShouldTerminate: false)
+        }
+        pendingEditAction = nil
+        guard let v = vault else {
+            if !stashDirtyDraft { draftStash.clear() }
+            return
+        }
+        cancelTest()
+        SecureClipboard.clearIfOurs()
+        if stashDirtyDraft, hasUnsavedDraft, let draft, let editBaseline {
+            draftStash.stash(vault: v, editingID: editingID, draft: draft, baseline: editBaseline)
+        } else {
+            draftStash.clear()
+        }
         clearUnlockedState(reason)
         closingVault = v
         let previousClose = closingTask
@@ -248,6 +295,8 @@ final class VaultModel: ObservableObject {
     func lockAndDrain(_ reason: String? = nil) {
         lockGeneration = UUID()
         saving = false
+        pendingEditAction = nil
+        draftStash.clear()
         let active = vault
         if active != nil { clearUnlockedState(reason) }
         let pending = closingVault
@@ -274,26 +323,35 @@ final class VaultModel: ObservableObject {
         lockMessage = reason
     }
 
+    func clearStashedDraft() {
+        draftStash.clear()
+    }
+
     func noteActivity() { lastActivity = Date() }
 
     private func checkIdle() {
         guard isUnlocked else { return }
         let limit = idleLimitOverride ?? TimeInterval(settings.autoLockMinutes * 60)
         guard limit > 0, Date().timeIntervalSince(lastActivity) >= limit else { return }
-        lock(settings.autoLockMinutes > 0 ? "空闲 \(settings.autoLockMinutes) 分钟，已自动锁定" : "已自动锁定")
+        lock(settings.autoLockMinutes > 0 ? "空闲 \(settings.autoLockMinutes) 分钟，已自动锁定" : "已自动锁定",
+             stashDirtyDraft: true)
     }
 
     // MARK: list
 
-    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, rotateBackup: Bool = true, showErrorToast: Bool = true) async -> Bool {
+    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, rotateBackup: Bool = true, showErrorToast: Bool = true, inlineEditError: Bool = false) async -> Bool {
         do {
             try await targetVault.saveAsync(entries: next, rotateBackup: rotateBackup)
             return generation == lockGeneration && vault === targetVault
         } catch VaultError.locked {
             return false
         } catch {
-            if generation == lockGeneration && vault === targetVault && showErrorToast {
-                showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。")
+            if generation == lockGeneration && vault === targetVault {
+                if inlineEditError {
+                    editError = "保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限和大小限制后重试。"
+                } else if showErrorToast {
+                    showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。")
+                }
             }
             return false
         }
@@ -455,22 +513,104 @@ final class VaultModel: ObservableObject {
         startEdit(e, editing: e.id)
     }
 
-    private func startEdit(_ e: ApiEntry, editing id: String?) {
+    private func startEdit(_ e: ApiEntry, editing id: String?, baseline: ApiEntry? = nil, recovered: Bool = false) {
         cancelTest()
         revealed = false
         editingID = id
+        editBaseline = baseline ?? e
         fill = DraftFill(e)
         editError = nil
         keyGuessHint = nil
+        draftRecovered = recovered
         draft = e
     }
 
     func cancelEdit() {
         fill = DraftFill(ApiEntry())
         draft = nil
+        editBaseline = nil
         editingID = nil
         editError = nil
         keyGuessHint = nil
+        draftRecovered = false
+    }
+
+    func requestCancelEdit() {
+        guard draft != nil else { return }
+        if hasUnsavedDraft {
+            pendingEditAction = .cancelEdit
+        } else {
+            cancelEdit()
+        }
+    }
+
+    func requestLock() {
+        guard isUnlocked else { return }
+        if !saving && hasUnsavedDraft {
+            pendingEditAction = .lock
+        } else {
+            lock()
+        }
+    }
+
+    func requestCloseWindow(_ window: NSWindow) {
+        if hasUnsavedDraft {
+            pendingEditAction = .closeWindow(window)
+        } else {
+            clearStashedDraft()
+            window.close()
+        }
+    }
+
+    func requestQuit() {
+        if hasUnsavedDraft {
+            pendingEditAction = .quit
+        } else {
+            clearStashedDraft()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+    }
+
+    func dismissUnsavedPrompt() {
+        let action = pendingEditAction
+        pendingEditAction = nil
+        if case .quit = action {
+            NSApp.reply(toApplicationShouldTerminate: false)
+        }
+    }
+
+    func confirmSaveAndProceed() async {
+        guard let action = pendingEditAction else { return }
+        pendingEditAction = nil
+        guard await saveDraft() else {
+            if case .quit = action {
+                NSApp.reply(toApplicationShouldTerminate: false)
+            }
+            return
+        }
+        completePendingAction(action)
+    }
+
+    func confirmDiscardAndProceed() {
+        guard let action = pendingEditAction else { return }
+        pendingEditAction = nil
+        cancelEdit()
+        completePendingAction(action)
+    }
+
+    private func completePendingAction(_ action: PendingEditAction) {
+        switch action {
+        case .cancelEdit:
+            break
+        case .lock:
+            lock()
+        case .closeWindow(let window):
+            clearStashedDraft()
+            window.close()
+        case .quit:
+            clearStashedDraft()
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
     }
 
     /// Called only by field setters. Filling other fields must not mark them as manual edits.
@@ -487,8 +627,9 @@ final class VaultModel: ObservableObject {
                     d.key = item.key
                     variable = item.variable
                 } catch {
-                    d.key = ""
                     editError = error.localizedDescription
+                    objectWillChange.send()
+                    return
                 }
             } else { d.key = value }
         case .name: d.name = value
@@ -522,9 +663,11 @@ final class VaultModel: ObservableObject {
         return nil
     }
 
-    func saveDraft() async {
-        guard var d = draft, let v = vault, !saving else { return }
-        if let error = validate(d) { editError = error; return }
+    @discardableResult
+    func saveDraft() async -> Bool {
+        guard var d = draft, let v = vault, !saving else { return false }
+        editError = nil
+        if let error = validate(d) { editError = error; return false }
         if d.name.trimmed.isEmpty { d.name = d.displayName }
         let isNew = editingID == nil
         var next = entries
@@ -542,12 +685,13 @@ final class VaultModel: ObservableObject {
         let generation = lockGeneration
         saving = true
         defer { if generation == lockGeneration { saving = false } }
-        guard await persistAsync(next, on: v, generation: generation) else { return }
+        guard await persistAsync(next, on: v, generation: generation, inlineEditError: true) else { return false }
         entries = next
         cancelEdit()
         if !filtered.contains(where: { $0.id == saved.id }) { search = "" }
         selection = saved.id
         showToast((isNew ? "已保存「" : "已更新「") + saved.displayName + "」")
+        return true
     }
 
     static func isWebURL(_ s: String) -> Bool {

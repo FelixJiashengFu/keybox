@@ -1,3 +1,4 @@
+import AppKit
 import KeyBoxCore
 import SwiftUI
 
@@ -19,8 +20,89 @@ struct RootView: View {
         }
         .animation(reduceMotion || !model.isUnlocked ? nil : .easeOut(duration: 0.2), value: model.toast)
         .background {
+            WindowCloseGuard(model: model)
             if #available(macOS 14, *) { SettingsOpener() }
         }
+        .alert("有未保存的更改", isPresented: Binding(
+            get: { model.pendingEditAction != nil },
+            set: { if !$0 { model.dismissUnsavedPrompt() } }
+        )) {
+            Button("保存") { Task { await model.confirmSaveAndProceed() } }
+            Button("继续编辑", role: .cancel) { model.dismissUnsavedPrompt() }
+            Button("放弃更改", role: .destructive) { model.confirmDiscardAndProceed() }
+        } message: {
+            Text(model.unsavedPromptMessage)
+        }
+    }
+}
+
+/// Intercepts window close clicks (red button / ⌘W) so dirty edits prompt before closing.
+private struct WindowCloseGuard: NSViewRepresentable {
+    let model: VaultModel
+
+    func makeCoordinator() -> Coordinator { Coordinator(model: model) }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { context.coordinator.attach(to: view.window) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.delegate.model = model
+        DispatchQueue.main.async { context.coordinator.attach(to: nsView.window) }
+    }
+
+    @MainActor
+    final class Coordinator {
+        let delegate: WindowCloseDelegate
+        private weak var attachedWindow: NSWindow?
+
+        init(model: VaultModel) {
+            delegate = WindowCloseDelegate(model: model)
+        }
+
+        func attach(to window: NSWindow?) {
+            guard let window, attachedWindow !== window else { return }
+            attachedWindow = window
+            if window.delegate !== delegate {
+                delegate.original = window.delegate
+                window.delegate = delegate
+            }
+        }
+    }
+}
+
+private final class WindowCloseDelegate: NSObject, NSWindowDelegate {
+    weak var model: VaultModel?
+    weak var original: NSWindowDelegate?
+
+    init(model: VaultModel) {
+        self.model = model
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        MainActor.assumeIsolated {
+            if let model, model.hasUnsavedDraft {
+                model.requestCloseWindow(sender)
+                return false
+            }
+            return original?.windowShouldClose?(sender) ?? true
+        }
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(NSWindowDelegate.windowShouldClose(_:)) { return true }
+        if let original, original.responds(to: aSelector) { return true }
+        return super.responds(to: aSelector)
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        if aSelector != #selector(NSWindowDelegate.windowShouldClose(_:)),
+           let original, original.responds(to: aSelector) {
+            return original
+        }
+        return super.forwardingTarget(for: aSelector)
     }
 }
 
@@ -273,7 +355,7 @@ struct MainView: View {
                     .help("把 ~/.zshrc 等文件里已有的 Key 收进来（⇧⌘I）")
                     .disabled(model.draft != nil || model.saving)
                 SettingsButton()
-                Button { model.lock() } label: { Label("锁定", systemImage: "lock") }
+                Button { model.requestLock() } label: { Label("锁定", systemImage: "lock") }
                     .help("立即锁定（⌘L）")
             }
         }

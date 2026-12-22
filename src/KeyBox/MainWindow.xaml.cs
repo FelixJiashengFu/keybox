@@ -28,12 +28,15 @@ public partial class MainWindow : Window
     readonly MenuItem pinMenuItem;
 
     ApiEntry? editing;          // the stored entry being edited; null while adding a new one
+    ApiEntry? editBaseline;     // initial snapshot used to detect unsaved edits
     ApiEntry? draft;            // what the edit form is bound to
     DraftFill? fill;
+    readonly DraftStash draftStash = new();
     bool settingKey;
     bool saving;
     int lockGeneration;
     bool quickUnlocking;
+    bool allowClose;
     Task closingTask = Task.CompletedTask;
 
     bool keyRevealed;
@@ -86,11 +89,13 @@ public partial class MainWindow : Window
             ShowLockScreen();
             if (!IsCreating && DeviceUnlock.IsEnabled(paths)) await QuickUnlockAsync();
         };
+        Closing += OnClosing;
         Closed += OnClosed;
     }
 
     ApiEntry? Current => DetailView.DataContext as ApiEntry;
     bool IsCreating => !Vault.Exists(paths.Vault);
+    bool IsDraftDirty => draft is not null && editBaseline is not null && !draft.HasSameEditableFields(editBaseline);
 
     // ───────────────────────── lock / unlock ─────────────────────────
 
@@ -312,10 +317,22 @@ public partial class MainWindow : Window
         UpdateListStatus();
         if (view.Count > 0) EntryList.SelectedIndex = 0;
         else ShowEmpty();
+        if (draftStash.TryRestore(opened) is { } restored)
+        {
+            var target = restored.EditingId is null ? null : entries.FirstOrDefault(x => x.Id == restored.EditingId);
+            if (target is not null)
+            {
+                EntryList.SelectedItem = target;
+                EntryList.ScrollIntoView(target);
+            }
+            BeginEdit(target, restoredDraft: restored.Draft,
+                restoredBaseline: target is not null ? restored.Baseline : new ApiEntry(), recovered: true);
+            return;
+        }
         SearchBox.Focus();
     }
 
-    void Lock(string? reason = null)
+    void Lock(string? reason = null, bool stashDirtyDraft = false)
     {
         lockGeneration++;
         saving = false;
@@ -324,6 +341,10 @@ public partial class MainWindow : Window
         CancelTest();
         foreach (var w in OwnedWindows.Cast<Window>().ToList()) w.Close();
         SecureClipboard.ClearIfOurs();
+        if (stashDirtyDraft && IsDraftDirty && draft is not null && editBaseline is not null)
+            draftStash.Stash(closing, editing?.Id, draft, editBaseline);
+        else
+            draftStash.Clear();
         if (draft is not null) EndEdit();
         entries.Clear();
         SearchBox.Clear();
@@ -344,7 +365,15 @@ public partial class MainWindow : Window
         await closing.CloseAsync().ConfigureAwait(false);
     }
 
-    void LockClick(object sender, RoutedEventArgs e) => Lock();
+    async void RequestLock()
+    {
+        if (vault is null) return;
+        if (saving) { Lock(); return; }
+        if (!await ConfirmLeaveDirtyEditAsync()) return;
+        Lock();
+    }
+
+    void LockClick(object sender, RoutedEventArgs e) => RequestLock();
 
     // Only real input counts as activity: WPF also raises synthetic mouse moves (e.g. after a
     // layout change under a resting cursor), which would otherwise keep the vault unlocked forever.
@@ -371,24 +400,40 @@ public partial class MainWindow : Window
     {
         if (vault is null || settings.AutoLockMinutes <= 0) return;
         if (DateTime.Now - lastActivity >= TimeSpan.FromMinutes(settings.AutoLockMinutes))
-            Lock($"空闲 {settings.AutoLockMinutes} 分钟，已自动锁定");
+            Lock($"空闲 {settings.AutoLockMinutes} 分钟，已自动锁定", stashDirtyDraft: true);
     }
 
     void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
     {
         if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.ConsoleDisconnect or SessionSwitchReason.RemoteDisconnect)
-            Dispatcher.BeginInvoke(() => Lock("Windows 会话已锁定或断开"), DispatcherPriority.Send);
+            Dispatcher.BeginInvoke(() => Lock("Windows 会话已锁定或断开", stashDirtyDraft: true), DispatcherPriority.Send);
     }
 
     void OnPowerMode(object sender, PowerModeChangedEventArgs e)
     {
         if (e.Mode == PowerModes.Suspend)
-            Dispatcher.BeginInvoke(() => Lock("电脑休眠时已自动锁定"), DispatcherPriority.Send);
+            Dispatcher.BeginInvoke(() => Lock("电脑休眠时已自动锁定", stashDirtyDraft: true), DispatcherPriority.Send);
+    }
+
+    void OnClosing(object? sender, CancelEventArgs e)
+    {
+        if (allowClose || vault is null || !IsDraftDirty || draft is null) return;
+        e.Cancel = true;
+        if (saving) return;
+        _ = ConfirmAndCloseAsync();
+    }
+
+    async Task ConfirmAndCloseAsync()
+    {
+        if (!await ConfirmLeaveDirtyEditAsync()) return;
+        allowClose = true;
+        Close();
     }
 
     void OnClosed(object? sender, EventArgs e)
     {
         lockGeneration++;
+        draftStash.Clear();
         CancelTest();
         idleTimer.Stop();
         revealTimer.Stop();
@@ -408,7 +453,7 @@ public partial class MainWindow : Window
         if (vault is null) return;
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         bool ctrlShift = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
-        if (ctrl && e.Key == Key.L) Lock();
+        if (ctrl && e.Key == Key.L) RequestLock();
         else if (saving) return;
         else if (ctrlShift && e.Key == Key.V && draft is null) PasteClick(this, e);
         else if (ctrlShift && e.Key == Key.C && draft is null && Current is { } copyTarget) CopyKey(copyTarget);
@@ -434,7 +479,7 @@ public partial class MainWindow : Window
 
     // Commit the encrypted file before updating the list. A failed save must leave no
     // phantom entry that could be written by an unrelated action such as copying a key.
-    async Task<bool> TryPersistAsync(Vault targetVault, List<ApiEntry> next, int generation, bool showErrorDialog = true, bool rotateBackup = true)
+    async Task<bool> TryPersistAsync(Vault targetVault, List<ApiEntry> next, int generation, bool showErrorDialog = true, bool rotateBackup = true, bool inlineEditError = false)
     {
         try
         {
@@ -447,8 +492,13 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException)
         {
-            if (generation == lockGeneration && vault == targetVault && showErrorDialog)
-                MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (generation == lockGeneration && vault == targetVault)
+            {
+                if (inlineEditError)
+                    ShowEditError("保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。");
+                else if (showErrorDialog)
+                    MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
             return false;
         }
     }
@@ -791,19 +841,22 @@ public partial class MainWindow : Window
     void AddClick(object sender, RoutedEventArgs e) => BeginEdit(null);
     void EditClick(object sender, RoutedEventArgs e) { if (Current is { } x) BeginEdit(x); }
 
-    void BeginEdit(ApiEntry? entry)
+    void BeginEdit(ApiEntry? entry, ApiEntry? restoredDraft = null, ApiEntry? restoredBaseline = null, bool recovered = false)
     {
         if (vault is null || saving) return;
         CancelTest();
         editing = entry;
-        draft = entry?.Clone() ?? new ApiEntry();
+        editBaseline = restoredBaseline?.Clone() ?? entry?.Clone() ?? new ApiEntry();
+        draft = restoredDraft ?? entry?.Clone() ?? new ApiEntry();
         HideKey();
         fill = new DraftFill(draft);
         SetPassword(draft.Key);
         draft.PropertyChanged += DraftChanged;
         EditView.DataContext = draft;
         EditTitle.Text = entry is null ? "新增 API Key" : "编辑「" + entry.DisplayName + "」";
-        EditError.Visibility = KeyGuessHint.Visibility = Visibility.Collapsed;
+        RecoveryBanner.Visibility = Shown(recovered);
+        ShowEditError(null);
+        KeyGuessHint.Visibility = Visibility.Collapsed;
         UpdateInteractionState();
         EmptyView.Visibility = DetailView.Visibility = Visibility.Collapsed;
         EditView.Visibility = Visibility.Visible;
@@ -811,8 +864,17 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(() => (entry is null ? (Control)KeyInput : NameInput).Focus(), DispatcherPriority.Input);
     }
 
+    void DismissRecoveryClick(object sender, RoutedEventArgs e) => RecoveryBanner.Visibility = Visibility.Collapsed;
+
+    void ShowEditError(string? message)
+    {
+        EditError.Text = message ?? "";
+        EditErrorBanner.Visibility = Shown(!string.IsNullOrEmpty(message));
+    }
+
     void DraftChanged(object? sender, PropertyChangedEventArgs e)
     {
+        ShowEditError(null);
         if (fill is null) return;
         fill.Changed(e.PropertyName);
         UpdateFillHint();
@@ -838,7 +900,7 @@ public partial class MainWindow : Window
     {
         if (settingKey || fill is null) return;
         fill.SetKey(KeyInput.Password);
-        EditError.Visibility = Visibility.Collapsed;
+        ShowEditError(null);
         UpdateFillHint();
     }
 
@@ -847,7 +909,7 @@ public partial class MainWindow : Window
         if (fill is null) return;
         SetPassword(item.Value);
         fill.SetKey(item.Value, item.Name);
-        EditError.Visibility = Visibility.Collapsed;
+        ShowEditError(null);
         UpdateFillHint();
     }
 
@@ -862,8 +924,7 @@ public partial class MainWindow : Window
             FillFrom(paste.Candidates[0]);
             return;
         }
-        EditError.Text = paste.Error ?? "检测到多条内容。请退出编辑后按 Ctrl+Shift+V 预览批量导入。";
-        EditError.Visibility = Visibility.Visible;
+        ShowEditError(paste.Error ?? "检测到多条内容。请退出编辑后按 Ctrl+Shift+V 预览批量导入。");
     }
 
     void PasteClick(object sender, RoutedEventArgs e)
@@ -902,19 +963,21 @@ public partial class MainWindow : Window
         return null;
     }
 
-    async void SaveEditClick(object sender, RoutedEventArgs e)
+    async void SaveEditClick(object sender, RoutedEventArgs e) => await TrySaveDraftAsync();
+
+    async Task<bool> TrySaveDraftAsync()
     {
-        if (draft is null || vault is not { } currentVault || saving) return;
+        if (draft is null || vault is not { } currentVault || saving) return false;
+        ShowEditError(null);
         if (Validate(draft) is { } error)
         {
-            EditError.Text = error;
-            EditError.Visibility = Visibility.Visible;
-            return;
+            ShowEditError(error);
+            return false;
         }
-        if (draft.Name.Trim().Length == 0) draft.Name = draft.DisplayName;
 
         bool isNew = editing is null;
         var saved = draft.Clone();
+        if (saved.Name.Trim().Length == 0) saved.Name = saved.DisplayName;
         saved.Updated = DateTime.Now;
         var next = entries.ToList();
         var index = editing is null ? -1 : next.IndexOf(editing);
@@ -926,13 +989,14 @@ public partial class MainWindow : Window
         UpdateInteractionState();
         try
         {
-            if (!await TryPersistAsync(currentVault, next, generation)) return;
+            if (!await TryPersistAsync(currentVault, next, generation, inlineEditError: true)) return false;
             if (index < 0) entries.Add(saved);
             else entries[index] = saved;
             EndEdit();
             RefreshList();
             Select(saved);
             ShowToast(isNew ? "已保存「" + saved.DisplayName + "」" : "已更新「" + saved.DisplayName + "」");
+            return true;
         }
         finally
         {
@@ -944,21 +1008,47 @@ public partial class MainWindow : Window
         }
     }
 
-    void CancelEditClick(object sender, RoutedEventArgs e)
+    async Task<bool> ConfirmLeaveDirtyEditAsync()
+    {
+        if (!IsDraftDirty || draft is null) return true;
+        var hasName = draft.Name.Trim().Length > 0 || draft.Provider.Trim().Length > 0;
+        var target = editing is not null ? draft.DisplayName : hasName ? draft.DisplayName : null;
+        var message = target is not null
+            ? $"离开编辑前，是否保存对「{target}」的修改？"
+            : "离开编辑前，是否保存当前未保存的新建密钥？";
+        var result = MessageBox.Show(this, message, "有未保存的更改",
+            MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel);
+        if (vault is null || draft is null) return false;
+        return result switch
+        {
+            MessageBoxResult.Yes => await TrySaveDraftAsync(),
+            MessageBoxResult.No => true,
+            _ => false,
+        };
+    }
+
+    async void CancelEditClick(object sender, RoutedEventArgs e)
     {
         if (saving) return;
-        EndEdit();
-        if (EntryList.SelectedItem is ApiEntry entry) ShowDetail(entry);
-        else ShowEmpty();
+        if (!await ConfirmLeaveDirtyEditAsync()) return;
+        if (draft is not null)
+        {
+            EndEdit();
+            if (EntryList.SelectedItem is ApiEntry entry) ShowDetail(entry);
+            else ShowEmpty();
+        }
     }
 
     void EndEdit()
     {
         if (draft is not null) draft.PropertyChanged -= DraftChanged;
         draft = null;
+        editBaseline = null;
         fill = null;
         SetPassword("");
-        KeyGuessHint.Text = EditError.Text = "";
+        KeyGuessHint.Text = "";
+        ShowEditError(null);
+        RecoveryBanner.Visibility = Visibility.Collapsed;
         editing = null;
         EditView.DataContext = null;
         EditView.Visibility = Visibility.Collapsed;

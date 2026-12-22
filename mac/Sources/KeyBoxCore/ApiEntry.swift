@@ -112,6 +112,18 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
+    /// Compares the trimmed user-editable fields against another entry snapshot.
+    public func hasSameEditableFields(as other: ApiEntry) -> Bool {
+        name.trimmed == other.name.trimmed
+            && provider.trimmed == other.provider.trimmed
+            && key.trimmed == other.key.trimmed
+            && baseUrl.trimmed == other.baseUrl.trimmed
+            && envVar.trimmed == other.envVar.trimmed
+            && consoleUrl.trimmed == other.consoleUrl.trimmed
+            && notes.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+                == other.notes.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+    }
+
     public func matches(_ query: String) -> Bool {
         matches(terms: Self.searchTerms(for: query))
     }
