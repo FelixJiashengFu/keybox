@@ -503,9 +503,13 @@ final class VaultTests: XCTestCase {
 
     func testKeyBox12HelpersAndEncryptedBackupExport() throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        let testableEntry = ApiEntry(name: "DeepSeek 主账号", provider: "DeepSeek", key: "sk-0123456789abcdef0123456789abcd", envVar: "DEEPSEEK_API_KEY", updated: now, pinned: true)
-        let staleEntry = ApiEntry(name: "内部网关", provider: "Custom", key: "sk-custom-0123456789abcdef", envVar: "", updated: now.addingTimeInterval(-200 * 86_400))
-        let recentEntry = ApiEntry(name: "普通条目", provider: "Custom", key: "sk-plain-0123456789abcdef", envVar: "PLAIN_API_KEY", updated: now.addingTimeInterval(-45 * 86_400))
+        var testableEntry = ApiEntry(name: "DeepSeek 主账号", provider: "DeepSeek", key: "sk-0123456789abcdef0123456789abcd", envVar: "DEEPSEEK_API_KEY")
+        testableEntry.updated = now
+        testableEntry.pinned = true
+        var staleEntry = ApiEntry(name: "内部网关", provider: "Custom", key: "sk-custom-0123456789abcdef", envVar: "")
+        staleEntry.updated = now.addingTimeInterval(-200 * 86_400)
+        var recentEntry = ApiEntry(name: "普通条目", provider: "Custom", key: "sk-plain-0123456789abcdef", envVar: "PLAIN_API_KEY")
+        recentEntry.updated = now.addingTimeInterval(-45 * 86_400)
 
         XCTAssertTrue(testableEntry.matches("", filter: .all))
         XCTAssertTrue(testableEntry.matches("", filter: .pinned))
@@ -534,8 +538,6 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(stats, VaultStats(total: 3, pinned: 1, testable: 1, missingEnvVar: 1, stale: 1))
         XCTAssertTrue(stats.summary.contains("超 180 天未更新 1"))
 
-        let dir = try tempDir()
-        defer { try? FileManager.default.removeItem(at: dir) }
         let src = dir.appendingPathComponent("src/vault.json")
         let dst = dir.appendingPathComponent("dst/keybox-backup.json")
         let vault = try Vault.create(at: src, password: "export-pass-123", iterations: 100_000)

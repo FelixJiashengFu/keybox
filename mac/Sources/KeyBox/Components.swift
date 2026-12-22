@@ -20,7 +20,7 @@ struct CapsuleButtonStyle: ButtonStyle {
         let shape = Capsule()
         let baseFill: Color = prominent ? (tint ?? .accentColor) : Color(nsColor: .controlBackgroundColor).opacity(0.75)
         let borderColor: Color = prominent ? Color.white.opacity(0.28) : Color(nsColor: .separatorColor).opacity(0.65)
-        configuration.label
+        return configuration.label
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
             .foregroundStyle(prominent ? Color.white : Color.primary)
