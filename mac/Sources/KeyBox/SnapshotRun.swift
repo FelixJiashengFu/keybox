@@ -78,7 +78,7 @@ private final class Runner {
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         model.homeDir = model.paths.dir.appendingPathComponent("home")
         try? fm.createDirectory(at: model.homeDir, withIntermediateDirectories: true)
-        model.settings.clipboardSeconds = 2
+        _ = model.updateSettings { $0.clipboardSeconds = 2 }
         await pause(1.5)
 
         let password = "test-password-123"

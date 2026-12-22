@@ -26,10 +26,11 @@ public struct AppSettings: Codable, Equatable {
         return s
     }
 
-    public func save(to url: URL) {
+    public func save(to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? encoder.encode(self).write(to: url, options: .atomic)
+        let data = try encoder.encode(self)
+        try data.write(to: url, options: .atomic)
     }
 }
 
