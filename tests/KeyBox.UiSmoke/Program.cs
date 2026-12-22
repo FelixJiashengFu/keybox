@@ -56,6 +56,7 @@ static partial class Program
             Invoke(w, "UnlockButton");
             Check("vault is created and opened", Find(w, "AddButton", 15000) is not null);
             Check("vault.json written", File.Exists(Path.Combine(data, "vault.json")));
+            Check("empty vault shows smart paste button", Find(w, "EmptyPasteButton") is not null);
             Shot(w, "02-empty");
 
             Invoke(w, "AddButton");
@@ -67,6 +68,7 @@ static partial class Program
             Shot(w, "03-edit");
             Invoke(w, "SaveButton");
             Check("detail shows the key masked", WaitValue(w, "KeyText", v => v.StartsWith("sk-a") && v.Contains('•') && v.EndsWith("abcd")));
+            Check("detail header hides duplicate provider", Find(w, "DetailProviderText", 300) is null);
             Shot(w, "04-detail");
 
             if (skipClipboard)
@@ -87,6 +89,7 @@ static partial class Program
             Set(w, "NameInput", "DeepSeek 主账号");
             Invoke(w, "SaveButton");
             Check("two entries listed", WaitText(w, "CountText", t => t == "2 个"));
+            Check("detail header shows distinct provider", WaitText(w, "DetailProviderText", t => t == "DeepSeek"));
             Check("environment actions available", Must(w, "WriteEnvButton").Current.IsEnabled && Must(w, "ShellButton").Current.IsEnabled);
             ScrollTo(w, "DetailView", 0);
             Shot(w, "05-deepseek");
@@ -119,7 +122,46 @@ static partial class Program
             }
             Set(w, "SearchBox", "deep");
             Check("search filters the list", WaitText(w, "CountText", t => t == $"1 / {total}"));
+            Set(w, "SearchBox", "no-such-key-xyz");
+            Check("search-empty state hides smart paste button",
+                WaitText(w, "EmptyTitle", t => t.Contains("没有选中"))
+                && Find(w, "EmptyPasteButton", 300) is null);
+            SendChord(w, 0x45 /* E */);
+            Check("Ctrl+E is inactive when no entry is selected", Find(w, "KeyInput", 300) is null);
             Set(w, "SearchBox", "");
+
+            SelectListItem(w, "DeepSeek 主账号");
+            if (!skipClipboard)
+            {
+                WriteClipboard("before-shortcut-copy");
+                SendChord(w, 0x43 /* C */, shift: true);
+                Check("Ctrl+Shift+C copies the selected key", WaitFor(() => ReadClipboard() == deepseekKey ? w : null, 2500) is not null);
+            }
+            SendChord(w, 0x45 /* E */);
+            Check("Ctrl+E opens edit mode for selected entry", Find(w, "KeyInput", 3000) is not null);
+            SendChord(w, 0xBC /* OemComma */);
+            Check("Ctrl+, is ignored while editing", WaitFor(() => OtherWindow(app, w), 400) is null);
+            SendChord(w, 0x49 /* I */, shift: true);
+            Check("Ctrl+Shift+I is ignored while editing", WaitFor(() => OtherWindow(app, w), 400) is null);
+            Invoke(w, "CancelButton");
+
+            SendChord(w, 0x49 /* I */, shift: true);
+            var importDlg = WaitFor(() => OtherWindow(app, w), 5000);
+            Check("Ctrl+Shift+I opens environment import", importDlg is not null);
+            if (importDlg is not null)
+            {
+                ((WindowPattern)importDlg.GetCurrentPattern(WindowPattern.Pattern)).Close();
+                WaitFor(() => OtherWindow(app, w) is null ? w : null, 3000);
+            }
+
+            SendChord(w, 0xBC /* OemComma */);
+            var settingsViaKey = WaitFor(() => OtherWindow(app, w), 5000);
+            Check("Ctrl+, opens settings window", settingsViaKey is not null);
+            if (settingsViaKey is not null)
+            {
+                ((WindowPattern)settingsViaKey.GetCurrentPattern(WindowPattern.Pattern)).Close();
+                WaitFor(() => OtherWindow(app, w) is null ? w : null, 3000);
+            }
 
             Invoke(w, "SettingsButton");
             var settings = WaitFor(() => OtherWindow(app, w), 5000);
@@ -435,6 +477,19 @@ static partial class Program
         bmp.Save(Path.Combine(shotDir, name + ".png"), ImageFormat.Png);
     }
 
+    static void SendChord(AutomationElement window, byte key, bool shift = false)
+    {
+        SetForegroundWindow(new IntPtr(window.Current.NativeWindowHandle));
+        Thread.Sleep(100);
+        keybd_event(0x11 /* VK_CONTROL */, 0, 0, 0);
+        if (shift) keybd_event(0x10 /* VK_SHIFT */, 0, 0, 0);
+        keybd_event(key, 0, 0, 0);
+        keybd_event(key, 0, 2 /* KEYEVENTF_KEYUP */, 0);
+        if (shift) keybd_event(0x10 /* VK_SHIFT */, 0, 2, 0);
+        keybd_event(0x11 /* VK_CONTROL */, 0, 2, 0);
+        Thread.Sleep(250);
+    }
+
     [StructLayout(LayoutKind.Sequential)] struct RECT { public int Left, Top, Right, Bottom; }
 
     [LibraryImport("user32.dll")]
@@ -444,6 +499,13 @@ static partial class Program
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool PrintWindow(IntPtr hWnd, IntPtr hdc, uint flags);
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool SetForegroundWindow(IntPtr hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial void keybd_event(byte bVk, byte bScan, uint dwFlags, nuint dwExtraInfo);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

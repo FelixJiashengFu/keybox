@@ -203,11 +203,11 @@
                                 HorizontalAlignment="Stretch" Click="AddClick" ToolTip="新增一个 API Key（Ctrl+N）" />
                         <Button x:Name="ImportButton" Grid.Column="2" Style="{StaticResource IconButton}" Tag="&#xE896;"
                                 Content="导入环境变量" HorizontalAlignment="Stretch" Click="ImportClick"
-                                ToolTip="把 Windows 用户环境变量里已有的 Key 收进来" />
+                                ToolTip="把 Windows 用户环境变量里已有的 Key 收进来（Ctrl+Shift+I）" />
                     </Grid>
                     <Button x:Name="PasteButton" Grid.Row="4" Style="{StaticResource IconButton}" Tag="&#xE77F;"
                             Margin="0,8,0,0" HorizontalAlignment="Stretch" Content="智能粘贴    Ctrl+Shift+V"
-                            Click="PasteClick" ToolTip="从剪贴板解析一个或多个 Key，确认后才会保存" />
+                            Click="PasteClick" ToolTip="从剪贴板解析一个或多个 Key，确认后才会保存（Ctrl+Shift+V）" />
                 </Grid>
             </Border>
 
@@ -220,7 +220,7 @@
 
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,28,10">
                     <Button x:Name="SettingsButton" Style="{StaticResource IconButton}" Tag="&#xE713;" Content="设置"
-                            Click="SettingsClick" Margin="0,0,8,0" />
+                            Click="SettingsClick" Margin="0,0,8,0" ToolTip="设置（Ctrl+,）" />
                     <Button x:Name="LockButton" Style="{StaticResource IconButton}" Tag="&#xE72E;" Content="锁定" Click="LockClick"
                             ToolTip="立即锁定（Ctrl+L）" />
                 </StackPanel>
@@ -234,7 +234,7 @@
                                HorizontalAlignment="Center" Margin="0,16,0,6" />
                     <TextBlock x:Name="EmptyText" Style="{StaticResource Secondary}" TextAlignment="Center"
                                Text="按 Ctrl+Shift+V 粘贴 Key 或整段配置，预览后再保存。" />
-                    <Button Style="{StaticResource AccentIconButton}" Tag="&#xE77F;" Content="智能粘贴"
+                    <Button x:Name="EmptyPasteButton" Style="{StaticResource AccentIconButton}" Tag="&#xE77F;" Content="智能粘贴"
                             Click="PasteClick" HorizontalAlignment="Center" Padding="20,9" Margin="0,22,0,0" />
                 </StackPanel>
 
@@ -253,12 +253,13 @@
                             </Border>
                             <StackPanel Grid.Column="1" Margin="16,0,12,0" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding DisplayName}" FontSize="24" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding Provider}" Style="{StaticResource Secondary}" />
+                                <TextBlock x:Name="DetailProviderText" Text="{Binding Provider}" Style="{StaticResource Secondary}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="PinButton" Style="{StaticResource PinToggleButton}" Tag="{Binding PinGlyph}" Content="{Binding PinLabel}"
                                         Click="PinClick" ToolTip="{Binding PinTip}" Margin="0,0,8,0" />
-                                <Button x:Name="EditButton" Style="{StaticResource IconButton}" Tag="&#xE70F;" Content="编辑" Click="EditClick" Margin="0,0,8,0" />
+                                <Button x:Name="EditButton" Style="{StaticResource IconButton}" Tag="&#xE70F;" Content="编辑" Click="EditClick"
+                                        ToolTip="编辑（Ctrl+E）" Margin="0,0,8,0" />
                                 <Button x:Name="DeleteButton" Style="{StaticResource IconButton}" Tag="&#xE74D;" Content="删除" Click="DeleteClick" />
                             </StackPanel>
                         </Grid>
@@ -280,7 +281,7 @@
                                             <TextBlock x:Name="RevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                                         </Button>
                                         <Button x:Name="CopyKeyButton" Style="{StaticResource AccentIconButton}" Tag="&#xE8C8;"
-                                                Content="复制" Click="CopyKeyClick" />
+                                                Content="复制" Click="CopyKeyClick" ToolTip="复制 Key（Ctrl+Shift+C）" />
                                     </StackPanel>
                                 </Grid>
                             </StackPanel>

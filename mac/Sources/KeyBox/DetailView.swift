@@ -132,8 +132,10 @@ struct DetailView: View {
             Button { model.togglePin(entry) } label: {
                 Label(entry.pinLabel, systemImage: entry.pinSymbol)
             }
+            .modifier(PinAction(pinned: entry.pinned))
             .help(entry.pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面")
             Button { model.beginEdit(entry) } label: { Label("编辑", systemImage: "pencil") }
+                .help("编辑（⌘E）")
             Button { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
         }
         .padding(.bottom, 8)
@@ -201,7 +203,7 @@ struct EditView: View {
                             .privacySensitive()
                             .onPasteCommand(of: [UTType.plainText]) { _ in model.pasteKey() }
                         Button { model.pasteKey() } label: { Label("粘贴识别", systemImage: "doc.on.clipboard") }
-                            .help("读取剪贴板里的一个 Key。多项内容请使用「粘贴导入」。")
+                            .help("读取剪贴板里的一个 Key。多项内容请使用「智能粘贴」。")
                     }
                 }
                 if let hint = model.keyGuessHint {
@@ -244,5 +246,19 @@ struct EditView: View {
             .frame(maxWidth: .infinity)
         }
         .onAppear { focus = model.editingID == nil ? .key : .name }
+    }
+}
+
+private struct PinAction: ViewModifier {
+    let pinned: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if pinned {
+            content
+                .modifier(VaultAction())
+                .tint(.accentColor)
+        } else {
+            content
+        }
     }
 }

@@ -21,7 +21,7 @@ public enum KeyPaste {
             switch self {
             case .tooLarge: return "一次最多粘贴 256 KiB、500 项，请分批导入。"
             case .unsupported: return "未识别为单个 Key 或字面量赋值，请检查内容。"
-            case .multiple: return "检测到多条内容，请用「粘贴导入」逐项预览。"
+            case .multiple: return "检测到多条内容，请用「智能粘贴」逐项预览。"
             }
         }
     }

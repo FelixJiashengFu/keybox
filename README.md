@@ -42,10 +42,10 @@ TAVILY_API_KEY=demo-tavily
 
 | 操作 | Windows | macOS |
 | --- | --- | --- |
-| 新增 / 保存 / 取消 | Ctrl+N / Ctrl+S / Esc | ⌘N / ⌘S / Esc |
-| 智能粘贴 | Ctrl+Shift+V | ⇧⌘V |
-| 复制 | 搜索框按 Enter 或双击 | 搜索框按 Return、双击或 ⇧⌘C |
-| 立即锁定 | Ctrl+L | ⌘L |
+| 新增 / 编辑 / 保存 / 取消 | Ctrl+N / Ctrl+E / Ctrl+S / Esc | ⌘N / ⌘E / ⌘S / Esc |
+| 智能粘贴 / 从环境变量导入 | Ctrl+Shift+V / Ctrl+Shift+I | ⇧⌘V / ⇧⌘I |
+| 复制 | 搜索框按 Enter、双击或 Ctrl+Shift+C | 搜索框按 Return、双击或 ⇧⌘C |
+| 设置 / 立即锁定 | Ctrl+, / Ctrl+L | ⌘, / ⌘L |
 | 写入持久变量 | Windows 用户环境变量 | `~/.zshrc` |
 | 免密解锁（可选） | Windows DPAPI | Touch ID 或 Mac 登录密码、钥匙串 |
 | 数据目录 | `%APPDATA%\KeyBox` | `~/Library/Application Support/KeyBox` |

@@ -19,7 +19,7 @@ struct ImportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(summary == nil ? "从环境变量导入" : "粘贴导入").font(.title2).fontWeight(.semibold)
+            Text(summary == nil ? "从环境变量导入" : "智能粘贴").font(.title2).fontWeight(.semibold)
             // verbatim: a literal with two ~ would be read as Markdown strikethrough
             Text(verbatim: summary ?? "从 ~/.zshrc、~/.zprofile 等配置文件和当前环境中识别密钥变量。请勾选要导入的项目，原文件不会改动。")
                 .foregroundStyle(.secondary)

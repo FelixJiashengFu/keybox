@@ -280,8 +280,13 @@ public partial class MainWindow : Window
     {
         if (vault is null) return;
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
+        bool ctrlShift = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
         if (ctrl && e.Key == Key.L) Lock();
-        else if (Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.V && draft is null) PasteClick(this, e);
+        else if (ctrlShift && e.Key == Key.V && draft is null) PasteClick(this, e);
+        else if (ctrlShift && e.Key == Key.C && draft is null && Current is { } copyTarget) CopyKey(copyTarget);
+        else if (ctrl && e.Key == Key.E && draft is null && Current is { } editTarget) BeginEdit(editTarget);
+        else if (ctrlShift && e.Key == Key.I && draft is null) ImportClick(this, e);
+        else if (ctrl && e.Key == Key.OemComma && draft is null) SettingsClick(this, e);
         else if (ctrl && e.Key == Key.F && draft is null) { SearchBox.Focus(); SearchBox.SelectAll(); }
         else if (ctrl && e.Key == Key.N && draft is null) BeginEdit(null);
         else if (ctrl && e.Key == Key.S && draft is not null) SaveEditClick(this, e);
@@ -388,6 +393,7 @@ public partial class MainWindow : Window
         EmptyText.Text = none
             ? "按 Ctrl+Shift+V 粘贴 Key 或整段配置。先预览，再保存到本机加密库。"
             : "在左边选一个，或者换个搜索词。";
+        EmptyPasteButton.Visibility = Shown(none);
     }
 
     void ShowDetail(ApiEntry entry)
@@ -397,6 +403,8 @@ public partial class MainWindow : Window
         revealTimer.Stop();
         DetailView.DataContext = entry;
         UpdateKeyText();
+        DetailProviderText.Visibility = Shown(!string.IsNullOrWhiteSpace(entry.Provider)
+            && !string.Equals(entry.Provider.Trim(), entry.DisplayName, StringComparison.Ordinal));
         BaseUrlCard.Visibility = Shown(entry.BaseUrl.Length > 0);
         EnvCard.Visibility = Shown(entry.EnvVar.Length > 0);
         ConsoleCard.Visibility = Shown(IsWebUrl(entry.ConsoleUrl));
