@@ -42,7 +42,7 @@ struct SettingsView: View {
                 if let settingsError {
                     Text(settingsError)
                         .font(.caption)
-                        .foregroundColor(.red)
+                        .foregroundStyle(.red)
                 }
                 Text("复制的 Key 会标记为临时、隐藏内容，部分剪贴板工具仍可能记录。锁屏、睡眠或切换用户时会自动锁定。")
                     .font(.caption).foregroundStyle(.secondary)
@@ -147,16 +147,5 @@ struct SettingsView: View {
     private var about: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         return "密钥匣 KeyBox \(version)\n加密：AES-256-GCM，密钥由主密码经 PBKDF2-HMAC-SHA256（\(Vault.defaultIterations) 次迭代）派生。\n密钥库保存在本机。点击测试时会向目标地址发送 Key。请核对地址和服务商。"
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func onChangeCompat<V: Equatable>(of value: V, perform action: @escaping (V) -> Void) -> some View {
-        if #available(macOS 14, *) {
-            onChange(of: value) { _, newValue in action(newValue) }
-        } else {
-            onChange(of: value, perform: action)
-        }
     }
 }

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -26,7 +27,31 @@ public partial class MainWindow : Window
     readonly AppSettings settings;
     Vault? vault;
 
-    readonly ObservableCollection<ApiEntry> entries = [];
+    sealed class EntryCollection : ObservableCollection<ApiEntry>
+    {
+        public void ReplaceAll(IEnumerable<ApiEntry> items)
+        {
+            CheckReentrancy();
+            Items.Clear();
+            foreach (var item in items) Items.Add(item);
+            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+
+        public void AddRange(IEnumerable<ApiEntry> items)
+        {
+            CheckReentrancy();
+            bool any = false;
+            foreach (var item in items) { Items.Add(item); any = true; }
+            if (!any) return;
+            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
+    }
+
+    readonly EntryCollection entries = [];
     readonly ListCollectionView view;
     readonly ContextMenu entryMenu;
     readonly MenuItem pinMenuItem;
@@ -391,6 +416,11 @@ public partial class MainWindow : Window
         var generation = lockGeneration;
         try
         {
+            if (!closingTask.IsCompleted)
+            {
+                await closingTask;
+                if (generation != lockGeneration || vault is not null) return;
+            }
             var opened = await Task.Run(() => Vault.RestoreFromBackup(paths.Vault, password));
             if (generation != lockGeneration) { opened.Close(); ShowLockScreen(); return; }
             failedAttempts = 0;
@@ -477,11 +507,7 @@ public partial class MainWindow : Window
         HideRecoveryPanel();
         ClearLockInputs();
         SearchBox.Text = "";
-        using (view.DeferRefresh())
-        {
-            entries.Clear();
-            foreach (var entry in opened.Data.Entries) entries.Add(entry);
-        }
+        entries.ReplaceAll(opened.Data.Entries);
         LockView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = Visibility.Visible;
         lastActivity = DateTime.Now;
@@ -1429,8 +1455,7 @@ public partial class MainWindow : Window
         try
         {
             if (!await TryPersistAsync(currentVault, next, generation)) return;
-            using (view.DeferRefresh())
-                foreach (var entry in added) entries.Add(entry);
+            entries.AddRange(added);
             UpdateListStatus();
             Select(added[0]);
             ShowToast($"已导入 {added.Count} 个 Key");

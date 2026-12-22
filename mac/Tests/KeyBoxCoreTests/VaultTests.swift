@@ -298,7 +298,7 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(try posixPermissions(of: nestedVault), 0o600)
         XCTAssertEqual(try posixPermissions(of: nestedBackup), 0o600)
 
-        try v.changePassword("a brand new secret")
+        try v.rekey(Vault.prepareKey("a brand new secret"))
         XCTAssertEqual(try posixPermissions(of: nestedVault), 0o600)
         XCTAssertEqual(try posixPermissions(of: nestedBackup), 0o600)
 

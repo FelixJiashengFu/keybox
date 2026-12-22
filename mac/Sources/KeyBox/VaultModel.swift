@@ -207,7 +207,7 @@ final class VaultModel: ObservableObject {
             showToast("已从自动备份恢复密钥库")
         } catch VaultError.wrongPassword {
             failedAttempts += 1
-            try? await Task.sleep(nanoseconds: UInt64(min(failedAttempts, 6)) * 300_000_000) // slow down guessing
+            try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
             busy = false
             lockError = "主密码不对，再试一次。"
         } catch {
@@ -292,8 +292,6 @@ final class VaultModel: ObservableObject {
             if !stashDirtyDraft { draftStash.clear() }
             return
         }
-        cancelTest()
-        SecureClipboard.clearIfOurs()
         if stashDirtyDraft, hasUnsavedDraft, let draft, let editBaseline {
             draftStash.stash(vault: v, editingID: editingID, draft: draft, baseline: editBaseline)
         } else {

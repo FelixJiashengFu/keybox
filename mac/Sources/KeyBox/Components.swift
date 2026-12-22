@@ -172,6 +172,17 @@ struct ToastView: View {
     }
 }
 
+extension View {
+    @ViewBuilder
+    func onChangeCompat<V: Equatable>(of value: V, perform action: @escaping (V) -> Void) -> some View {
+        if #available(macOS 14, *) {
+            onChange(of: value) { _, newValue in action(newValue) }
+        } else {
+            onChange(of: value, perform: action)
+        }
+    }
+}
+
 struct ClipboardBannerState: Equatable {
     let label: String
     var remainingSeconds: Int
@@ -184,7 +195,7 @@ struct ClipboardBannerView: View {
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "doc.on.clipboard")
-                .foregroundColor(.accentColor)
+                .foregroundStyle(Color.accentColor)
             Text("剪贴板中的\(banner.label)将在 \(banner.remainingSeconds) 秒后自动清除")
                 .font(.callout)
                 .monospacedDigit()

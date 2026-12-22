@@ -235,10 +235,12 @@ static partial class Program
             // Fill the list beyond the pane height so the custom scrollbar shows up in the screenshot.
             for (int i = 1; i <= 9; i++)
             {
+                WaitFor(() => Find(w, "AddButton", 200) is { Current.IsEnabled: true } btn ? btn : null, 5000);
                 Invoke(w, "AddButton");
                 Set(w, "KeyInput", $"sk-proj-scrollfill{i:00}-0123456789abcdef");
                 Set(w, "NameInput", $"滚动测试 {i:00}");
                 Invoke(w, "SaveButton");
+                WaitText(w, "CountText", t => t == $"{total + i} 个", 5000);
             }
             Check("long list fills up", WaitText(w, "CountText", t => t == $"{total + 9} 个"));
             ScrollTo(w, "EntryList", 55);

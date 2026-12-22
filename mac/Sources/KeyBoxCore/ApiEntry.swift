@@ -120,8 +120,8 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
             && baseUrl.trimmed == other.baseUrl.trimmed
             && envVar.trimmed == other.envVar.trimmed
             && consoleUrl.trimmed == other.consoleUrl.trimmed
-            && notes.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
-                == other.notes.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+            && notes.replacing(#/\s+$/#, with: "")
+                == other.notes.replacing(#/\s+$/#, with: "")
     }
 
     public func matches(_ query: String) -> Bool {

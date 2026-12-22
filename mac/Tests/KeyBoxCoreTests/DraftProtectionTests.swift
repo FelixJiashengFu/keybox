@@ -103,7 +103,7 @@ final class DraftProtectionTests: XCTestCase {
         let reopenedAgain = try Vault.open(at: urlA, password: passwordA)
         let newDraft = ApiEntry(name: "新建条目", key: "sk-new-secret-123456")
         stash.stash(vault: reopenedAgain, editingID: nil, draft: newDraft, baseline: ApiEntry())
-        try reopenedAgain.changePassword("stash-password-rotated")
+        try reopenedAgain.rekey(Vault.prepareKey("stash-password-rotated"))
         XCTAssertNil(stash.restore(using: reopenedAgain))
         XCTAssertFalse(stash.hasDraft)
 

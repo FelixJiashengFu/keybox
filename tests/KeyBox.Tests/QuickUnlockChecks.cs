@@ -46,7 +46,8 @@ static class QuickUnlockChecks
 
         // Verify stale device key after password change fails cleanly off-thread and removes device.key.
         var rekeyed = Vault.Open(paths.Vault, "quick-unlock-pass");
-        rekeyed.ChangePassword("quick-unlock-pass-2");
+        using (var pendingKey = Vault.PrepareKey("quick-unlock-pass-2"))
+            rekeyed.Rekey(pendingKey);
         rekeyed.Close();
         var afterRekey = await Task.Run(() => DeviceUnlock.TryOpen(paths));
         check("stale device key returns null off-thread and disables quick unlock",

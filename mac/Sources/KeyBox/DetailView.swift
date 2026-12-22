@@ -298,7 +298,7 @@ struct EditView: View {
                         .padding(4)
                         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
                         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
-                        .onChange(of: draft.notes) { _ in model.editError = nil }
+                        .onChangeCompat(of: draft.notes) { _ in model.editError = nil }
                 }
             }
             .padding(.horizontal, 28)

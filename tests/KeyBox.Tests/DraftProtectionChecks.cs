@@ -88,7 +88,8 @@ static class DraftProtectionChecks
         // Rekeying (changing password / salt) invalidates any previously stashed draft.
         reopenedA = Vault.Open(vaultPathA, passwordA);
         stash.Stash(reopenedA, null, emptyNew, new ApiEntry());
-        reopenedA.ChangePassword("stash-password-rotated");
+        using (var pending = Vault.PrepareKey("stash-password-rotated"))
+            reopenedA.Rekey(pending);
         check("rekeyed vault rejects stashed draft and clears stash", stash.TryRestore(reopenedA) is null && !stash.HasDraft);
 
         // Explicit clear (e.g. app quit) discards stashed draft.
