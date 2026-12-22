@@ -45,7 +45,7 @@ public static class KeyTester
         var url = (e.BaseUrl.Length > 0 ? e.BaseUrl : preset?.BaseUrl ?? "").TrimEnd('/');
         if (kind == TestKind.None || url.Length == 0)
             return "此服务商没有内置测试，或缺少 Base URL。";
-        if (e.Key.Length is 0 or > 16384 || e.Key.Any(c => c is < '!' or > '~'))
+        if (!Snippets.IsKey(e.Key))
             return "测试只接受单行、无空格的 ASCII Key（最多 16 KiB）。";
 
         // Keep a single, unambiguous ASCII authority. No user info, queries, percent escapes,

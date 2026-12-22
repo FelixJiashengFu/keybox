@@ -41,15 +41,20 @@ public enum EnvScanner {
         Snippets.isValidName(name) && looksLikeSecret(name)
     }
 
+    static func stripExportPrefix(_ raw: String) -> Substring {
+        var line = Substring(raw).drop { $0 == " " || $0 == "\t" }
+        if line.hasPrefix("export ") || line.hasPrefix("export\t") {
+            line = line.dropFirst(7).drop { $0 == " " || $0 == "\t" }
+        }
+        return line
+    }
+
     /// `export NAME=value` / `NAME=value` lines with literal values. Values that need the shell to
     /// expand them ($VAR, $(…), `…`) are skipped.
     public static func parseAssignments(_ text: String) -> [(name: String, value: String)] {
         var found: [(name: String, value: String)] = []
         for raw in text.components(separatedBy: .newlines) {
-            var line = Substring(raw).drop { $0 == " " || $0 == "\t" }
-            if line.hasPrefix("export ") || line.hasPrefix("export\t") {
-                line = line.dropFirst(7).drop { $0 == " " || $0 == "\t" }
-            }
+            let line = stripExportPrefix(raw)
             guard let eq = line.firstIndex(of: "=") else { continue }
             let name = String(line[..<eq])
             guard Snippets.isValidName(name), let value = shellWord(line[line.index(after: eq)...]) else { continue }
@@ -112,11 +117,11 @@ public enum EnvScanner {
         }
         raw += environment.map { (name: $0.key, value: $0.value, source: "当前环境") }
 
-        let storedKeys = Set(stored.map { $0.key.trimmingCharacters(in: .whitespacesAndNewlines) })
+        let storedKeys = Set(stored.map { $0.key.trimmed })
         var seen = Set<String>()
         var result: [EnvCandidate] = []
         for r in raw {
-            let value = r.value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = r.value.trimmed
             guard value.count >= 8, isSecretName(r.name), Snippets.isKey(value), seen.insert(value).inserted else { continue }
             result.append(EnvCandidate(name: r.name, value: value, source: r.source, storedKeys: storedKeys))
         }
@@ -190,8 +195,6 @@ public enum ShellProfile {
     }
 
     static func isAssignment(_ line: String, of name: String) -> Bool {
-        var s = Substring(line).drop { $0 == " " || $0 == "\t" }
-        if s.hasPrefix("export ") || s.hasPrefix("export\t") { s = s.dropFirst(7).drop { $0 == " " || $0 == "\t" } }
-        return s.hasPrefix(name + "=")
+        EnvScanner.stripExportPrefix(line).hasPrefix(name + "=")
     }
 }
