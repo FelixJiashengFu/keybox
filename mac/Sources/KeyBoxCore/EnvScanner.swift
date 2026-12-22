@@ -29,11 +29,10 @@ public struct EnvCandidate: Identifiable, Hashable {
 public enum EnvScanner {
     public static let shellFiles = [".zshenv", ".zprofile", ".zshrc", ".bash_profile", ".bashrc", ".profile"]
 
-    static let secretName = try! NSRegularExpression(
-        pattern: "(?:^|_)(?:API_?KEY|ACCESS_?KEY|KEY|TOKEN|SECRET|PAT|API_?TOKEN|AUTH_?TOKEN)(?:_[0-9]+)?$", options: [.caseInsensitive])
+    static let secretName = #/(?:^|_)(?:API_?KEY|ACCESS_?KEY|KEY|TOKEN|SECRET|PAT|API_?TOKEN|AUTH_?TOKEN)(?:_[0-9]+)?$/#.ignoresCase()
 
     public static func looksLikeSecret(_ name: String) -> Bool {
-        secretName.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
+        name.contains(secretName)
             || Providers.all.contains { !$0.envVar.isEmpty && $0.envVar.caseInsensitiveCompare(name) == .orderedSame }
     }
 

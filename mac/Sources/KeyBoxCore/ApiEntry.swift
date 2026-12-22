@@ -94,7 +94,7 @@ public struct ApiEntry: Codable, Identifiable, Hashable {
         baseUrl = other.baseUrl.trimmed
         envVar = other.envVar.trimmed
         consoleUrl = other.consoleUrl.trimmed
-        notes = other.notes.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)
+        notes = other.notes.replacing(#/\s+$/#, with: "")
     }
 
     public func matches(_ query: String) -> Bool {
