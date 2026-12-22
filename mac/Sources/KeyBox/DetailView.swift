@@ -21,6 +21,11 @@ struct DetailView: View {
                             .font(.system(size: 14, design: .monospaced))
                             .privacySensitive()
                             .frame(maxWidth: .infinity, alignment: .leading)
+                        if model.revealed && model.revealSecondsRemaining > 0 {
+                            Text("\(model.revealSecondsRemaining) 秒")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
                         Button { model.toggleReveal() } label: {
                             Image(systemName: model.revealed ? "eye.slash" : "eye")
                         }
@@ -79,7 +84,10 @@ struct DetailView: View {
                             }
                         } label: { Label("测试这个 Key", systemImage: "bolt") }
                             .disabled(!testEligibility.canTest || model.testing)
-                        if model.testing { ProgressView().controlSize(.small) }
+                        if model.testing {
+                            ProgressView().controlSize(.small)
+                            Button("取消") { model.cancelTest() }
+                        }
                         testText(testEligibility)
                     }
                     if testEligibility.canTest {
@@ -237,12 +245,23 @@ struct EditView: View {
 
                 Field("API Key（必填）") {
                     HStack {
-                        SecureField("Key、变量赋值或请求头", text: field(\.key, .key))
-                            .font(monoFont)
-                            .textFieldStyle(.roundedBorder)
-                            .focused($focus, equals: .key)
-                            .privacySensitive()
-                            .onPasteCommand(of: [UTType.plainText]) { _ in model.pasteKey() }
+                        Group {
+                            if model.editKeyRevealed {
+                                TextField("Key、变量赋值或请求头", text: field(\.key, .key))
+                            } else {
+                                SecureField("Key、变量赋值或请求头", text: field(\.key, .key))
+                            }
+                        }
+                        .font(monoFont)
+                        .textFieldStyle(.roundedBorder)
+                        .focused($focus, equals: .key)
+                        .privacySensitive()
+                        .onPasteCommand(of: [UTType.plainText]) { _ in model.pasteKey() }
+                        Button { model.editKeyRevealed.toggle() } label: {
+                            Image(systemName: model.editKeyRevealed ? "eye.slash" : "eye")
+                        }
+                        .help(model.editKeyRevealed ? "隐藏" : "显示")
+                        .accessibilityLabel(model.editKeyRevealed ? "隐藏 API Key" : "显示 API Key")
                         Button { model.pasteKey() } label: { Label("粘贴识别", systemImage: "doc.on.clipboard") }
                             .help("读取剪贴板里的一个 Key。多项内容请使用「智能粘贴」。")
                     }

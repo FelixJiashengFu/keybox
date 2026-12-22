@@ -12,8 +12,8 @@ struct RootView: View {
         }
         .frame(minWidth: 820, minHeight: 540)
         .overlay(alignment: .bottom) {
-            if let text = model.toast {
-                ToastView(text: text)
+            if let toast = model.toast {
+                ToastView(toast: toast)
                     .padding(.bottom, 22)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -168,9 +168,17 @@ struct LockView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("主密码").font(.caption).foregroundStyle(.secondary)
-                SecureField("", text: $password)
+                HStack(spacing: 6) {
+                    Group {
+                        if model.lockPasswordRevealed {
+                            TextField("", text: $password)
+                        } else {
+                            SecureField("", text: $password)
+                        }
+                    }
                     .textFieldStyle(.roundedBorder)
                     .controlSize(.large)
+                    .privacySensitive()
                     .focused($focused, equals: .password)
                     .onSubmit {
                         if creating && confirm.isEmpty {
@@ -179,13 +187,53 @@ struct LockView: View {
                             submit()
                         }
                     }
+                    Button { model.lockPasswordRevealed.toggle() } label: {
+                        Image(systemName: model.lockPasswordRevealed ? "eye.slash" : "eye")
+                    }
+                    .controlSize(.large)
+                    .help(model.lockPasswordRevealed ? "隐藏" : "显示")
+                    .accessibilityLabel(model.lockPasswordRevealed ? "隐藏主密码" : "显示主密码")
+                }
                 if creating {
                     Text("再输入一次").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
-                    SecureField("", text: $confirm)
+                    HStack(spacing: 6) {
+                        Group {
+                            if model.lockConfirmRevealed {
+                                TextField("", text: $confirm)
+                            } else {
+                                SecureField("", text: $confirm)
+                            }
+                        }
                         .textFieldStyle(.roundedBorder)
                         .controlSize(.large)
+                        .privacySensitive()
                         .focused($focused, equals: .confirm)
                         .onSubmit(submit)
+                        Button { model.lockConfirmRevealed.toggle() } label: {
+                            Image(systemName: model.lockConfirmRevealed ? "eye.slash" : "eye")
+                        }
+                        .controlSize(.large)
+                        .help(model.lockConfirmRevealed ? "隐藏" : "显示")
+                        .accessibilityLabel(model.lockConfirmRevealed ? "隐藏确认主密码" : "显示确认主密码")
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Label(
+                            password.count >= 8
+                                ? "已满足至少 8 位（\(password.count) 位）"
+                                : (password.isEmpty ? "至少 8 位字符" : "至少 8 位字符（还差 \(8 - password.count) 位）"),
+                            systemImage: password.count >= 8 ? "checkmark.circle.fill" : "circle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(password.count >= 8 ? .green : Color.secondary)
+
+                        Label(
+                            confirm.isEmpty ? "两次输入一致" : (password == confirm ? "两次输入一致" : "两次输入不一致"),
+                            systemImage: confirm.isEmpty ? "circle" : (password == confirm ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        )
+                        .font(.caption)
+                        .foregroundStyle(confirm.isEmpty ? Color.secondary : (password == confirm ? .green : .red))
+                    }
+                    .padding(.top, 4)
                 }
                 if !creating, let recovery = model.lockRecovery {
                     VStack(alignment: .leading, spacing: 10) {
@@ -289,12 +337,18 @@ struct LockView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(VaultBackdrop())
         .onAppear {
+            model.lockPasswordRevealed = false
+            model.lockConfirmRevealed = false
             focused = .password
             // Offer Touch ID right away when the app opens (not again after a manual lock).
             if model.quickUnlockReady && !model.autoQuickUnlockTried {
                 model.autoQuickUnlockTried = true
                 Task { await model.quickUnlock() }
             }
+        }
+        .onDisappear {
+            model.lockPasswordRevealed = false
+            model.lockConfirmRevealed = false
         }
     }
 
@@ -328,15 +382,25 @@ struct MainView: View {
             SidebarView()
                 .navigationSplitViewColumnWidth(min: 240, ideal: 290, max: 380)
         } detail: {
-            if model.draft != nil {
-                // Not Binding($model.draft): that binding force-unwraps, and the edit view still reads it
-                // once more in the update that sets draft to nil (Save / Cancel), which crashed.
-                EditView(draft: Binding(get: { model.draft ?? ApiEntry() },
-                                        set: { if model.draft != nil { model.draft = $0 } }))
-            } else if let entry = model.selected {
-                DetailView(entry: entry).id(entry.id)
-            } else {
-                EmptyStateView()
+            Group {
+                if model.draft != nil {
+                    // Not Binding($model.draft): that binding force-unwraps, and the edit view still reads it
+                    // once more in the update that sets draft to nil (Save / Cancel), which crashed.
+                    EditView(draft: Binding(get: { model.draft ?? ApiEntry() },
+                                            set: { if model.draft != nil { model.draft = $0 } }))
+                } else if let entry = model.selected {
+                    DetailView(entry: entry).id(entry.id)
+                } else {
+                    EmptyStateView()
+                }
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if let banner = model.clipboardBanner {
+                    ClipboardBannerView(banner: banner) { model.clearClipboardNow() }
+                        .padding(.horizontal, 28)
+                        .padding(.top, 12)
+                        .padding(.bottom, 4)
+                }
             }
         }
         .searchable(text: $model.search, placement: .sidebar, prompt: "搜索名称、服务商、变量名")
