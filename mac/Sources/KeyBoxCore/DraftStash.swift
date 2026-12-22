@@ -56,8 +56,8 @@ public final class DraftStash {
         vaultPath = normalizedPath
         salt = vaultSalt
         nonce = iv
-        ciphertext = sealed.ciphertext
-        tag = sealed.tag
+        ciphertext = Data(sealed.ciphertext)
+        tag = Data(sealed.tag)
     }
 
     /// Attempts to decrypt and consume the stashed draft using the newly unlocked vault.
@@ -131,7 +131,7 @@ public final class DraftStash {
 
     private static func zero(_ data: inout Data?) {
         if var bytes = data {
-            bytes.resetBytes(in: 0..<bytes.count)
+            bytes.resetBytes(in: bytes.startIndex..<bytes.endIndex)
         }
         data = nil
     }

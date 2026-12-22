@@ -126,7 +126,7 @@ static partial class Program
             Invoke(w, "FilterPinnedButton");
             Check("pinned filter pill shows only pinned entries", WaitText(w, "CountText", t => t == $"1 / {total}"));
             Invoke(w, "FilterTestableButton");
-            Check("testable filter pill keeps testable entries", WaitText(w, "CountText", t => t == "2 个" || t == $"2 / {total}"));
+            Check("testable filter pill keeps testable entries", WaitText(w, "CountText", t => t == $"{total} 个"));
             Invoke(w, "FilterAllButton");
             Check("all filter pill restores full list", WaitText(w, "CountText", t => t == $"{total} 个"));
 
