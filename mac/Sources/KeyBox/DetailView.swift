@@ -147,9 +147,15 @@ struct DetailView: View {
         }
     }
 
-    private var meta: String {
+    private static let metaDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm"
+        f.timeZone = .autoupdatingCurrent
+        return f
+    }()
+
+    private var meta: String {
+        let f = Self.metaDateFormatter
         let copied = entry.lastCopied.map { f.string(from: $0) } ?? "从未"
         return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))　·　上次复制 \(copied)"
     }
