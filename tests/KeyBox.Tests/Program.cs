@@ -131,6 +131,33 @@ try
     var imported = EnvScanner.ToEntry(found.Single(c => c.Name == "DEEPSEEK_API_KEY"));
     Check("import fills preset fields", imported.Provider == "DeepSeek" && imported.BaseUrl == "https://api.deepseek.com" && imported.EnvVar == "DEEPSEEK_API_KEY");
 
+    Console.WriteLine("Import triage");
+    var triageRows = new[]
+    {
+        new KeyBox.ImportWindow.Row(new EnvCandidate("OPENAI_API_KEY", "sk-proj-1234567890", Providers.GuessFromEnvVar("OPENAI_API_KEY"), false, Conflict: false, Pasted: true)),
+        new KeyBox.ImportWindow.Row(new EnvCandidate("INTERNAL_TOKEN", "gw_live_1234567890", null, false, Conflict: false, Pasted: true)),
+        new KeyBox.ImportWindow.Row(new EnvCandidate("OPENAI_PROXY_KEY", "sk-ant-1234567890", null, false, Conflict: true, Pasted: false)),
+        new KeyBox.ImportWindow.Row(new EnvCandidate("DEEPSEEK_API_KEY", "sk-stored-12345678", Providers.GuessFromEnvVar("DEEPSEEK_API_KEY"), true, Conflict: false, Pasted: false)),
+    };
+    Check("default selection checks only recognized non-conflicted importable rows",
+        triageRows[0].IsChecked && !triageRows[1].IsChecked && !triageRows[2].IsChecked && !triageRows[3].IsChecked);
+    Check("conflict flag and source labels match paste vs env",
+        !triageRows[0].IsConflict && triageRows[0].Note.StartsWith("来自 剪贴板 · ")
+        && triageRows[2].IsConflict && triageRows[2].Note.StartsWith("来自 用户环境变量 · ")
+        && !triageRows[3].IsConflict && triageRows[3].Note.StartsWith("来自 用户环境变量 · "));
+    int notifyCount = 0;
+    triageRows[1].PropertyChanged += (_, e) => { if (e.PropertyName == nameof(KeyBox.ImportWindow.Row.IsChecked)) notifyCount++; };
+    KeyBox.ImportWindow.SelectAll(triageRows);
+    Check("select all checks every importable row and skips already-stored",
+        triageRows[0].IsChecked && triageRows[1].IsChecked && triageRows[2].IsChecked && !triageRows[3].IsChecked && notifyCount == 1);
+    triageRows[3].IsChecked = true;
+    Check("already-stored row cannot be checked", !triageRows[3].IsChecked);
+    KeyBox.ImportWindow.DeselectAll(triageRows);
+    Check("deselect all unchecks every row", triageRows.All(r => !r.IsChecked) && notifyCount == 2);
+    KeyBox.ImportWindow.SelectRecognizedOnly(triageRows);
+    Check("select recognized only restores safe defaults",
+        triageRows[0].IsChecked && !triageRows[1].IsChecked && !triageRows[2].IsChecked && !triageRows[3].IsChecked);
+
     Console.WriteLine("Snippets and masking");
     Check("PowerShell quoting", Snippets.PowerShell("K", "a'b") == "$env:K = 'a''b'");
     Check("Bash quoting", Snippets.Bash("K", "a'b") == "export K='a'\\''b'");

@@ -4,8 +4,18 @@
         Title="从环境变量导入" Width="640" Height="540" MinWidth="480" MinHeight="360"
         Background="{DynamicResource Stage}" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
         Icon="pack://application:,,,/Assets/KeyBox.ico">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+        <Style x:Key="TriagePillButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
+            <Setter Property="Padding" Value="12,4" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+        </Style>
+    </Window.Resources>
     <Grid Margin="24,18,24,20">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
@@ -13,21 +23,73 @@
 
         <StackPanel>
             <TextBlock x:Name="Heading" Text="从环境变量导入" FontSize="22" FontWeight="SemiBold" />
-            <TextBlock x:Name="Summary" Style="{StaticResource Secondary}" Margin="0,6,0,14"
+            <TextBlock x:Name="Summary" Style="{StaticResource Secondary}" Margin="0,6,0,12"
                        Text="下面是 Windows 用户环境变量里看起来像 Key 的条目（变量名里有 KEY、TOKEN、SECRET 等）。勾选要收进密钥匣的；环境变量本身不会被改动。" />
         </StackPanel>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+        <DockPanel x:Name="TriageBar" Grid.Row="1" LastChildFill="False" Margin="0,0,0,12">
+            <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                <Button x:Name="SelectAllButton" Style="{StaticResource TriagePillButton}" Content="全选" Click="SelectAllClick" />
+                <Button x:Name="DeselectAllButton" Style="{StaticResource TriagePillButton}" Content="取消全选" Click="DeselectAllClick" />
+                <Button x:Name="SelectRecognizedButton" Style="{StaticResource TriagePillButton}" Content="仅选新识别" Margin="0" Click="SelectRecognizedClick" />
+            </StackPanel>
+            <TextBlock x:Name="SelectionSummary" DockPanel.Dock="Right" VerticalAlignment="Center" FontSize="12"
+                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+        </DockPanel>
+
+        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
             <ItemsControl x:Name="Rows">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <Border Style="{StaticResource Card}" Padding="14,10" Margin="0,0,0,8">
-                            <CheckBox IsChecked="{Binding IsChecked}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch">
+                        <Border Padding="14,10" Margin="0,0,0,8">
+                            <Border.Style>
+                                <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsConflict}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource WarningCardBackground}" />
+                                            <Setter Property="BorderBrush" Value="{DynamicResource WarningBorder}" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding CanImport}" Value="False">
+                                            <Setter Property="Opacity" Value="0.6" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch">
                                 <StackPanel Margin="4,0,0,0">
-                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding Masked}" FontFamily="{StaticResource MonoFont}" FontSize="12"
-                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
-                                    <TextBlock Text="{Binding Note}" Style="{StaticResource Note}" Margin="0,2,0,0" />
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Margin="0,0,12,0" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Masked}" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                    </Grid>
+                                    <Grid Margin="0,4,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <Border Visibility="{Binding IsConflict, Converter={StaticResource BoolToVis}}"
+                                                Background="{DynamicResource WarningBadgeBackground}"
+                                                BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1"
+                                                CornerRadius="9" Padding="7,1" Margin="0,0,6,0" VerticalAlignment="Top">
+                                            <TextBlock Text="前缀冲突" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource WarningForeground}" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="{Binding Note}" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsConflict}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource WarningForeground}" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </Grid>
                                 </StackPanel>
                             </CheckBox>
                         </Border>
@@ -35,13 +97,13 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
-        <TextBlock x:Name="NoneText" Grid.Row="1" Visibility="Collapsed" Style="{StaticResource Secondary}" HorizontalAlignment="Center"
+        <TextBlock x:Name="NoneText" Grid.Row="2" Visibility="Collapsed" Style="{StaticResource Secondary}" HorizontalAlignment="Center"
                    VerticalAlignment="Center" TextAlignment="Center"
                    Text="没找到像 Key 的用户环境变量。&#10;可以回到主界面点「新增」手动粘贴。" />
 
-        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button x:Name="ImportButton" Style="{StaticResource GlassPrimary}" Content="导入所选" Padding="18,6"
-                    Margin="0,0,8,0" Click="ImportClick" />
+        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button x:Name="ImportButton" Style="{StaticResource GlassPrimary}" Content="导入所选（0）" Padding="18,6"
+                    Margin="0,0,8,0" IsDefault="True" Click="ImportClick" />
             <Button Style="{StaticResource GlassButton}" Content="取消" Padding="18,6" IsCancel="True" />
         </StackPanel>
     </Grid>
