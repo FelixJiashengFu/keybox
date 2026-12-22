@@ -32,6 +32,7 @@ public partial class MainWindow : Window
     DraftFill? fill;
     bool settingKey;
     int lockGeneration;
+    bool quickUnlocking;
 
     bool keyRevealed;
     int failedAttempts;
@@ -78,10 +79,10 @@ public partial class MainWindow : Window
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
         revealTimer.Tick += (_, _) => { revealTimer.Stop(); keyRevealed = false; UpdateKeyText(); };
         PreviewKeyDown += OnShortcut;
-        Loaded += (_, _) =>
+        Loaded += async (_, _) =>
         {
             ShowLockScreen();
-            if (!IsCreating && DeviceUnlock.IsEnabled(paths)) QuickUnlock();
+            if (!IsCreating && DeviceUnlock.IsEnabled(paths)) await QuickUnlockAsync();
         };
         Closed += OnClosed;
     }
@@ -165,18 +166,38 @@ public partial class MainWindow : Window
         }
     }
 
-    void QuickUnlockClick(object sender, RoutedEventArgs e) => QuickUnlock();
+    async void QuickUnlockClick(object sender, RoutedEventArgs e) => await QuickUnlockAsync();
 
-    void QuickUnlock()
+    async Task QuickUnlockAsync()
     {
-        var opened = DeviceUnlock.TryOpen(paths);
-        if (opened is null)
+        if (quickUnlocking || !UnlockButton.IsEnabled || vault is not null) return;
+        quickUnlocking = true;
+        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = false;
+        QuickUnlockButton.Content = "正在解锁…";
+        LockError.Visibility = Visibility.Collapsed;
+        var generation = lockGeneration;
+        try
         {
-            QuickUnlockButton.Visibility = Visibility.Collapsed;
-            ShowLockError("本机免密解锁已失效（主密码可能改过），请输入主密码。");
-            return;
+            var opened = await Task.Run(() => DeviceUnlock.TryOpen(paths));
+            if (generation != lockGeneration)
+            {
+                opened?.Close();
+                return;
+            }
+            if (opened is null)
+            {
+                QuickUnlockButton.Visibility = Visibility.Collapsed;
+                ShowLockError("本机免密解锁已失效（主密码可能改过），请输入主密码。");
+                return;
+            }
+            OnUnlocked(opened);
         }
-        OnUnlocked(opened);
+        finally
+        {
+            quickUnlocking = false;
+            UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = true;
+            QuickUnlockButton.Content = "用本机 Windows 账户解锁";
+        }
     }
 
     void OnUnlocked(Vault opened)

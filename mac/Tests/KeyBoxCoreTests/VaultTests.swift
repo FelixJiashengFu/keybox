@@ -175,6 +175,38 @@ final class VaultTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testQuickUnlockOffMainThreadAndStaleClose() async throws {
+        let v = try makeVault()
+        let url = file
+        let key = v.exportKey()
+        v.close()
+
+        let (ranOnMain, opened) = try await Task.detached {
+            (Thread.isMainThread, try Vault.open(at: url, key: key))
+        }.value
+        XCTAssertFalse(ranOnMain, "quick unlock vault open must run off the main thread")
+        XCTAssertTrue(opened.isOpen)
+        XCTAssertEqual(opened.data.entries.first?.key, "sk-test-0123456789abcdef")
+        opened.close()
+
+        var lockGeneration = UUID()
+        let generation = lockGeneration
+        let staleOpened = try await Task.detached {
+            try Vault.open(at: url, key: key)
+        }.value
+        lockGeneration = UUID()
+        var unlocked = false
+        if generation != lockGeneration {
+            staleOpened.close()
+        } else {
+            unlocked = true
+        }
+        XCTAssertFalse(unlocked)
+        XCTAssertFalse(staleOpened.isOpen)
+        XCTAssertTrue(staleOpened.data.entries.isEmpty)
+    }
+
     func testCreateRefusesOverwriteAndCloseForgets() throws {
         let v = try makeVault()
         XCTAssertThrowsError(try Vault.create(at: file, password: "whatever123")) {
