@@ -98,7 +98,7 @@ struct DetailView: View {
             .frame(maxWidth: .infinity)
         }
         .confirmationDialog("删除「\(entry.displayName)」？", isPresented: $confirmDelete) {
-            Button("删除", role: .destructive) { model.delete(entry) }
+            Button("删除", role: .destructive) { Task { await model.delete(entry) } }
         } message: {
             Text("删除后无法恢复。")
         }
@@ -129,14 +129,17 @@ struct DetailView: View {
                 }
             }
             Spacer()
-            Button { model.togglePin(entry) } label: {
+            Button { Task { await model.togglePin(entry) } } label: {
                 Label(entry.pinLabel, systemImage: entry.pinSymbol)
             }
             .modifier(PinAction(pinned: entry.pinned))
+            .disabled(model.saving)
             .help(entry.pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面")
             Button { model.beginEdit(entry) } label: { Label("编辑", systemImage: "pencil") }
+                .disabled(model.saving)
                 .help("编辑（⌘E）")
             Button { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
+                .disabled(model.saving)
         }
         .padding(.bottom, 8)
     }
@@ -185,9 +188,11 @@ struct EditView: View {
                     Spacer()
                     Button("取消") { model.cancelEdit() }
                         .keyboardShortcut(.cancelAction)
-                    Button { model.saveDraft() } label: { Label("保存", systemImage: "checkmark") }
+                        .disabled(model.saving)
+                    Button { Task { await model.saveDraft() } } label: { Label("保存", systemImage: "checkmark") }
                         .modifier(VaultAction())
                         .keyboardShortcut("s")
+                        .disabled(model.saving)
                         .help("保存（⌘S）")
                 }
                 if let error = model.editError {

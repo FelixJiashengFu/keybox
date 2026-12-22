@@ -51,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         SecureClipboard.clearIfOurs()
-        model?.lock()
+        model?.lockAndDrain()
     }
 
     func attach(_ model: VaultModel) {
@@ -88,13 +88,13 @@ struct KeyBoxCommands: Commands {
         CommandGroup(replacing: .newItem) {
             Button("新增 API Key") { model.beginAdd() }
                 .keyboardShortcut("n")
-                .disabled(!model.isUnlocked || model.draft != nil)
+                .disabled(!model.isUnlocked || model.draft != nil || model.saving)
             Button("从环境变量导入…") { model.openImport() }
                 .keyboardShortcut("i", modifiers: [.command, .shift])
-                .disabled(!model.isUnlocked || model.draft != nil)
+                .disabled(!model.isUnlocked || model.draft != nil || model.saving)
             Button("智能粘贴…") { model.openPaste() }
                 .keyboardShortcut("v", modifiers: [.command, .shift])
-                .disabled(!model.isUnlocked || model.draft != nil || model.importRequest != nil)
+                .disabled(!model.isUnlocked || model.draft != nil || model.saving || model.importRequest != nil)
         }
         CommandMenu("密钥") {
             Button("复制 API Key") { if let e = model.selected { model.copyKey(e) } }
@@ -102,7 +102,7 @@ struct KeyBoxCommands: Commands {
                 .disabled(model.selected == nil || model.draft != nil)
             Button("编辑") { if let e = model.selected { model.beginEdit(e) } }
                 .keyboardShortcut("e")
-                .disabled(model.selected == nil || model.draft != nil)
+                .disabled(model.selected == nil || model.draft != nil || model.saving)
             Divider()
             Button("立即锁定") { model.lock() }
                 .keyboardShortcut("l")

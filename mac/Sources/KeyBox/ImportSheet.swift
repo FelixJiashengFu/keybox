@@ -105,12 +105,14 @@ struct ImportSheet: View {
                 Spacer()
                 Button("取消") { model.importRequest = nil }
                     .keyboardShortcut(.cancelAction)
+                    .disabled(model.saving)
                 Button("导入所选（\(selectedCount)）") {
-                    model.importSelected(rows.filter { $0.checked && !$0.candidate.alreadyStored }.map(\.candidate))
+                    let chosen = rows.filter { $0.checked && !$0.candidate.alreadyStored }.map(\.candidate)
+                    Task { await model.importSelected(chosen) }
                 }
                 .modifier(VaultAction())
                 .keyboardShortcut(.defaultAction)
-                .disabled(selectedCount == 0)
+                .disabled(model.saving || selectedCount == 0)
             }
         }
         .padding(22)

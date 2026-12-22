@@ -1,7 +1,7 @@
 import Foundation
 
 /// One stored key. Field names match the Windows version's JSON (camelCase).
-public struct ApiEntry: Codable, Identifiable, Hashable {
+public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
     public var id: String = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
     public var name = ""
     public var provider = ""

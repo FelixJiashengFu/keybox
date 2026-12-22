@@ -31,8 +31,10 @@ public partial class MainWindow : Window
     ApiEntry? draft;            // what the edit form is bound to
     DraftFill? fill;
     bool settingKey;
+    bool saving;
     int lockGeneration;
     bool quickUnlocking;
+    Task closingTask = Task.CompletedTask;
 
     bool keyRevealed;
     int failedAttempts;
@@ -141,6 +143,8 @@ public partial class MainWindow : Window
         var generation = lockGeneration;
         try
         {
+            await closingTask;
+            if (generation != lockGeneration) { ShowLockScreen(); return; }
             var opened = await Task.Run(() => creating ? Vault.Create(paths.Vault, password) : Vault.Open(paths.Vault, password));
             if (generation != lockGeneration) { opened.Close(); ShowLockScreen(); return; }
             failedAttempts = 0;
@@ -178,6 +182,11 @@ public partial class MainWindow : Window
         var generation = lockGeneration;
         try
         {
+            if (!closingTask.IsCompleted)
+            {
+                await closingTask;
+                if (generation != lockGeneration || vault is not null) return;
+            }
             var opened = await Task.Run(() => DeviceUnlock.TryOpen(paths));
             if (generation != lockGeneration)
             {
@@ -223,13 +232,13 @@ public partial class MainWindow : Window
     void Lock(string? reason = null)
     {
         lockGeneration++;
-        if (vault is null) { MasterBox.Clear(); ConfirmBox.Clear(); return; }
+        saving = false;
+        if (vault is not { } closing) { MasterBox.Clear(); ConfirmBox.Clear(); return; }
+        vault = null;
         CancelTest();
         foreach (var w in OwnedWindows.Cast<Window>().ToList()) w.Close();
         SecureClipboard.ClearIfOurs();
         if (draft is not null) EndEdit();
-        vault.Close();
-        vault = null;
         entries.Clear();
         SearchBox.Clear();
         DetailView.DataContext = null;
@@ -238,7 +247,15 @@ public partial class MainWindow : Window
         keyRevealed = false;
         revealTimer.Stop();
         Toast.Visibility = Visibility.Collapsed;
+        UpdateInteractionState();
         ShowLockScreen(reason);
+        closingTask = DrainCloseAsync(closingTask, closing);
+    }
+
+    static async Task DrainCloseAsync(Task previous, Vault closing)
+    {
+        await previous.ConfigureAwait(false);
+        await closing.CloseAsync().ConfigureAwait(false);
     }
 
     void LockClick(object sender, RoutedEventArgs e) => Lock();
@@ -291,7 +308,10 @@ public partial class MainWindow : Window
         revealTimer.Stop();
         toastTimer.Stop();
         SecureClipboard.ClearIfOurs();
-        vault?.Close();
+        var closing = vault;
+        vault = null;
+        closing?.Close();
+        closingTask.GetAwaiter().GetResult();
         SystemEvents.SessionSwitch -= OnSessionSwitch;
         SystemEvents.PowerModeChanged -= OnPowerMode;
         InputManager.Current.PreProcessInput -= OnAnyInput;
@@ -303,6 +323,7 @@ public partial class MainWindow : Window
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         bool ctrlShift = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
         if (ctrl && e.Key == Key.L) Lock();
+        else if (saving) return;
         else if (ctrlShift && e.Key == Key.V && draft is null) PasteClick(this, e);
         else if (ctrlShift && e.Key == Key.C && draft is null && Current is { } copyTarget) CopyKey(copyTarget);
         else if (ctrl && e.Key == Key.E && draft is null && Current is { } editTarget) BeginEdit(editTarget);
@@ -327,16 +348,21 @@ public partial class MainWindow : Window
 
     // Commit the encrypted file before updating the list. A failed save must leave no
     // phantom entry that could be written by an unrelated action such as copying a key.
-    bool TryPersist(List<ApiEntry> next)
+    async Task<bool> TryPersistAsync(Vault targetVault, List<ApiEntry> next, int generation, bool showErrorDialog = true)
     {
-        if (vault is null) return false;
-        var previous = vault.Data.Entries;
-        vault.Data.Entries = next;
-        try { vault.Save(); return true; }
+        try
+        {
+            await targetVault.SaveAsync(next);
+            return generation == lockGeneration && vault == targetVault;
+        }
+        catch (InvalidOperationException) when (generation != lockGeneration || vault != targetVault)
+        {
+            return false;
+        }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException)
         {
-            vault.Data.Entries = previous;
-            MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (generation == lockGeneration && vault == targetVault && showErrorDialog)
+                MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
             return false;
         }
     }
@@ -391,14 +417,35 @@ public partial class MainWindow : Window
 
     void PinClick(object sender, RoutedEventArgs e) { if (Current is { } x) TogglePin(x); }
 
-    void TogglePin(ApiEntry entry)
+    async void TogglePin(ApiEntry entry)
     {
-        if (vault is null || draft is not null || !entries.Contains(entry)) return;
-        var previous = entry.Pinned;
-        entry.Pinned = !previous;
-        if (!TryPersist(entries.ToList())) { entry.Pinned = previous; return; }
-        EntryList.ScrollIntoView(entry);
-        ShowToast(entry.Pinned ? $"已置顶「{entry.DisplayName}」，排在列表最前" : $"已取消置顶「{entry.DisplayName}」");
+        if (vault is not { } currentVault || draft is not null || saving || !entries.Contains(entry)) return;
+        var targetPinned = !entry.Pinned;
+        var next = entries.Select(x =>
+        {
+            if (x != entry) return x;
+            var clone = x.Clone();
+            clone.Pinned = targetPinned;
+            return clone;
+        }).ToList();
+        var generation = lockGeneration;
+        saving = true;
+        UpdateInteractionState();
+        try
+        {
+            if (!await TryPersistAsync(currentVault, next, generation)) return;
+            entry.Pinned = targetPinned;
+            EntryList.ScrollIntoView(entry);
+            ShowToast(entry.Pinned ? $"已置顶「{entry.DisplayName}」，排在列表最前" : $"已取消置顶「{entry.DisplayName}」");
+        }
+        finally
+        {
+            if (generation == lockGeneration)
+            {
+                saving = false;
+                UpdateInteractionState();
+            }
+        }
     }
 
     // ───────────────────────── detail ─────────────────────────
@@ -488,17 +535,30 @@ public partial class MainWindow : Window
         UpdateKeyText();
     }
 
-    void CopySecret(ApiEntry entry, string text, string what)
+    async void CopySecret(ApiEntry entry, string text, string what)
     {
-        if (vault is null || !entries.Contains(entry)) return;
+        if (vault is not { } currentVault || draft is not null || !entries.Contains(entry)) return;
         try { SecureClipboard.Copy(text, settings.ClipboardSeconds); }
         catch (ExternalException) { ShowToast("无法写入剪贴板，请重试。"); return; }
-        var previous = entry.LastCopied;
-        entry.LastCopied = DateTime.Now;
-        if (!TryPersist(entries.ToList())) entry.LastCopied = previous;
-        if (vault is null) return;
-        if (Current == entry) UpdateMeta(entry);
         ShowToast(settings.ClipboardSeconds > 0 ? $"已复制{what}，{settings.ClipboardSeconds} 秒后自动从剪贴板清除" : $"已复制{what}");
+        if (saving) return;
+
+        var previous = entry.LastCopied;
+        var stampedAt = DateTime.Now;
+        entry.LastCopied = stampedAt;
+        if (Current == entry) UpdateMeta(entry);
+
+        var generation = lockGeneration;
+        if (!await TryPersistAsync(currentVault, entries.ToList(), generation, showErrorDialog: false))
+        {
+            if (generation != lockGeneration || vault != currentVault) return;
+            if (entry.LastCopied == stampedAt)
+            {
+                entry.LastCopied = previous;
+                if (Current == entry) UpdateMeta(entry);
+            }
+            ShowToast("已复制，但未能保存复制时间。");
+        }
     }
 
     void CopyKey(ApiEntry entry) => CopySecret(entry, entry.Key, "「" + entry.DisplayName + "」的 Key");
@@ -610,17 +670,34 @@ public partial class MainWindow : Window
 
     void DeleteClick(object sender, RoutedEventArgs e) { if (Current is { } x) DeleteEntry(x); }
 
-    void DeleteEntry(ApiEntry entry)
+    async void DeleteEntry(ApiEntry entry)
     {
+        if (vault is null || draft is not null || saving || !entries.Contains(entry)) return;
         if (MessageBox.Show(this, $"删除「{entry.DisplayName}」？删除后无法恢复。", "删除 API Key",
-                MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK || vault is null) return;
+                MessageBoxButton.OKCancel, MessageBoxImage.Warning, MessageBoxResult.Cancel) != MessageBoxResult.OK
+            || vault is not { } currentVault || draft is not null || saving || !entries.Contains(entry)) return;
         int index = Math.Max(0, view.IndexOf(entry));
-        if (!TryPersist(entries.Where(x => x != entry).ToList())) return;
-        entries.Remove(entry);
-        RefreshList();
-        if (view.Count > 0) EntryList.SelectedIndex = Math.Min(index, view.Count - 1);
-        else ShowEmpty();
-        ShowToast("已删除「" + entry.DisplayName + "」");
+        var next = entries.Where(x => x != entry).ToList();
+        var generation = lockGeneration;
+        saving = true;
+        UpdateInteractionState();
+        try
+        {
+            if (!await TryPersistAsync(currentVault, next, generation)) return;
+            entries.Remove(entry);
+            RefreshList();
+            if (view.Count > 0) EntryList.SelectedIndex = Math.Min(index, view.Count - 1);
+            else ShowEmpty();
+            ShowToast("已删除「" + entry.DisplayName + "」");
+        }
+        finally
+        {
+            if (generation == lockGeneration)
+            {
+                saving = false;
+                UpdateInteractionState();
+            }
+        }
     }
 
     // ───────────────────────── add / edit ─────────────────────────
@@ -630,7 +707,7 @@ public partial class MainWindow : Window
 
     void BeginEdit(ApiEntry? entry)
     {
-        if (vault is null) return;
+        if (vault is null || saving) return;
         CancelTest();
         editing = entry;
         draft = entry?.Clone() ?? new ApiEntry();
@@ -641,7 +718,7 @@ public partial class MainWindow : Window
         EditView.DataContext = draft;
         EditTitle.Text = entry is null ? "新增 API Key" : "编辑「" + entry.DisplayName + "」";
         EditError.Visibility = KeyGuessHint.Visibility = Visibility.Collapsed;
-        SetListEnabled(false);
+        UpdateInteractionState();
         EmptyView.Visibility = DetailView.Visibility = Visibility.Collapsed;
         EditView.Visibility = Visibility.Visible;
         EditView.ScrollToTop();
@@ -705,7 +782,7 @@ public partial class MainWindow : Window
 
     void PasteClick(object sender, RoutedEventArgs e)
     {
-        if (vault is null || draft != null) return;
+        if (vault is null || draft != null || saving) return;
         SmartPaste paste;
         try { paste = SmartPaste.Parse(SecureClipboard.ReadPaste(), entries); }
         catch (ExternalException) { ShowToast("剪贴板暂时不可用，请重试。"); return; }
@@ -739,9 +816,9 @@ public partial class MainWindow : Window
         return null;
     }
 
-    void SaveEditClick(object sender, RoutedEventArgs e)
+    async void SaveEditClick(object sender, RoutedEventArgs e)
     {
-        if (draft is null || vault is null) return;
+        if (draft is null || vault is not { } currentVault || saving) return;
         if (Validate(draft) is { } error)
         {
             EditError.Text = error;
@@ -757,17 +834,33 @@ public partial class MainWindow : Window
         var index = editing is null ? -1 : next.IndexOf(editing);
         if (index < 0) next.Add(saved);
         else next[index] = saved;
-        if (!TryPersist(next)) return;
-        if (index < 0) entries.Add(saved);
-        else entries[index] = saved;
-        EndEdit();
-        RefreshList();
-        Select(saved);
-        ShowToast(isNew ? "已保存「" + saved.DisplayName + "」" : "已更新「" + saved.DisplayName + "」");
+
+        var generation = lockGeneration;
+        saving = true;
+        UpdateInteractionState();
+        try
+        {
+            if (!await TryPersistAsync(currentVault, next, generation)) return;
+            if (index < 0) entries.Add(saved);
+            else entries[index] = saved;
+            EndEdit();
+            RefreshList();
+            Select(saved);
+            ShowToast(isNew ? "已保存「" + saved.DisplayName + "」" : "已更新「" + saved.DisplayName + "」");
+        }
+        finally
+        {
+            if (generation == lockGeneration)
+            {
+                saving = false;
+                UpdateInteractionState();
+            }
+        }
     }
 
     void CancelEditClick(object sender, RoutedEventArgs e)
     {
+        if (saving) return;
         EndEdit();
         if (EntryList.SelectedItem is ApiEntry entry) ShowDetail(entry);
         else ShowEmpty();
@@ -783,7 +876,15 @@ public partial class MainWindow : Window
         editing = null;
         EditView.DataContext = null;
         EditView.Visibility = Visibility.Collapsed;
-        SetListEnabled(true);
+        UpdateInteractionState();
+    }
+
+    void UpdateInteractionState()
+    {
+        bool inEdit = draft is not null;
+        SetListEnabled(!inEdit && !saving);
+        PinButton.IsEnabled = EditButton.IsEnabled = DeleteButton.IsEnabled = !saving;
+        SaveButton.IsEnabled = CancelButton.IsEnabled = !saving;
     }
 
     void SetListEnabled(bool enabled) =>
@@ -793,26 +894,44 @@ public partial class MainWindow : Window
 
     void ImportClick(object sender, RoutedEventArgs e)
     {
-        if (vault is null) return;
+        if (vault is null || saving) return;
         ReviewImport(EnvScanner.Scan(entries));
     }
 
-    void ReviewImport(List<EnvCandidate> candidates, SmartPaste? paste = null)
+    async void ReviewImport(List<EnvCandidate> candidates, SmartPaste? paste = null)
     {
+        if (vault is null || saving) return;
         var dialog = new ImportWindow(candidates, paste) { Owner = this };
-        if (dialog.ShowDialog() != true || vault is null || dialog.Selected.Count == 0) return;
+        if (dialog.ShowDialog() != true || vault is not { } currentVault || saving || dialog.Selected.Count == 0) return;
         var added = dialog.Selected.Select(EnvScanner.ToEntry).ToList();
-        if (!TryPersist([.. entries, .. added])) return;
-        using (view.DeferRefresh())
-            foreach (var entry in added) entries.Add(entry);
-        UpdateListStatus();
-        Select(added[0]);
-        ShowToast($"已导入 {added.Count} 个 Key");
+        var next = new List<ApiEntry>(entries.Count + added.Count);
+        next.AddRange(entries);
+        next.AddRange(added);
+        var generation = lockGeneration;
+        saving = true;
+        UpdateInteractionState();
+        try
+        {
+            if (!await TryPersistAsync(currentVault, next, generation)) return;
+            using (view.DeferRefresh())
+                foreach (var entry in added) entries.Add(entry);
+            UpdateListStatus();
+            Select(added[0]);
+            ShowToast($"已导入 {added.Count} 个 Key");
+        }
+        finally
+        {
+            if (generation == lockGeneration)
+            {
+                saving = false;
+                UpdateInteractionState();
+            }
+        }
     }
 
     void SettingsClick(object sender, RoutedEventArgs e)
     {
-        if (vault is null) return;
+        if (vault is null || saving) return;
         new SettingsWindow(paths, settings, vault) { Owner = this }.ShowDialog();
     }
 

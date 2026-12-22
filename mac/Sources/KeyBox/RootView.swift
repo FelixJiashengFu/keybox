@@ -196,13 +196,13 @@ struct MainView: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button { model.beginAdd() } label: { Label("新增", systemImage: "plus") }
                     .help("新增 API Key（⌘N）")
-                    .disabled(model.draft != nil)
+                    .disabled(model.draft != nil || model.saving)
                 Button { model.openPaste() } label: { Label("智能粘贴", systemImage: "doc.on.clipboard") }
                     .help("粘贴 Key、请求头、.env 或 JSON，预览后导入（⇧⌘V）")
-                    .disabled(model.draft != nil)
+                    .disabled(model.draft != nil || model.saving)
                 Button { model.openImport() } label: { Label("从环境变量导入", systemImage: "square.and.arrow.down") }
                     .help("把 ~/.zshrc 等文件里已有的 Key 收进来（⇧⌘I）")
-                    .disabled(model.draft != nil)
+                    .disabled(model.draft != nil || model.saving)
                 SettingsButton()
                 Button { model.lock() } label: { Label("锁定", systemImage: "lock") }
                     .help("立即锁定（⌘L）")
@@ -225,7 +225,7 @@ struct SidebarView: View {
         }
         .contextMenu(forSelectionType: String.self) { ids in
             if let id = ids.first, let e = model.entry(id) {
-                Button(e.pinLabel) { model.togglePin(e) }
+                Button(e.pinLabel) { Task { await model.togglePin(e) } }
                 Divider()
                 Button("复制 API Key") { model.copyKey(e) }
                 Button("编辑") { model.beginEdit(e) }
@@ -237,9 +237,9 @@ struct SidebarView: View {
         }
         .confirmationDialog("删除「\(deletion?.displayName ?? "")」？", isPresented: Binding(
             get: { deletion != nil }, set: { if !$0 { deletion = nil } }), presenting: deletion) { item in
-            Button("删除", role: .destructive) { model.delete(item) }
+            Button("删除", role: .destructive) { Task { await model.delete(item) } }
         } message: { _ in Text("删除后无法恢复。") }
-        .disabled(model.draft != nil)
+        .disabled(model.draft != nil || model.saving)
         .overlay {
             if items.isEmpty {
                 Text(model.entries.isEmpty ? "保存的 Key 会列在这里" : "没有匹配的 Key")

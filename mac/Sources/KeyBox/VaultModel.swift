@@ -44,6 +44,7 @@ final class VaultModel: ObservableObject {
     @Published var lockMessage: String?
     @Published var lockError: String?
     @Published private(set) var busy = false
+    @Published private(set) var saving = false
 
     @Published var toast: String?
     @Published var revealed = false
@@ -63,6 +64,8 @@ final class VaultModel: ObservableObject {
     private var toastTask: Task<Void, Never>?
     private var revealTask: Task<Void, Never>?
     private var testTask: Task<Void, Never>?
+    private var closingTask: Task<Void, Never>?
+    private var closingVault: Vault?
 
     init(paths: DataPaths) {
         self.paths = paths
@@ -107,6 +110,8 @@ final class VaultModel: ObservableObject {
         lockError = nil
         let url = paths.vault
         do {
+            await closingTask?.value
+            guard generation == lockGeneration else { busy = false; return }
             let opened = try await Task.detached { try Vault.create(at: url, password: password) }.value
             busy = false
             guard generation == lockGeneration else { opened.close(); return }
@@ -126,6 +131,8 @@ final class VaultModel: ObservableObject {
         lockError = nil
         let url = paths.vault
         do {
+            await closingTask?.value
+            guard generation == lockGeneration else { busy = false; return }
             let opened = try await Task.detached { try Vault.open(at: url, password: password) }.value
             busy = false
             guard generation == lockGeneration else { opened.close(); return }
@@ -154,6 +161,7 @@ final class VaultModel: ObservableObject {
         } catch {
             return // cancelled, or no Touch ID / password available
         }
+        await closingTask?.value
         guard generation == lockGeneration else { return }
         let paths = self.paths
         let opened = await Task.detached { KeychainUnlock.open(paths) }.value
@@ -182,14 +190,36 @@ final class VaultModel: ObservableObject {
 
     func lock(_ reason: String? = nil) {
         lockGeneration = UUID()
+        saving = false
         guard let v = vault else { return }
+        clearUnlockedState(reason)
+        closingVault = v
+        let previousClose = closingTask
+        closingTask = Task.detached {
+            await previousClose?.value
+            await v.closeAsync()
+        }
+    }
+
+    /// Synchronously drains any active background write and zeroes key memory (used on app termination).
+    func lockAndDrain(_ reason: String? = nil) {
+        lockGeneration = UUID()
+        saving = false
+        let active = vault
+        if active != nil { clearUnlockedState(reason) }
+        let pending = closingVault
+        closingVault = nil
+        active?.close()
+        pending?.close()
+    }
+
+    private func clearUnlockedState(_ reason: String?) {
         cancelTest()
         SecureClipboard.clearIfOurs()
         cancelEdit()
         importRequest = nil
         revealTask?.cancel()
         toastTask?.cancel()
-        v.close()
         vault = nil
         entries = []
         search = ""
@@ -211,14 +241,16 @@ final class VaultModel: ObservableObject {
 
     // MARK: list
 
-    private func persist() -> Bool {
-        guard let v = vault else { return false }
-        let previous = v.data.entries
-        v.data.entries = entries
-        do { try v.save(); return true } catch {
-            entries = previous
-            v.data.entries = previous
-            showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。")
+    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, showErrorToast: Bool = true) async -> Bool {
+        do {
+            try await targetVault.saveAsync(entries: next)
+            return generation == lockGeneration && vault === targetVault
+        } catch VaultError.locked {
+            return false
+        } catch {
+            if generation == lockGeneration && vault === targetVault && showErrorToast {
+                showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。")
+            }
             return false
         }
     }
@@ -229,21 +261,30 @@ final class VaultModel: ObservableObject {
         selection = list.first?.id
     }
 
-    func delete(_ e: ApiEntry) {
-        guard isUnlocked, draft == nil, entry(e.id) == e else { return }
+    func delete(_ e: ApiEntry) async {
+        guard let v = vault, draft == nil, !saving, entry(e.id) == e else { return }
         let index = filtered.firstIndex { $0.id == e.id } ?? 0
-        entries.removeAll { $0.id == e.id }
-        guard persist() else { return }
+        let next = entries.filter { $0.id != e.id }
+        let generation = lockGeneration
+        saving = true
+        defer { if generation == lockGeneration { saving = false } }
+        guard await persistAsync(next, on: v, generation: generation) else { return }
+        entries = next
         let after = filtered
         selection = after.isEmpty ? nil : after[min(index, after.count - 1)].id
         showToast("已删除「\(e.displayName)」")
     }
 
-    func togglePin(_ e: ApiEntry) {
-        guard isUnlocked, draft == nil, let i = entries.firstIndex(where: { $0.id == e.id }) else { return }
-        entries[i].pinned.toggle()
-        let pinned = entries[i].pinned
-        guard persist() else { return }
+    func togglePin(_ e: ApiEntry) async {
+        guard let v = vault, draft == nil, !saving, let i = entries.firstIndex(where: { $0.id == e.id }) else { return }
+        var next = entries
+        next[i].pinned.toggle()
+        let pinned = next[i].pinned
+        let generation = lockGeneration
+        saving = true
+        defer { if generation == lockGeneration { saving = false } }
+        guard await persistAsync(next, on: v, generation: generation) else { return }
+        entries = next
         selection = e.id
         showToast(pinned ? "已置顶「\(e.displayName)」，排在列表最前" : "已取消置顶「\(e.displayName)」")
     }
@@ -255,18 +296,32 @@ final class VaultModel: ObservableObject {
     func copyDotEnv(_ e: ApiEntry) { copySecret(e, Snippets.dotEnv(e.envVar, e.key), " .env 行") }
 
     private func copySecret(_ e: ApiEntry, _ text: String, _ what: String) {
-        guard isUnlocked, draft == nil, let saved = entry(e.id), saved.key == e.key, saved.envVar == e.envVar else { return }
+        guard let v = vault, draft == nil, let saved = entry(e.id), saved.key == e.key, saved.envVar == e.envVar else { return }
         guard !text.isEmpty else { showToast("变量名或值不适合生成该命令。"); return }
         guard SecureClipboard.copySecret(text, clearAfter: settings.clipboardSeconds) else {
             showToast("未能写入剪贴板，请重试。")
             return
         }
-        if let i = entries.firstIndex(where: { $0.id == e.id }) {
-            entries[i].lastCopied = Date()
-            if !persist() { showToast("已复制，未能保存复制时间。"); return }
-        }
         let s = settings.clipboardSeconds
         showToast(s > 0 ? "已复制\(what)，\(s) 秒后自动从剪贴板清除" : "已复制\(what)")
+        guard !saving, let i = entries.firstIndex(where: { $0.id == e.id }) else { return }
+
+        let previous = entries[i].lastCopied
+        let stampedAt = Date()
+        entries[i].lastCopied = stampedAt
+        let snapshot = entries
+        let generation = lockGeneration
+        let entryID = e.id
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let ok = await self.persistAsync(snapshot, on: v, generation: generation, showErrorToast: false)
+            guard !ok, generation == self.lockGeneration, self.vault === v else { return }
+            if let idx = self.entries.firstIndex(where: { $0.id == entryID }),
+               self.entries[idx].lastCopied == stampedAt {
+                self.entries[idx].lastCopied = previous
+            }
+            self.showToast("已复制，未能保存复制时间。")
+        }
     }
 
     func copyPlain(_ text: String, _ what: String) {
@@ -346,12 +401,12 @@ final class VaultModel: ObservableObject {
     // MARK: add / edit
 
     func beginAdd() {
-        guard isUnlocked, draft == nil else { return }
+        guard isUnlocked, draft == nil, !saving else { return }
         startEdit(ApiEntry(), editing: nil)
     }
 
     func beginEdit(_ e: ApiEntry) {
-        guard isUnlocked, draft == nil else { return }
+        guard isUnlocked, draft == nil, !saving else { return }
         selection = e.id
         startEdit(e, editing: e.id)
     }
@@ -423,25 +478,28 @@ final class VaultModel: ObservableObject {
         return nil
     }
 
-    func saveDraft() {
-        guard var d = draft, isUnlocked else { return }
+    func saveDraft() async {
+        guard var d = draft, let v = vault, !saving else { return }
         if let error = validate(d) { editError = error; return }
         if d.name.trimmed.isEmpty { d.name = d.displayName }
         let isNew = editingID == nil
+        var next = entries
         let saved: ApiEntry
-        if let id = editingID, let i = entries.firstIndex(where: { $0.id == id }) {
-            var updated = entries[i]
-            updated.copyFields(from: d)
-            updated.updated = Date()
-            entries[i] = updated
-            saved = updated
+        if let id = editingID, let i = next.firstIndex(where: { $0.id == id }) {
+            next[i].copyFields(from: d)
+            next[i].updated = Date()
+            saved = next[i]
         } else {
             var fresh = ApiEntry()
             fresh.copyFields(from: d)
-            entries.append(fresh)
+            next.append(fresh)
             saved = fresh
         }
-        guard persist() else { return }
+        let generation = lockGeneration
+        saving = true
+        defer { if generation == lockGeneration { saving = false } }
+        guard await persistAsync(next, on: v, generation: generation) else { return }
+        entries = next
         cancelEdit()
         if !filtered.contains(where: { $0.id == saved.id }) { search = "" }
         selection = saved.id
@@ -460,12 +518,12 @@ final class VaultModel: ObservableObject {
     // MARK: import / settings
 
     func openImport(environment: [String: String] = ProcessInfo.processInfo.environment) {
-        guard isUnlocked, draft == nil, importRequest == nil else { return }
+        guard isUnlocked, draft == nil, !saving, importRequest == nil else { return }
         importRequest = ImportRequest(candidates: EnvScanner.scan(home: homeDir, environment: environment, stored: entries))
     }
 
     func openPaste() {
-        guard isUnlocked, draft == nil, importRequest == nil else { return }
+        guard isUnlocked, draft == nil, !saving, importRequest == nil else { return }
         guard let text = NSPasteboard.general.string(forType: .string) else { showToast("剪贴板里没有文本。"); return }
         do {
             let preview = try KeyPaste.preview(text, stored: entries)
@@ -487,15 +545,19 @@ final class VaultModel: ObservableObject {
         } catch { showToast(error.localizedDescription) }
     }
 
-    func importSelected(_ list: [EnvCandidate]) {
-        guard isUnlocked, let request = importRequest, !list.isEmpty else { return }
+    func importSelected(_ list: [EnvCandidate]) async {
+        guard let v = vault, !saving, let request = importRequest, !list.isEmpty else { return }
         let available = Set(request.candidates.map(\.id))
         var seen = Set(entries.map { $0.key.trimmed })
         let added = list.filter { available.contains($0.id) && !$0.alreadyStored && seen.insert($0.value).inserted }
             .map(EnvScanner.toEntry)
         guard !added.isEmpty else { return }
-        entries.append(contentsOf: added)
-        guard persist() else { return }
+        let next = entries + added
+        let generation = lockGeneration
+        saving = true
+        defer { if generation == lockGeneration { saving = false } }
+        guard await persistAsync(next, on: v, generation: generation) else { return }
+        entries = next
         importRequest = nil
         search = ""
         selection = added.first?.id
@@ -536,14 +598,17 @@ final class VaultModel: ObservableObject {
 
     func changePassword(current: String, new: String, again: String) async -> (message: String, ok: Bool) {
         guard let v = vault else { return ("先解锁密钥匣", false) }
+        guard !saving else { return ("正在保存，请稍候。", false) }
         if new.count < 8 { return ("新主密码至少 8 位。", false) }
         if new != again { return ("两次输入的新主密码不一样。", false) }
         if new == current { return ("新主密码和当前的一样。", false) }
+        let generation = lockGeneration
         let pending = await v.prepareChange(current: current, new: new).value
-        guard vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+        guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
         guard let pending else { return ("当前主密码不对。", false) }
         do {
-            try v.rekey(pending)
+            try await v.rekeyAsync(pending)
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
             if settings.quickUnlock {
                 do { try KeychainUnlock.store(v, paths: paths) } catch {
                     _ = updateSettings { $0.quickUnlock = false }
@@ -552,6 +617,8 @@ final class VaultModel: ObservableObject {
                 }
             }
             return ("主密码已修改。下次解锁请用新密码。", true)
+        } catch VaultError.locked {
+            return ("密钥匣已锁定。", false)
         } catch {
             return ("保存失败：" + error.localizedDescription, false)
         }

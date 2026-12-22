@@ -131,11 +131,17 @@ public partial class SettingsWindow : Window
             using var pending = await Task.Run<Vault.PendingKey?>(() => vault.CheckPassword(current) ? Vault.PrepareKey(next) : null);
             if (!IsVisible || !vault.IsOpen) { outcome = PasswordChangeOutcome.VaultLockedOrClosed; return; }
             if (pending is null) { outcome = PasswordChangeOutcome.WrongCurrentPassword; Status("当前主密码不对。", false); return; }
-            vault.Rekey(pending);
+            await vault.RekeyAsync(pending);
             changed = true;
+            if (!IsVisible || !vault.IsOpen) { outcome = PasswordChangeOutcome.VaultLockedOrClosed; return; }
             if (QuickUnlockCheck.IsChecked == true) DeviceUnlock.Enable(paths, vault);
             outcome = PasswordChangeOutcome.Succeeded;
             Status("主密码已修改。下次解锁请用新密码。", true);
+        }
+        catch (InvalidOperationException) when (!IsVisible || !vault.IsOpen)
+        {
+            outcome = PasswordChangeOutcome.VaultLockedOrClosed;
+            return;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
             or ArgumentException or CryptographicException)

@@ -102,6 +102,7 @@ try
     SmartFillChecks.Run(Check);
     VaultGuardChecks.Run(Check, tmp);
     SettingsChecks.Run(Check);
+    await VaultGuardChecks.RunAsync(Check, tmp);
     Check("sk-ant- → Anthropic", Providers.GuessFromKey("sk-ant-api03-xyz")?.Name == "Anthropic");
     Check("sk-or- → OpenRouter", Providers.GuessFromKey("sk-or-v1-abc")?.Name == "OpenRouter");
     Check("sk-proj- → OpenAI", Providers.GuessFromKey("sk-proj-abc")?.Name == "OpenAI");

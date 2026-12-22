@@ -98,7 +98,7 @@ private final class Runner {
         await pause(0.3)
         check("provider guessed from the sk-ant- prefix", model.draft?.provider == "Anthropic" && model.draft?.envVar == "ANTHROPIC_API_KEY")
         await shot("03-edit")
-        model.saveDraft()
+        await model.saveDraft()
         check("saved and selected", model.selected?.key == claudeKey)
         check("detail shows the key masked", model.selected?.maskedKey == "sk-a" + String(repeating: "•", count: 12) + "abcd")
         await shot("04-detail")
@@ -107,7 +107,7 @@ private final class Runner {
         model.draftChanged(.key, value: "export DEEPSEEK_API_KEY='\(deepseekKey)'", paste: true)
         model.draftChanged(.name, value: "DeepSeek 主账号")
         model.draft?.notes = "MolAstria 用 · 每月看一次余额"
-        model.saveDraft()
+        await model.saveDraft()
         check("two entries, preset filled the env var", model.entries.count == 2 && model.selected?.envVar == "DEEPSEEK_API_KEY")
         await shot("05-deepseek")
         model.toggleReveal()
@@ -131,7 +131,7 @@ private final class Runner {
 
         model.beginAdd()
         model.draftChanged(.key, value: deepseekKey)
-        model.saveDraft()
+        await model.saveDraft()
         check("duplicate key is refused", model.editError?.contains("已经保存在") == true)
         model.cancelEdit()
 
@@ -147,7 +147,7 @@ private final class Runner {
         check("import finds GITHUB_TOKEN in ~/.zprofile", found.contains { $0.name == "GITHUB_TOKEN" && !$0.alreadyStored })
         check("import marks the stored DeepSeek key", found.contains { $0.name == "DEEPSEEK_API_KEY" && $0.alreadyStored })
         if let sheet = mainWindow?.attachedSheet { await shot("07-import", sheet) } else { check("import sheet is shown", false) }
-        model.importSelected(found.filter { !$0.alreadyStored })
+        await model.importSelected(found.filter { !$0.alreadyStored })
         check("imported", model.entries.count == 3)
         await pause(0.6)
         let pasteboard = NSPasteboard.general
@@ -184,7 +184,7 @@ private final class Runner {
         await model.unlock(password: password)
         check("unlock brings all entries back", model.entries.count == 3)
 
-        if let e = model.selected { model.delete(e) }
+        if let e = model.selected { await model.delete(e) }
         check("entry deleted", model.entries.count == 2)
         let onDisk = try? Vault.open(at: model.paths.vault, password: password)
         check("the file on disk has the 2 remaining entries", onDisk?.data.entries.count == 2)
