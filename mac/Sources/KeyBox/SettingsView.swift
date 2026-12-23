@@ -15,7 +15,12 @@ struct SettingsView: View {
     @State private var settingsError: String?
     @State private var quickUnlockError: String?
     @State private var exportStatus: (message: String, ok: Bool)?
+    @State private var backupImportURL: URL?
     @FocusState private var passwordFocus: PasswordField?
+
+    private var dataActionsDisabled: Bool {
+        !model.isUnlocked || model.saving || model.backupBusy || working
+    }
 
     var body: some View {
         Form {
@@ -51,7 +56,7 @@ struct SettingsView: View {
                 Toggle("用 \(model.biometryName) 解锁（不用输入主密码）", isOn: Binding(
                     get: { model.settings.quickUnlock },
                     set: { quickUnlockError = model.setQuickUnlock($0) }))
-                    .disabled(!model.isUnlocked)
+                    .disabled(dataActionsDisabled)
                 Text(quickUnlockError ?? "解密钥匙存进你的「钥匙串」，打开密钥匣时先验证 \(model.biometryName)。方便，但以你的账户运行、且被你允许访问这条钥匙串项目的程序也能取到它。")
                     .font(.caption)
                     .foregroundStyle(quickUnlockError == nil ? Color.secondary : .red)
@@ -70,7 +75,7 @@ struct SettingsView: View {
                 HStack {
                     Button(working ? "正在修改…" : "修改主密码", action: submitPasswordChange)
                         .modifier(VaultAction())
-                        .disabled(!model.isUnlocked || working)
+                        .disabled(dataActionsDisabled)
                     if working { ProgressView().controlSize(.small) }
                     if let s = status {
                         Text(s.message).foregroundStyle(s.ok ? .green : .red)
@@ -89,16 +94,23 @@ struct SettingsView: View {
                 Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改主密码时会同步更新备份。")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    Button("导出加密备份…", action: exportEncryptedBackup)
+                    Button(model.exportingBackup ? "正在导出…" : "导出加密备份…", action: exportEncryptedBackup)
                         .modifier(VaultSecondaryAction())
-                        .disabled(!model.isUnlocked)
+                        .disabled(dataActionsDisabled)
+                    Button("从加密备份导入/恢复…", action: pickBackupToImport)
+                        .modifier(VaultSecondaryAction())
+                        .disabled(dataActionsDisabled)
                     Button("在访达中显示", action: showInFinder)
                         .modifier(VaultSecondaryAction())
+                    if model.exportingBackup || model.restoringBackup {
+                        ProgressView().controlSize(.small)
+                    }
                 }
                 if let exportStatus {
                     Text(exportStatus.message)
                         .font(.caption)
                         .foregroundStyle(exportStatus.ok ? .green : .red)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
@@ -114,10 +126,25 @@ struct SettingsView: View {
                 settingsError = nil
                 quickUnlockError = nil
                 exportStatus = nil
+                backupImportURL = nil
             }
         }
         .onDisappear { clearPasswords() }
-        .frame(width: 540, height: 640)
+        .sheet(isPresented: Binding(
+            get: { backupImportURL != nil },
+            set: { if !$0 { backupImportURL = nil } }
+        )) {
+            if let url = backupImportURL {
+                BackupRestoreSheet(url: url, mode: .unlocked) { backupPassword, replaceVault in
+                    let result = replaceVault
+                        ? await model.replaceFromBackupFile(url: url, password: backupPassword)
+                        : await model.mergeFromBackupFile(url: url, password: backupPassword)
+                    if result.ok { exportStatus = result }
+                    return result
+                }
+            }
+        }
+        .frame(width: 560, height: 650)
     }
 
     private func handlePasswordSubmit(from field: PasswordField) {
@@ -136,7 +163,7 @@ struct SettingsView: View {
     }
 
     private func submitPasswordChange() {
-        guard model.isUnlocked, !working else { return }
+        guard !dataActionsDisabled else { return }
         working = true
         status = nil
         Task {
@@ -154,6 +181,7 @@ struct SettingsView: View {
     }
 
     private func exportEncryptedBackup() {
+        guard !dataActionsDisabled else { return }
         let panel = NSSavePanel()
         panel.title = "导出加密备份"
         panel.allowedContentTypes = [.json]
@@ -163,12 +191,26 @@ struct SettingsView: View {
         panel.nameFieldStringValue = "keybox-backup-\(formatter.string(from: Date())).json"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let dest = panel.url else { return }
-        do {
-            try Vault.exportEncryptedBackup(from: model.paths.vault, to: dest)
-            exportStatus = ("已导出加密备份：" + dest.path, true)
-        } catch {
-            exportStatus = (error.localizedDescription, false)
+        exportStatus = nil
+        Task {
+            exportStatus = await model.exportEncryptedBackup(to: dest)
         }
+    }
+
+    private func pickBackupToImport() {
+        guard !dataActionsDisabled else { return }
+        if model.draft != nil {
+            exportStatus = ("请先保存或取消当前编辑后再导入备份。", false)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.title = "选择加密备份文件"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        exportStatus = nil
+        backupImportURL = url
     }
 
     private func showInFinder() {

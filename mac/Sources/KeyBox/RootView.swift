@@ -1,6 +1,7 @@
 import AppKit
 import KeyBoxCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RootView: View {
     @EnvironmentObject var model: VaultModel
@@ -139,6 +140,7 @@ struct LockView: View {
     @EnvironmentObject var model: VaultModel
     @State private var password = ""
     @State private var confirm = ""
+    @State private var backupRestoreURL: URL?
     @FocusState private var focused: Focus?
 
     private enum Focus { case password, confirm }
@@ -280,12 +282,19 @@ struct LockView: View {
                             .controlSize(.regular)
                         }
 
-                        if recovery.canRestore {
-                            Text("恢复前会将损坏的文件另存为备份副本。")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
+                        Button(action: pickBackupFile) {
+                            Label("从加密备份恢复…", systemImage: "doc.badge.arrow.up")
+                                .font(.caption.weight(.medium))
+                                .frame(maxWidth: .infinity)
                         }
+                        .modifier(VaultSecondaryAction())
+                        .controlSize(.regular)
+                        .disabled(model.busy)
+
+                        Text("恢复前会将损坏的文件另存为备份副本。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
                     }
                     .padding(12)
                     .background(
@@ -323,6 +332,15 @@ struct LockView: View {
                     .disabled(model.busy)
                 }
                 if creating {
+                    Button(action: pickBackupFile) {
+                        Text("从加密备份恢复…")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .modifier(VaultSecondaryAction())
+                    .controlSize(.large)
+                    .disabled(model.busy)
+                    .padding(.top, 8)
+
                     Text("主密码只用来在这台 Mac 上加密你的 Key（AES-256-GCM），不会保存在任何地方。忘记它就再也打不开密钥匣，请记牢。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -352,6 +370,27 @@ struct LockView: View {
             model.lockPasswordRevealed = false
             model.lockConfirmRevealed = false
         }
+        .sheet(isPresented: Binding(
+            get: { backupRestoreURL != nil },
+            set: { if !$0 { backupRestoreURL = nil } }
+        )) {
+            if let url = backupRestoreURL {
+                BackupRestoreSheet(url: url, mode: .locked(replacingExisting: !creating)) { backupPassword, _ in
+                    await model.restoreFromBackupFile(url: url, password: backupPassword)
+                }
+            }
+        }
+    }
+
+    private func pickBackupFile() {
+        guard !model.busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择加密备份文件"
+        panel.allowedContentTypes = [.json]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        backupRestoreURL = url
     }
 
     private func submit() {

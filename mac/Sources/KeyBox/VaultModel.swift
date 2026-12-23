@@ -66,6 +66,10 @@ final class VaultModel: ObservableObject {
     @Published var lockRecovery: LockRecovery?
     @Published private(set) var busy = false
     @Published private(set) var saving = false
+    @Published private(set) var exportingBackup = false
+    @Published private(set) var restoringBackup = false
+
+    var backupBusy: Bool { exportingBackup || restoringBackup }
 
     @Published var toast: ToastMessage?
     @Published var revealed = false
@@ -223,6 +227,41 @@ final class VaultModel: ObservableObject {
         }
     }
 
+    func restoreFromBackupFile(url: URL, password: String) async -> (message: String, ok: Bool) {
+        guard !busy, !isUnlocked, !restoringBackup else { return ("正在执行其他操作，请稍候。", false) }
+        guard !password.isEmpty else { return ("请输入该备份文件的主密码。", false) }
+        let generation = lockGeneration
+        busy = true
+        restoringBackup = true
+        lockError = nil
+        let targetURL = paths.vault
+        defer {
+            busy = false
+            restoringBackup = false
+        }
+        do {
+            await closingTask?.value
+            guard generation == lockGeneration, !isUnlocked else { return ("操作已取消。", false) }
+            let opened = try await Task.detached(priority: .userInitiated) {
+                try Vault.restoreFromFile(at: url, to: targetURL, password: password)
+            }.value
+            guard generation == lockGeneration, !isUnlocked else {
+                opened.close()
+                return ("操作已取消。", false)
+            }
+            failedAttempts = 0
+            didUnlock(opened)
+            showToast("已从加密备份恢复并解锁密钥库")
+            return ("已从加密备份恢复并解锁密钥库。", true)
+        } catch VaultError.wrongPassword {
+            failedAttempts += 1
+            try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
+            return ("备份主密码不对，再试一次。", false)
+        } catch {
+            return (Vault.describeOpenError(error), false)
+        }
+    }
+
     func revealDataFolder() {
         let target = FileManager.default.fileExists(atPath: paths.vault.path) ? paths.vault : paths.dir
         NSWorkspace.shared.activateFileViewerSelecting([target])
@@ -289,6 +328,8 @@ final class VaultModel: ObservableObject {
     func lock(_ reason: String? = nil, stashDirtyDraft: Bool = false) {
         lockGeneration = UUID()
         saving = false
+        exportingBackup = false
+        restoringBackup = false
         lockPasswordRevealed = false
         lockConfirmRevealed = false
         if case .quit = pendingEditAction {
@@ -877,7 +918,7 @@ final class VaultModel: ObservableObject {
 
     func changePassword(current: String, new: String, again: String) async -> (message: String, ok: Bool) {
         guard let v = vault else { return ("先解锁密钥匣", false) }
-        guard !saving else { return ("正在保存，请稍候。", false) }
+        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
         if new.count < 8 { return ("新主密码至少 8 位。", false) }
         if new != again { return ("两次输入的新主密码不一样。", false) }
         if new == current { return ("新主密码和当前的一样。", false) }
@@ -900,6 +941,108 @@ final class VaultModel: ObservableObject {
             return ("密钥匣已锁定。", false)
         } catch {
             return ("保存失败：" + error.localizedDescription, false)
+        }
+    }
+
+    func exportEncryptedBackup(to destination: URL) async -> (message: String, ok: Bool) {
+        guard let v = vault else { return ("先解锁密钥匣", false) }
+        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
+        let generation = lockGeneration
+        exportingBackup = true
+        defer { exportingBackup = false }
+        do {
+            try await v.exportEncryptedBackupAsync(to: destination)
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            return ("已导出加密备份：" + destination.path, true)
+        } catch {
+            return (Vault.describeExportError(error), false)
+        }
+    }
+
+    func mergeFromBackupFile(url: URL, password: String) async -> (message: String, ok: Bool) {
+        guard let v = vault else { return ("先解锁密钥匣", false) }
+        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
+        guard draft == nil else { return ("请先保存或取消当前编辑后再导入备份。", false) }
+        guard !password.isEmpty else { return ("请输入该备份文件的主密码。", false) }
+        let generation = lockGeneration
+        restoringBackup = true
+        defer { restoringBackup = false }
+        do {
+            let incoming: [ApiEntry] = try await Task.detached(priority: .userInitiated) {
+                let opened = try Vault.open(at: url, password: password)
+                defer { opened.close() }
+                return opened.data.entries
+            }.value
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            let result = Vault.mergeEntries(existing: entries, incoming: incoming)
+            if result.addedCount == 0 {
+                failedAttempts = 0
+                let msg = incoming.isEmpty
+                    ? "备份中没有需要合并的新条目。"
+                    : "备份中的 \(result.skippedCount) 个条目均已存在，未做修改。"
+                return (msg, true)
+            }
+            saving = true
+            defer { saving = false }
+            try await v.saveAsync(entries: result.merged, rotateBackup: true)
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            failedAttempts = 0
+            entries = result.merged
+            if selection == nil { selection = filtered.first?.id }
+            let msg = result.skippedCount > 0
+                ? "已从备份合并 \(result.addedCount) 个条目（跳过 \(result.skippedCount) 个已存在条目）。"
+                : "已从备份合并 \(result.addedCount) 个条目。"
+            showToast("已从备份合并 \(result.addedCount) 个条目")
+            return (msg, true)
+        } catch VaultError.wrongPassword {
+            failedAttempts += 1
+            try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
+            return ("备份主密码不对，再试一次。", false)
+        } catch VaultError.locked {
+            return ("密钥匣已锁定。", false)
+        } catch {
+            return (Vault.describeOpenError(error), false)
+        }
+    }
+
+    func replaceFromBackupFile(url: URL, password: String) async -> (message: String, ok: Bool) {
+        guard let v = vault else { return ("先解锁密钥匣", false) }
+        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
+        guard draft == nil else { return ("请先保存或取消当前编辑后再恢复备份。", false) }
+        guard !password.isEmpty else { return ("请输入该备份文件的主密码。", false) }
+        let generation = lockGeneration
+        restoringBackup = true
+        defer { restoringBackup = false }
+        do {
+            let result = try await v.replaceFromFileAsync(at: url, password: password)
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            failedAttempts = 0
+            cancelTest()
+            hideReveal()
+            entries = v.data.entries
+            search = ""
+            entryFilter = .all
+            selection = filtered.first?.id
+            var message = "已从备份替换当前密钥库（共 \(result.entryCount) 个条目），原文件已备存为 vault.json.bak。"
+            if result.keyChanged && settings.quickUnlock {
+                do {
+                    try KeychainUnlock.store(v, paths: paths)
+                } catch {
+                    _ = updateSettings { $0.quickUnlock = false }
+                    KeychainUnlock.remove(paths)
+                    message += " 钥匙串更新失败，已关闭免密解锁。"
+                }
+            }
+            showToast("已从加密备份替换密钥库")
+            return (message, true)
+        } catch VaultError.wrongPassword {
+            failedAttempts += 1
+            try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
+            return ("备份主密码不对，再试一次。", false)
+        } catch VaultError.locked {
+            return ("密钥匣已锁定。", false)
+        } catch {
+            return (Vault.describeOpenError(error), false)
         }
     }
 

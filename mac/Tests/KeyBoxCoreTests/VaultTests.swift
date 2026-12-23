@@ -548,10 +548,147 @@ final class VaultTests: XCTestCase {
         try Vault.exportEncryptedBackup(from: src, to: dst)
         XCTAssertEqual(try Data(contentsOf: src), try Data(contentsOf: dst))
         XCTAssertEqual(try posixPermissions(of: dst), 0o600)
-        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: src))
-        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: Vault.backupURL(for: src)))
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: src)) { error in
+            guard case .invalidDestination(let msg) = error as? VaultError else {
+                return XCTFail("expected invalidDestination, got \(error)")
+            }
+            XCTAssertFalse(msg.contains("密钥库文件有问题"))
+            XCTAssertFalse(error.localizedDescription.contains("密钥库文件有问题"))
+        }
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: Vault.backupURL(for: src))) { error in
+            guard case .invalidDestination = error as? VaultError else {
+                return XCTFail("expected invalidDestination, got \(error)")
+            }
+        }
         let bad = dir.appendingPathComponent("bad.json")
         try Data("not-json".utf8).write(to: bad)
         XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: bad, to: dir.appendingPathComponent("never.json")))
+    }
+
+    func testDescribeExportErrorLocalizesWithoutRawDomains() {
+        let destMsg = Vault.describeExportError(VaultError.invalidDestination("不能覆盖正在使用的密钥库或自动备份文件"))
+        let permMsg = Vault.describeExportError(CocoaError(.fileWriteNoPermission))
+        let spaceMsg = Vault.describeExportError(CocoaError(.fileWriteOutOfSpace))
+        let posixSpaceMsg = Vault.describeExportError(POSIXError(.ENOSPC))
+        let readOnlyMsg = Vault.describeExportError(POSIXError(.EROFS))
+        let lockedMsg = Vault.describeExportError(VaultError.locked)
+
+        XCTAssertTrue(destMsg.contains("不能覆盖"))
+        XCTAssertFalse(destMsg.contains("密钥库文件有问题"))
+        XCTAssertTrue(permMsg.contains("权限"))
+        XCTAssertTrue(spaceMsg.contains("空间"))
+        XCTAssertTrue(posixSpaceMsg.contains("空间"))
+        XCTAssertTrue(readOnlyMsg.contains("只读"))
+        XCTAssertTrue(lockedMsg.contains("锁定"))
+
+        for msg in [destMsg, permMsg, spaceMsg, posixSpaceMsg, readOnlyMsg, lockedMsg] {
+            XCTAssertFalse(msg.contains("NSCocoaErrorDomain"))
+            XCTAssertFalse(msg.contains("NSPOSIXErrorDomain"))
+        }
+    }
+
+    func testAsyncExportAndFileRestoreMergeReplace() async throws {
+        let backupPassword = "backup-pass-123"
+        let livePassword = "live-pass-456"
+        let srcURL = dir.appendingPathComponent("src-async/vault.json")
+        let exportedURL = dir.appendingPathComponent("exported/keybox-backup-20261223.json")
+
+        let srcVault = try Vault.create(at: srcURL, password: backupPassword, iterations: 100_000)
+        let entryA = ApiEntry(name: "Primary", provider: "OpenAI", key: "sk-proj-primary-0123456789")
+        let entryB = ApiEntry(name: "Secondary", provider: "DeepSeek", key: "sk-ds-secondary-0123456789")
+        try await srcVault.saveAsync(entries: [entryA, entryB])
+
+        try await srcVault.exportEncryptedBackupAsync(to: exportedURL)
+        XCTAssertEqual(try Data(contentsOf: srcURL), try Data(contentsOf: exportedURL))
+        XCTAssertEqual(try posixPermissions(of: exportedURL), 0o600)
+
+        do {
+            try await srcVault.exportEncryptedBackupAsync(to: srcURL)
+            XCTFail("expected invalidDestination")
+        } catch let error as VaultError {
+            guard case .invalidDestination = error else { return XCTFail("expected invalidDestination, got \(error)") }
+        }
+        await srcVault.closeAsync()
+
+        // 1. Fresh install restore from exported backup file.
+        let freshURL = dir.appendingPathComponent("fresh/vault.json")
+        XCTAssertThrowsError(try Vault.restoreFromFile(at: exportedURL, to: freshURL, password: "wrong")) {
+            XCTAssertEqual($0 as? VaultError, .wrongPassword)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: freshURL.path))
+
+        let freshRestored = try Vault.restoreFromFile(at: exportedURL, to: freshURL, password: backupPassword)
+        XCTAssertTrue(freshRestored.isOpen)
+        XCTAssertEqual(freshRestored.data.entries.count, 2)
+        XCTAssertEqual(try posixPermissions(of: freshURL), 0o600)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportedURL.path))
+        await freshRestored.closeAsync()
+
+        // 2. Corrupt vault recovery from exported backup file when .bak is absent.
+        let damagedURL = dir.appendingPathComponent("damaged/vault.json")
+        try FileManager.default.createDirectory(at: damagedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let damagedBytes = Data("{corrupted-primary".utf8)
+        try damagedBytes.write(to: damagedURL)
+
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 23
+        components.hour = 10
+        components.minute = 15
+        components.second = 30
+        let stamp = try XCTUnwrap(Calendar.current.date(from: components))
+        let expectedArchive = damagedURL.deletingLastPathComponent().appendingPathComponent("vault.json.corrupt.20261223-101530")
+
+        XCTAssertThrowsError(try Vault.restoreFromFile(at: exportedURL, to: damagedURL, password: "wrong", timestamp: stamp)) {
+            XCTAssertEqual($0 as? VaultError, .wrongPassword)
+        }
+        XCTAssertEqual(try Data(contentsOf: damagedURL), damagedBytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expectedArchive.path))
+
+        let recovered = try Vault.restoreFromFile(at: exportedURL, to: damagedURL, password: backupPassword, timestamp: stamp)
+        XCTAssertTrue(recovered.isOpen)
+        XCTAssertEqual(recovered.data.entries.count, 2)
+        XCTAssertEqual(try Data(contentsOf: expectedArchive), damagedBytes)
+        XCTAssertEqual(try posixPermissions(of: damagedURL), 0o600)
+        XCTAssertEqual(try posixPermissions(of: expectedArchive), 0o600)
+        await recovered.closeAsync()
+
+        // 3. MergeEntries & replaceFromFileAsync (.bak rotation + keyChanged).
+        let liveURL = dir.appendingPathComponent("live/vault.json")
+        let liveVault = try Vault.create(at: liveURL, password: livePassword, iterations: 100_000)
+        let localOnly = ApiEntry(name: "Local Only", provider: "Anthropic", key: "sk-ant-local-0123456789")
+        let sameKeyDup = ApiEntry(name: "Dup Key", provider: "OpenAI", key: entryA.key)
+        try await liveVault.saveAsync(entries: [localOnly, sameKeyDup])
+
+        let mergeResult = Vault.mergeEntries(existing: liveVault.data.entries, incoming: [entryA, entryB])
+        XCTAssertEqual(mergeResult.addedCount, 1)
+        XCTAssertEqual(mergeResult.skippedCount, 1)
+        XCTAssertEqual(mergeResult.merged.count, 3)
+        try await liveVault.saveAsync(entries: mergeResult.merged, rotateBackup: true)
+
+        let preReplaceBytes = try Data(contentsOf: liveURL)
+        do {
+            _ = try await liveVault.replaceFromFileAsync(at: exportedURL, password: "wrong")
+            XCTFail("expected wrongPassword")
+        } catch let error as VaultError {
+            XCTAssertEqual(error, .wrongPassword)
+        }
+        XCTAssertEqual(try Data(contentsOf: liveURL), preReplaceBytes)
+        XCTAssertEqual(liveVault.data.entries.count, 3)
+
+        let replaceResult = try await liveVault.replaceFromFileAsync(at: exportedURL, password: backupPassword)
+        XCTAssertEqual(replaceResult.entryCount, 2)
+        XCTAssertTrue(replaceResult.keyChanged)
+        XCTAssertEqual(liveVault.data.entries.count, 2)
+        XCTAssertEqual(try Data(contentsOf: Vault.backupURL(for: liveURL)), preReplaceBytes)
+        XCTAssertEqual(try Data(contentsOf: liveURL), try Data(contentsOf: exportedURL))
+        XCTAssertEqual(try posixPermissions(of: liveURL), 0o600)
+        XCTAssertEqual(try posixPermissions(of: Vault.backupURL(for: liveURL)), 0o600)
+
+        let sameKeyResult = try await liveVault.replaceFromFileAsync(at: exportedURL, password: backupPassword)
+        XCTAssertFalse(sameKeyResult.keyChanged)
+        XCTAssertEqual(sameKeyResult.entryCount, 2)
+        await liveVault.closeAsync()
     }
 }

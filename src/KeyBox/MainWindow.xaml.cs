@@ -304,7 +304,7 @@ public partial class MainWindow : Window
         LockView.Visibility = Visibility.Visible;
         ClearLockInputs();
         bool creating = IsCreating;
-        ConfirmPanel.Visibility = CreateHint.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
+        ConfirmPanel.Visibility = CreateHint.Visibility = RestoreFromFileButton.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
         LockSubtitle.Text = message ?? (creating ? "第一次使用：先设置一个主密码" : "输入主密码解锁");
         UnlockButton.Content = creating ? "创建密钥匣" : "解锁";
         QuickUnlockButton.Visibility = !creating && DeviceUnlock.IsEnabled(paths) ? Visibility.Visible : Visibility.Collapsed;
@@ -325,7 +325,8 @@ public partial class MainWindow : Window
         RecoveryMessage.Text = canRestore
             ? errorText + " 自动备份（vault.json.bak）可用，可直接恢复。"
             : errorText + " 未找到可用的自动备份（vault.json.bak）。";
-        RestoreBackupButton.Visibility = RecoveryNote.Visibility = Shown(canRestore);
+        RestoreBackupButton.Visibility = Shown(canRestore);
+        RecoveryNote.Visibility = Visibility.Visible;
         RestoreColumn.Width = canRestore ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         RestoreGapColumn.Width = canRestore ? new GridLength(8) : new GridLength(0);
         RecoveryPanel.Visibility = Visibility.Visible;
@@ -340,8 +341,23 @@ public partial class MainWindow : Window
 
     void SetLockBusy(bool busy, string? buttonText = null)
     {
-        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = RestoreBackupButton.IsEnabled = !busy;
+        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = RestoreBackupButton.IsEnabled
+            = RestoreFromFileButton.IsEnabled = RecoveryRestoreFileButton.IsEnabled = !busy;
         UnlockButton.Content = buttonText ?? (IsCreating ? "创建密钥匣" : "解锁");
+    }
+
+    void FocusMasterInput(bool selectAll)
+    {
+        if (masterRevealed)
+        {
+            if (selectAll) MasterPlainBox.SelectAll();
+            MasterPlainBox.Focus();
+        }
+        else
+        {
+            if (selectAll) MasterBox.SelectAll();
+            MasterBox.Focus();
+        }
     }
 
     void PasswordKeyDown(object sender, KeyEventArgs e)
@@ -404,11 +420,11 @@ public partial class MainWindow : Window
     async void RestoreBackupClick(object sender, RoutedEventArgs e)
     {
         if (!RestoreBackupButton.IsEnabled || IsCreating) return;
-        var password = MasterBox.Password;
+        var password = CurrentMasterPassword;
         if (password.Length == 0)
         {
             ShowLockError("请输入主密码以验证并恢复备份。");
-            MasterBox.Focus();
+            FocusMasterInput(selectAll: false);
             return;
         }
 
@@ -433,8 +449,7 @@ public partial class MainWindow : Window
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            if (masterRevealed) { MasterPlainBox.SelectAll(); MasterPlainBox.Focus(); }
-            else { MasterBox.SelectAll(); MasterBox.Focus(); }
+            FocusMasterInput(selectAll: true);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -443,6 +458,41 @@ public partial class MainWindow : Window
         finally
         {
             SetLockBusy(false);
+        }
+    }
+
+    async void RestoreFromFileClick(object sender, RoutedEventArgs e)
+    {
+        if (!UnlockButton.IsEnabled || vault is not null) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择加密备份文件",
+            Filter = "KeyBox 加密密钥库 (*.json)|*.json|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var generation = lockGeneration;
+        if (!closingTask.IsCompleted)
+        {
+            SetLockBusy(true, "正在准备…");
+            try { await closingTask; }
+            finally { SetLockBusy(false); }
+            if (generation != lockGeneration || vault is not null) return;
+        }
+
+        var restoreDialog = BackupRestoreWindow.ForLockedRestore(dialog.FileName, paths.Vault, replacingExisting: Vault.Exists(paths.Vault));
+        restoreDialog.Owner = this;
+        if (restoreDialog.ShowDialog() == true && restoreDialog.RestoredVault is { } opened)
+        {
+            if (generation != lockGeneration || vault is not null)
+            {
+                opened.Close();
+                return;
+            }
+            failedAttempts = 0;
+            OnUnlocked(opened);
+            ShowToast("已从加密备份恢复并解锁密钥库");
         }
     }
 
@@ -1502,7 +1552,21 @@ public partial class MainWindow : Window
     void SettingsClick(object sender, RoutedEventArgs e)
     {
         if (vault is null || saving) return;
-        new SettingsWindow(paths, settings, vault) { Owner = this }.ShowDialog();
+        new SettingsWindow(paths, settings, vault, ReloadFromVault) { Owner = this }.ShowDialog();
+    }
+
+    void ReloadFromVault()
+    {
+        if (vault is null) return;
+        CancelTest();
+        HideKey();
+        if (draft is not null) EndEdit();
+        SearchBox.Text = "";
+        SetActiveFilter(EntryFilter.All, refresh: false);
+        entries.ReplaceAll(vault.Data.Entries);
+        UpdateListStatus();
+        if (view.Count > 0) EntryList.SelectedIndex = 0;
+        else ShowEmpty();
     }
 
     void ShowToast(string text, ToastSeverity severity = ToastSeverity.Success)
