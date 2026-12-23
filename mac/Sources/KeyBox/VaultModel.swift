@@ -77,6 +77,7 @@ final class VaultModel: ObservableObject {
     @Published private(set) var testing = false
     @Published private(set) var testResult: TestResult?
     @Published var importRequest: ImportRequest?
+    @Published var importError: String?
     @Published private(set) var shellRevision = 0
 
     private var fill = DraftFill(ApiEntry())
@@ -95,6 +96,7 @@ final class VaultModel: ObservableObject {
     private var testTask: Task<Void, Never>?
     private var closingTask: Task<Void, Never>?
     private var closingVault: Vault?
+    private var openAddAfterImportDismiss = false
 
     init(paths: DataPaths) {
         self.paths = paths
@@ -335,6 +337,8 @@ final class VaultModel: ObservableObject {
         dismissClipboardBanner()
         cancelEdit()
         importRequest = nil
+        importError = nil
+        openAddAfterImportDismiss = false
         hideReveal()
         toastTask?.cancel()
         vault = nil
@@ -364,7 +368,7 @@ final class VaultModel: ObservableObject {
 
     // MARK: list
 
-    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, rotateBackup: Bool = true, showErrorToast: Bool = true, inlineEditError: Bool = false) async -> Bool {
+    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, rotateBackup: Bool = true, showErrorToast: Bool = true, inlineEditError: Bool = false, inlineImportError: Bool = false) async -> Bool {
         do {
             try await targetVault.saveAsync(entries: next, rotateBackup: rotateBackup)
             return generation == lockGeneration && vault === targetVault
@@ -374,6 +378,8 @@ final class VaultModel: ObservableObject {
             if generation == lockGeneration && vault === targetVault {
                 if inlineEditError {
                     editError = "保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限和大小限制后重试。"
+                } else if inlineImportError {
+                    importError = "保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。"
                 } else if showErrorToast {
                     showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。", severity: .error)
                 }
@@ -798,6 +804,8 @@ final class VaultModel: ObservableObject {
 
     func openImport(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard isUnlocked, draft == nil, !saving, importRequest == nil else { return }
+        importError = nil
+        openAddAfterImportDismiss = false
         importRequest = ImportRequest(candidates: EnvScanner.scan(home: homeDir, environment: environment, stored: entries))
     }
 
@@ -820,12 +828,36 @@ final class VaultModel: ObservableObject {
                 return
             }
             let summary = "识别 \(preview.candidates.count) 项，忽略 \(preview.skipped) 项，合并 \(preview.repeated) 项重复值。请核对后勾选导入。"
+            importError = nil
+            openAddAfterImportDismiss = false
             importRequest = ImportRequest(candidates: preview.candidates, summary: summary)
         } catch { showToast(error.localizedDescription, severity: .error) }
     }
 
+    func dismissImport() {
+        guard !saving else { return }
+        importError = nil
+        openAddAfterImportDismiss = false
+        importRequest = nil
+    }
+
+    func addManuallyFromImport() {
+        guard isUnlocked, !saving else { return }
+        importError = nil
+        openAddAfterImportDismiss = true
+        importRequest = nil
+    }
+
+    func handleImportSheetDismissed() {
+        importError = nil
+        guard openAddAfterImportDismiss else { return }
+        openAddAfterImportDismiss = false
+        beginAdd()
+    }
+
     func importSelected(_ list: [EnvCandidate]) async {
         guard let v = vault, !saving, let request = importRequest, !list.isEmpty else { return }
+        importError = nil
         let available = Set(request.candidates.map(\.id))
         var seen = Set(entries.map { $0.key.trimmed })
         let added = list.filter { available.contains($0.id) && !$0.alreadyStored && seen.insert($0.value).inserted }
@@ -835,10 +867,13 @@ final class VaultModel: ObservableObject {
         let generation = lockGeneration
         saving = true
         defer { if generation == lockGeneration { saving = false } }
-        guard await persistAsync(next, on: v, generation: generation) else { return }
+        guard await persistAsync(next, on: v, generation: generation, showErrorToast: false, inlineImportError: true) else { return }
         entries = next
+        importError = nil
+        openAddAfterImportDismiss = false
         importRequest = nil
         search = ""
+        entryFilter = .all
         selection = added.first?.id
         showToast("已导入 \(added.count) 个 Key")
     }

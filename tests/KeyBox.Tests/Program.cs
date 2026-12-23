@@ -161,6 +161,18 @@ try
     KeyBox.ImportWindow.SelectRecognizedOnly(triageRows);
     Check("select recognized only restores safe defaults",
         triageRows[0].IsChecked && !triageRows[1].IsChecked && !triageRows[2].IsChecked && !triageRows[3].IsChecked);
+    Check("import save result factory semantics",
+        KeyBox.ImportSaveResult.Ok is { Succeeded: true, Aborted: false, ErrorMessage: null }
+        && KeyBox.ImportSaveResult.Abort is { Succeeded: false, Aborted: true, ErrorMessage: null }
+        && KeyBox.ImportSaveResult.Fail("保存失败") is { Succeeded: false, Aborted: false, ErrorMessage: "保存失败" });
+    var bulkRows = Enumerable.Range(0, 500)
+        .Select(i => new KeyBox.ImportWindow.Row(new EnvCandidate($"CUSTOM_KEY_{i}", $"tok_{i:D16}", null, false, Conflict: false, Pasted: true)))
+        .ToList();
+    KeyBox.ImportWindow.SelectAll(bulkRows);
+    bulkRows[0].IsChecked = false;
+    bulkRows[^1].IsChecked = false;
+    Check("selection state preserved across 500 candidates",
+        bulkRows.Count == 500 && bulkRows.Count(r => r.IsChecked) == 498 && !bulkRows[0].IsChecked && !bulkRows[^1].IsChecked);
 
     Console.WriteLine("Snippets and masking");
     Check("PowerShell quoting", Snippets.PowerShell("K", "a'b") == "$env:K = 'a''b'");

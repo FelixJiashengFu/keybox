@@ -538,7 +538,11 @@ public partial class MainWindow : Window
         if (vault is not { } closing) { ClearLockInputs(); return; }
         vault = null;
         CancelTest();
-        foreach (var w in OwnedWindows.Cast<Window>().ToList()) w.Close();
+        foreach (var w in OwnedWindows.Cast<Window>().ToList())
+        {
+            if (w is ImportWindow importWindow) importWindow.ForceClose();
+            else w.Close();
+        }
         SecureClipboard.ClearIfOurs();
         DismissClipboardBanner();
         if (stashDirtyDraft && IsDraftDirty && draft is not null && editBaseline is not null)
@@ -683,7 +687,7 @@ public partial class MainWindow : Window
 
     // Commit the encrypted file before updating the list. A failed save must leave no
     // phantom entry that could be written by an unrelated action such as copying a key.
-    async Task<bool> TryPersistAsync(Vault targetVault, List<ApiEntry> next, int generation, bool showErrorDialog = true, bool rotateBackup = true, bool inlineEditError = false)
+    async Task<bool> TryPersistAsync(Vault targetVault, List<ApiEntry> next, int generation, bool showErrorDialog = true, bool rotateBackup = true, bool inlineEditError = false, Action<string>? onError = null)
     {
         try
         {
@@ -698,7 +702,9 @@ public partial class MainWindow : Window
         {
             if (generation == lockGeneration && vault == targetVault)
             {
-                if (inlineEditError)
+                if (onError is not null)
+                    onError("保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。");
+                else if (inlineEditError)
                     ShowEditError("保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。");
                 else if (showErrorDialog)
                     MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -1469,25 +1475,45 @@ public partial class MainWindow : Window
         ReviewImport(EnvScanner.Scan(entries));
     }
 
-    async void ReviewImport(List<EnvCandidate> candidates, SmartPaste? paste = null)
+    void ReviewImport(List<EnvCandidate> candidates, SmartPaste? paste = null)
     {
         if (vault is null || saving) return;
-        var dialog = new ImportWindow(candidates, paste) { Owner = this };
-        if (dialog.ShowDialog() != true || vault is not { } currentVault || saving || dialog.Selected.Count == 0) return;
-        var added = dialog.Selected.Select(EnvScanner.ToEntry).ToList();
+        var dialog = new ImportWindow(candidates, paste, PersistImportAsync) { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.RequestedManualAdd && vault is not null && !saving)
+            BeginEdit(null);
+    }
+
+    async Task<ImportSaveResult> PersistImportAsync(List<EnvCandidate> selected)
+    {
+        if (vault is not { } currentVault || saving) return ImportSaveResult.Abort;
+        var seen = new HashSet<string>(entries.Select(e => e.Key.Trim()), StringComparer.Ordinal);
+        var added = selected
+            .Where(c => !c.AlreadyStored && seen.Add(c.Value))
+            .Select(EnvScanner.ToEntry)
+            .ToList();
+        if (added.Count == 0) return ImportSaveResult.Ok;
+
         var next = new List<ApiEntry>(entries.Count + added.Count);
         next.AddRange(entries);
         next.AddRange(added);
         var generation = lockGeneration;
+        string? errorMessage = null;
         saving = true;
         UpdateInteractionState();
         try
         {
-            if (!await TryPersistAsync(currentVault, next, generation)) return;
+            if (!await TryPersistAsync(currentVault, next, generation, showErrorDialog: false, onError: msg => errorMessage = msg))
+            {
+                if (generation != lockGeneration || vault != currentVault)
+                    return ImportSaveResult.Abort;
+                return ImportSaveResult.Fail(errorMessage ?? "保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。");
+            }
             entries.AddRange(added);
             UpdateListStatus();
             Select(added[0]);
             ShowToast($"已导入 {added.Count} 个 Key");
+            return ImportSaveResult.Ok;
         }
         finally
         {

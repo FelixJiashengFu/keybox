@@ -19,6 +19,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <StackPanel>
@@ -37,7 +38,7 @@
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         </DockPanel>
 
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer x:Name="RowsScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto">
             <ItemsControl x:Name="Rows">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
@@ -97,14 +98,52 @@
                 </ItemsControl.ItemTemplate>
             </ItemsControl>
         </ScrollViewer>
-        <TextBlock x:Name="NoneText" Grid.Row="2" Visibility="Collapsed" Style="{StaticResource Secondary}" HorizontalAlignment="Center"
-                   VerticalAlignment="Center" TextAlignment="Center"
-                   Text="没找到像 Key 的用户环境变量。&#10;可以回到主界面点「新增」手动粘贴。" />
-
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button x:Name="ImportButton" Style="{StaticResource GlassPrimary}" Content="导入所选（0）" Padding="18,6"
-                    Margin="0,0,8,0" IsDefault="True" Click="ImportClick" />
-            <Button Style="{StaticResource GlassButton}" Content="取消" Padding="18,6" IsCancel="True" />
+        <StackPanel x:Name="EmptyStatePanel" Grid.Row="2" Visibility="Collapsed"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="380">
+            <TextBlock x:Name="NoneText" Style="{StaticResource Secondary}" HorizontalAlignment="Center"
+                       TextAlignment="Center" TextWrapping="Wrap"
+                       Text="没找到像 Key 的用户环境变量。&#10;可以直接手动新增并粘贴 API Key。" />
+            <Button x:Name="EmptyAddButton" Style="{StaticResource GlassPrimary}" Click="AddManualClick"
+                    HorizontalAlignment="Center" Padding="18,8" Margin="0,16,0,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock FontFamily="{StaticResource IconFont}" FontSize="13" Text="&#xE710;"
+                               Margin="0,1,6,0" VerticalAlignment="Center" />
+                    <TextBlock Text="新增 API Key" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
         </StackPanel>
+
+        <Border x:Name="ImportErrorBanner" Grid.Row="3" Margin="0,12,0,0" Padding="12,8" CornerRadius="16"
+                Background="#14C42B1C" BorderBrush="#40C42B1C" BorderThickness="1"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock FontFamily="{StaticResource IconFont}" FontSize="14" Text="&#xEA39;" Margin="0,1,8,0" VerticalAlignment="Top"
+                           Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                <TextBlock x:Name="ImportErrorText" Grid.Column="1" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                           TextWrapping="Wrap" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="4" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="SavingPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                <ProgressBar x:Name="SaveProgress" IsIndeterminate="True" Width="64" Height="4"
+                             VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBlock x:Name="SaveStatusText" Text="正在保存到密钥库…" Style="{StaticResource Secondary}"
+                           FontSize="12" VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="ImportButton" Style="{StaticResource GlassPrimary}" Content="导入所选（0）" Padding="18,6"
+                        Margin="0,0,8,0" IsDefault="True" Click="ImportClick" />
+                <Button x:Name="CancelButton" Style="{StaticResource GlassButton}" Content="取消" Padding="18,6" IsCancel="True" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>
