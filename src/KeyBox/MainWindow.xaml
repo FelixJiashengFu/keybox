@@ -360,6 +360,8 @@
                                         Click="PinClick" ToolTip="{Binding PinTip}" Margin="0,0,8,0" />
                                 <Button x:Name="EditButton" Style="{StaticResource IconButton}" Tag="&#xE70F;" Content="编辑" Click="EditClick"
                                         ToolTip="编辑（Ctrl+E）" Margin="0,0,8,0" />
+                                <Button x:Name="DuplicateButton" Style="{StaticResource IconButton}" Tag="&#xE8C8;" Content="以此新建" Click="DuplicateClick"
+                                        ToolTip="以此新建（保留配置，Ctrl+D）" Margin="0,0,8,0" />
                                 <Button x:Name="DeleteButton" Style="{StaticResource IconButton}" Tag="&#xE74D;" Content="删除" Click="DeleteClick" />
                             </StackPanel>
                         </Grid>

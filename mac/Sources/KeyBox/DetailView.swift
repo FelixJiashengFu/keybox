@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 struct DetailView: View {
     @EnvironmentObject var model: VaultModel
     let entry: ApiEntry
-    @State private var confirmDelete = false
     @State private var confirmZshrc = false
     @State private var confirmTest = false
     @State private var pendingOrigin: String?
@@ -112,11 +111,6 @@ struct DetailView: View {
             .frame(maxWidth: 780)
             .frame(maxWidth: .infinity)
         }
-        .confirmationDialog("删除「\(entry.displayName)」？", isPresented: $confirmDelete) {
-            Button("删除", role: .destructive) { Task { await model.delete(entry) } }
-        } message: {
-            Text("删除后无法恢复。")
-        }
         .alert("确认接收 Key 的地址", isPresented: $confirmTest) {
             Button("取消", role: .cancel) { pendingOrigin = nil }
             Button("发送并测试", role: .destructive) {
@@ -144,19 +138,26 @@ struct DetailView: View {
                 }
             }
             Spacer()
-            Button { Task { await model.togglePin(entry) } } label: {
-                Label(entry.pinLabel, systemImage: entry.pinSymbol)
+            HStack(spacing: 8) {
+                Button { Task { await model.togglePin(entry) } } label: {
+                    Label(entry.pinLabel, systemImage: entry.pinSymbol)
+                }
+                .modifier(PinAction(pinned: entry.pinned))
+                .disabled(model.saving)
+                .help(entry.pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面")
+                Button { model.beginEdit(entry) } label: { Label("编辑", systemImage: "pencil") }
+                    .modifier(VaultSecondaryAction())
+                    .disabled(model.saving)
+                    .help("编辑（⌘E）")
+                Button { model.beginDuplicate(entry) } label: { Label("以此新建", systemImage: "plus.square.on.square") }
+                    .modifier(VaultSecondaryAction())
+                    .disabled(model.saving)
+                    .help("以此新建（保留配置，⌘D）")
+                Button { model.requestDelete(entry) } label: { Label("删除", systemImage: "trash") }
+                    .modifier(VaultSecondaryAction())
+                    .disabled(model.saving)
             }
-            .modifier(PinAction(pinned: entry.pinned))
-            .disabled(model.saving)
-            .help(entry.pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面")
-            Button { model.beginEdit(entry) } label: { Label("编辑", systemImage: "pencil") }
-                .modifier(VaultSecondaryAction())
-                .disabled(model.saving)
-                .help("编辑（⌘E）")
-            Button { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
-                .modifier(VaultSecondaryAction())
-                .disabled(model.saving)
+            .layoutPriority(1)
         }
         .padding(.bottom, 8)
     }

@@ -34,7 +34,16 @@ public partial class SettingsWindow : Window
             + $"加密：AES-256-GCM，密钥由主密码经 PBKDF2-HMAC-SHA256（{Vault.DefaultIterations:N0} 次迭代）派生。\n"
             + "密钥库保存在本机。点击测试时会向目标地址发送 Key。修改主密码后，本机自动备份也使用新密码。";
         loading = false;
+        PreviewKeyDown += OnWindowPreviewKeyDown;
         Closed += (_, _) => ClearPasswordFields();
+    }
+
+    void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
+        if (AutoLockBox.IsDropDownOpen || ClipboardBox.IsDropDownOpen || !ChangeButton.IsEnabled) return;
+        e.Handled = true;
+        Close();
     }
 
     // A value edited by hand in settings.json that is not in the list gets its own item.
