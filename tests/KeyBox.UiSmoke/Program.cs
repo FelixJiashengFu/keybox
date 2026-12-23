@@ -112,6 +112,11 @@ static partial class Program
             Set(w, "KeyInput", deepseekKey);
             Invoke(w, "SaveButton");
             Check("duplicate key is refused", WaitText(w, "EditError", t => t.Contains("已经保存在")));
+            Invoke(w, "EditKeyRevealButton");
+            Set(w, "KeyPlainInput", "sk-invalid key with space");
+            Check("revealed key edit clears previous error banner", Find(w, "EditError", 300) is null);
+            Invoke(w, "SaveButton");
+            Check("revealed key edit still shows validation errors", WaitText(w, "EditError", t => t.Contains("不能含空格")));
             Invoke(w, "CancelButton");
             var discardCancel = WaitFor(() => OtherWindow(app, w), 5000);
             Check("dirty cancel asks for confirmation", discardCancel is not null);
@@ -205,7 +210,16 @@ static partial class Program
             Set(w, "MasterBox", "wrong-password");
             Invoke(w, "UnlockButton");
             Check("wrong password is refused", WaitText(w, "LockError", t => t.Contains("不对"), 8000));
-            Set(w, "MasterBox", password);
+            Invoke(w, "MasterRevealButton");
+            Set(w, "MasterPlainBox", "wrong-password-revealed");
+            Must(w, "UnlockButton").SetFocus();
+            Invoke(w, "UnlockButton");
+            Check("revealed wrong password keeps focus on MasterPlainBox",
+                WaitFor(() =>
+                    Find(w, "UnlockButton", 100) is { Current.IsEnabled: true }
+                    && Find(w, "LockError", 100) is { } err && err.Current.Name.Contains("不对")
+                    && Find(w, "MasterPlainBox", 100) is { Current.HasKeyboardFocus: true } plain ? plain : null, 8000) is not null);
+            Set(w, "MasterPlainBox", password);
             Invoke(w, "UnlockButton");
             Check("unlock restores only saved entries", WaitText(w, "CountText", t => t == $"{total} 个", 15000));
             Check("lock cleared search and discarded draft", Value(w, "SearchBox") == "" && Find(w, "KeyInput", 200) is null
