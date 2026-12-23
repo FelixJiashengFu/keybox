@@ -1,3 +1,4 @@
+import AppKit
 import KeyBoxCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -14,6 +15,30 @@ struct DetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 header
+
+                if entry.isStale() {
+                    HStack(spacing: 10) {
+                        Image(systemName: "clock.badge.exclamationmark")
+                            .foregroundStyle(.orange)
+                        Text("该密钥已 \(entry.secretAgeDays()) 天未轮换（超过 \(VaultStats.staleDaysThreshold) 天），建议前往控制台轮换后更新。")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if VaultModel.isWebURL(entry.consoleUrl), let url = URL(string: entry.consoleUrl.trimmed) {
+                            Button("打开控制台") { NSWorkspace.shared.open(url) }
+                                .modifier(VaultSecondaryAction())
+                                .controlSize(.small)
+                        }
+                        Button("更新密钥") { model.beginEdit(entry) }
+                            .modifier(VaultSecondaryAction())
+                            .controlSize(.small)
+                            .disabled(model.saving)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.orange.opacity(0.10)))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.orange.opacity(0.32)))
+                }
 
                 Card("API KEY") {
                     HStack(spacing: 10) {
@@ -180,8 +205,8 @@ struct DetailView: View {
     private var meta: String {
         let f = Self.metaDateFormatter
         let copied = entry.lastCopied.map { f.string(from: $0) } ?? "从未"
-        let age = ApiEntry.relativeAge(from: entry.updated)
-        return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))（\(age)）　·　上次复制 \(copied)"
+        let age = ApiEntry.relativeAge(for: entry)
+        return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))　·　密钥轮换 \(age)　·　上次复制 \(copied)"
     }
 }
 

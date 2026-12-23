@@ -538,6 +538,68 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(stats, VaultStats(total: 3, pinned: 1, testable: 1, missingEnvVar: 1, stale: 1))
         XCTAssertTrue(stats.summary.contains("超 180 天未更新 1"))
 
+        XCTAssertFalse(testableEntry.matches("", filter: .stale, now: now))
+        XCTAssertTrue(staleEntry.matches("", filter: .stale, now: now))
+        XCTAssertFalse(recentEntry.matches("", filter: .stale, now: now))
+        XCTAssertFalse(testableEntry.matches("", filter: .missingEnvVar, now: now))
+        XCTAssertTrue(staleEntry.matches("", filter: .missingEnvVar, now: now))
+        XCTAssertFalse(recentEntry.matches("", filter: .missingEnvVar, now: now))
+
+        XCTAssertEqual(cache.update(entries: [testableEntry, staleEntry, recentEntry], query: "", filter: .stale, now: now), [staleEntry])
+        XCTAssertEqual(cache.update(entries: [testableEntry, staleEntry, recentEntry], query: "", filter: .missingEnvVar, now: now), [staleEntry])
+
+        let legacyWithUpdated = try Vault.jsonDecoder().decode(
+            ApiEntry.self,
+            from: Data(#"{"id":"leg1","name":"旧条目","key":"sk-legacy-0123456789","created":"2025-01-01T00:00:00Z","updated":"2026-01-01T00:00:00Z"}"#.utf8)
+        )
+        XCTAssertNil(legacyWithUpdated.secretRotatedAt)
+        XCTAssertEqual(legacyWithUpdated.effectiveSecretRotatedAt, legacyWithUpdated.updated)
+        XCTAssertTrue(legacyWithUpdated.isStale(now: now))
+        let legacyEncoded = try XCTUnwrap(String(data: Vault.jsonEncoder().encode(legacyWithUpdated), encoding: .utf8))
+        XCTAssertFalse(legacyEncoded.contains("secretRotatedAt"))
+
+        let legacyCreatedOnly = try Vault.jsonDecoder().decode(
+            ApiEntry.self,
+            from: Data(#"{"id":"leg2","name":"仅创建日期","key":"sk-legacy2-0123456789","created":"2025-06-01T00:00:00Z"}"#.utf8)
+        )
+        XCTAssertNil(legacyCreatedOnly.secretRotatedAt)
+        XCTAssertEqual(legacyCreatedOnly.effectiveSecretRotatedAt, legacyCreatedOnly.created)
+        XCTAssertTrue(legacyCreatedOnly.isStale(now: now))
+
+        let createdNew = ApiEntry.applyEdit(
+            existing: nil,
+            draft: ApiEntry(name: "新密钥", provider: "OpenAI", key: "sk-proj-new-0123456789"),
+            now: now
+        )
+        XCTAssertEqual(createdNew.secretRotatedAt, now)
+        let newEncoded = try XCTUnwrap(String(data: Vault.jsonEncoder().encode(createdNew), encoding: .utf8))
+        XCTAssertTrue(newEncoded.contains("\"secretRotatedAt\""))
+
+        var metaDraft = staleEntry
+        metaDraft.notes = "仅修改备注"
+        metaDraft.name = "改名后的内部网关"
+        let afterMetaEdit = ApiEntry.applyEdit(existing: staleEntry, draft: metaDraft, now: now)
+        XCTAssertEqual(afterMetaEdit.updated, now)
+        XCTAssertEqual(afterMetaEdit.secretRotatedAt, staleEntry.updated)
+        XCTAssertTrue(afterMetaEdit.isStale(now: now))
+        XCTAssertTrue(afterMetaEdit.matches("", filter: .stale, now: now))
+        XCTAssertEqual(ApiEntry.relativeAge(for: afterMetaEdit, now: now), "200 天前 · 建议检查轮换")
+
+        var wsDraft = afterMetaEdit
+        wsDraft.key = "  " + afterMetaEdit.key + "  "
+        let afterWsEdit = ApiEntry.applyEdit(existing: afterMetaEdit, draft: wsDraft, now: now.addingTimeInterval(86_400))
+        XCTAssertEqual(afterWsEdit.secretRotatedAt, afterMetaEdit.secretRotatedAt)
+        XCTAssertTrue(afterWsEdit.isStale(now: now.addingTimeInterval(86_400)))
+
+        var rotatedDraft = afterMetaEdit
+        rotatedDraft.key = "sk-rotated-9876543210fedcba"
+        let afterRotation = ApiEntry.applyEdit(existing: afterMetaEdit, draft: rotatedDraft, now: now)
+        XCTAssertEqual(afterRotation.secretRotatedAt, now)
+        XCTAssertFalse(afterRotation.isStale(now: now))
+        XCTAssertFalse(afterRotation.matches("", filter: .stale, now: now))
+        XCTAssertEqual(ApiEntry.relativeAge(for: afterRotation, now: now), "今天")
+        XCTAssertEqual(VaultStats.compute([afterMetaEdit, afterRotation], now: now).stale, 1)
+
         let src = dir.appendingPathComponent("src/vault.json")
         let dst = dir.appendingPathComponent("dst/keybox-backup.json")
         let vault = try Vault.create(at: src, password: "export-pass-123", iterations: 100_000)

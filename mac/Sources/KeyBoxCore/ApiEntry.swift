@@ -12,6 +12,7 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
     public var notes = ""
     public var created = Date()
     public var updated = Date()
+    public var secretRotatedAt: Date?
     public var lastCopied: Date?
     /// Pinned entries sort before the rest. Omitted from JSON while false, like the Windows version.
     public var pinned = false
@@ -28,7 +29,7 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, name, provider, key, baseUrl, envVar, consoleUrl, notes, created, updated, lastCopied, pinned
+        case id, name, provider, key, baseUrl, envVar, consoleUrl, notes, created, updated, secretRotatedAt, lastCopied, pinned
     }
 
     public init(from decoder: Decoder) throws {
@@ -43,6 +44,7 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
         notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
         created = try c.decodeIfPresent(Date.self, forKey: .created) ?? Date()
         updated = try c.decodeIfPresent(Date.self, forKey: .updated) ?? created
+        secretRotatedAt = try c.decodeIfPresent(Date.self, forKey: .secretRotatedAt)
         lastCopied = try c.decodeIfPresent(Date.self, forKey: .lastCopied)
         pinned = try c.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
     }
@@ -59,8 +61,45 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
         try c.encode(notes, forKey: .notes)
         try c.encode(created, forKey: .created)
         try c.encode(updated, forKey: .updated)
+        try c.encodeIfPresent(secretRotatedAt, forKey: .secretRotatedAt)
         try c.encodeIfPresent(lastCopied, forKey: .lastCopied)
         if pinned { try c.encode(true, forKey: .pinned) }
+    }
+
+    /// Effective timestamp of the last secret rotation, falling back to `updated` (which itself falls back to `created`).
+    public var effectiveSecretRotatedAt: Date { secretRotatedAt ?? updated }
+
+    public func secretAgeDays(now: Date = Date()) -> Int {
+        max(0, Int(now.timeIntervalSince(effectiveSecretRotatedAt) / 86_400))
+    }
+
+    public func isStale(now: Date = Date()) -> Bool {
+        now.timeIntervalSince(effectiveSecretRotatedAt) >= TimeInterval(VaultStats.staleDaysThreshold * 86_400)
+    }
+
+    public var isMissingEnvVar: Bool { envVar.trimmed.isEmpty }
+
+    /// Applies a validated draft to create a new entry or update an existing one.
+    /// Sets `secretRotatedAt` on new entries and on edits only when the trimmed `key` changes;
+    /// metadata-only edits preserve the effective rotation timestamp so stale status is not reset.
+    public static func applyEdit(existing: ApiEntry?, draft: ApiEntry, now: Date = Date()) -> ApiEntry {
+        var prepared = draft
+        if prepared.name.trimmed.isEmpty { prepared.name = prepared.displayName }
+        if var target = existing {
+            let keyChanged = target.key.trimmed != prepared.key.trimmed
+            let preservedRotation = target.effectiveSecretRotatedAt
+            target.copyFields(from: prepared)
+            target.updated = now
+            target.secretRotatedAt = keyChanged ? now : preservedRotation
+            return target
+        } else {
+            var fresh = ApiEntry()
+            fresh.copyFields(from: prepared)
+            fresh.created = now
+            fresh.updated = now
+            fresh.secretRotatedAt = now
+            return fresh
+        }
     }
 
     public var displayName: String {
@@ -146,9 +185,18 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
         return "\(days) 天前 · 建议检查轮换"
     }
 
-    public func matches(_ query: String, filter: EntryFilter) -> Bool {
-        if filter == .pinned && !pinned { return false }
-        if filter == .testable && !KeyTester.canTest(self) { return false }
+    public static func relativeAge(for entry: ApiEntry, now: Date = Date()) -> String {
+        relativeAge(from: entry.effectiveSecretRotatedAt, now: now)
+    }
+
+    public func matches(_ query: String, filter: EntryFilter, now: Date = Date()) -> Bool {
+        switch filter {
+        case .all: break
+        case .pinned: if !pinned { return false }
+        case .testable: if !KeyTester.canTest(self) { return false }
+        case .stale: if !isStale(now: now) { return false }
+        case .missingEnvVar: if !isMissingEnvVar { return false }
+        }
         return matches(query)
     }
 
@@ -161,6 +209,8 @@ public enum EntryFilter: String, CaseIterable, Identifiable, Sendable {
     case all
     case pinned
     case testable
+    case stale
+    case missingEnvVar
 
     public var id: String { rawValue }
 
@@ -169,6 +219,8 @@ public enum EntryFilter: String, CaseIterable, Identifiable, Sendable {
         case .all: return "全部"
         case .pinned: return "置顶"
         case .testable: return "可测"
+        case .stale: return "待轮换"
+        case .missingEnvVar: return "缺变量名"
         }
     }
 }
@@ -187,12 +239,11 @@ public struct VaultStats: Equatable, Sendable {
         var testable = 0
         var missingEnv = 0
         var stale = 0
-        let threshold = TimeInterval(staleDaysThreshold * 86_400)
         for entry in entries {
             if entry.pinned { pinned += 1 }
             if KeyTester.canTest(entry) { testable += 1 }
-            if entry.envVar.trimmed.isEmpty { missingEnv += 1 }
-            if now.timeIntervalSince(entry.updated) >= threshold { stale += 1 }
+            if entry.isMissingEnvVar { missingEnv += 1 }
+            if entry.isStale(now: now) { stale += 1 }
         }
         return VaultStats(total: entries.count, pinned: pinned, testable: testable, missingEnvVar: missingEnv, stale: stale)
     }
@@ -213,15 +264,21 @@ public struct EntryFilterCache {
     private var cachedEntries: [ApiEntry] = []
     private var cachedQuery = ""
     private var cachedFilter: EntryFilter = .all
+    private var cachedStaleDay: Int?
     private var hasComputed = false
 
     public init() {}
 
-    public static func filterAndSort(_ entries: [ApiEntry], query: String, filter: EntryFilter = .all) -> [ApiEntry] {
+    public static func filterAndSort(_ entries: [ApiEntry], query: String, filter: EntryFilter = .all, now: Date = Date()) -> [ApiEntry] {
         let terms = ApiEntry.searchTerms(for: query)
         let matched = entries.filter { entry in
-            if filter == .pinned && !entry.pinned { return false }
-            if filter == .testable && !KeyTester.canTest(entry) { return false }
+            switch filter {
+            case .all: break
+            case .pinned: if !entry.pinned { return false }
+            case .testable: if !KeyTester.canTest(entry) { return false }
+            case .stale: if !entry.isStale(now: now) { return false }
+            case .missingEnvVar: if !entry.isMissingEnvVar { return false }
+            }
             return terms.isEmpty || entry.matches(terms: terms)
         }
         return matched.sorted {
@@ -231,16 +288,18 @@ public struct EntryFilterCache {
     }
 
     @discardableResult
-    public mutating func update(entries: [ApiEntry], query: String, filter: EntryFilter = .all) -> [ApiEntry] {
-        if hasComputed && cachedQuery == query && cachedFilter == filter && cachedEntries == entries {
+    public mutating func update(entries: [ApiEntry], query: String, filter: EntryFilter = .all, now: Date = Date()) -> [ApiEntry] {
+        let staleDay: Int? = filter == .stale ? Int(now.timeIntervalSince1970 / 86_400) : nil
+        if hasComputed && cachedQuery == query && cachedFilter == filter && cachedStaleDay == staleDay && cachedEntries == entries {
             return filtered
         }
         cachedEntries = entries
         cachedQuery = query
         cachedFilter = filter
+        cachedStaleDay = staleDay
         hasComputed = true
         sortCount += 1
-        filtered = Self.filterAndSort(entries, query: query, filter: filter)
+        filtered = Self.filterAndSort(entries, query: query, filter: filter, now: now)
         return filtered
     }
 }

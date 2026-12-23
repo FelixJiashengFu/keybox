@@ -388,6 +388,26 @@ final class VaultModel: ObservableObject {
         selection = list.first?.id
     }
 
+    func applyHygieneFilter(_ filter: EntryFilter) {
+        guard isUnlocked, draft == nil, !saving else { return }
+        if !search.isEmpty { search = "" }
+        entryFilter = filter
+        rebuildFiltered()
+        selection = filtered.first?.id
+        focusMainWindow()
+    }
+
+    func focusMainWindow() {
+        let main = NSApp.windows.first { $0.title == "密钥匣" }
+            ?? NSApp.windows.first { $0.isVisible && !$0.title.contains("设置") }
+        main?.makeKeyAndOrderFront(nil)
+        if #available(macOS 14, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
+    }
+
     func delete(_ e: ApiEntry) async {
         guard let v = vault, draft == nil, !saving, entry(e.id) == e else { return }
         let index = filtered.firstIndex { $0.id == e.id } ?? 0
@@ -759,14 +779,14 @@ final class VaultModel: ObservableObject {
         if d.name.trimmed.isEmpty { d.name = d.displayName }
         let isNew = editingID == nil
         var next = entries
+        let now = Date()
         let saved: ApiEntry
         if let id = editingID, let i = next.firstIndex(where: { $0.id == id }) {
-            next[i].copyFields(from: d)
-            next[i].updated = Date()
-            saved = next[i]
+            let updated = ApiEntry.applyEdit(existing: next[i], draft: d, now: now)
+            next[i] = updated
+            saved = updated
         } else {
-            var fresh = ApiEntry()
-            fresh.copyFields(from: d)
+            let fresh = ApiEntry.applyEdit(existing: nil, draft: d, now: now)
             next.append(fresh)
             saved = fresh
         }

@@ -460,14 +460,16 @@ struct SidebarView: View {
         .disabled(model.draft != nil || model.saving)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !model.entries.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(EntryFilter.allCases) { f in
-                        Button(f.label) { model.entryFilter = f }
+                let stats = VaultStats.compute(model.entries)
+                let filters = visibleFilters(for: stats)
+                FlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(filters) { f in
+                        Button(filterLabel(for: f, stats: stats)) { model.entryFilter = f }
                             .modifier(FilterPillAction(active: model.entryFilter == f))
                             .controlSize(.small)
                     }
-                    Spacer()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .disabled(model.draft != nil || model.saving)
@@ -485,6 +487,21 @@ struct SidebarView: View {
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 8)
+        }
+    }
+
+    private func visibleFilters(for stats: VaultStats) -> [EntryFilter] {
+        var filters: [EntryFilter] = [.all, .pinned, .testable]
+        if stats.stale > 0 || model.entryFilter == .stale { filters.append(.stale) }
+        if stats.missingEnvVar > 0 || model.entryFilter == .missingEnvVar { filters.append(.missingEnvVar) }
+        return filters
+    }
+
+    private func filterLabel(for filter: EntryFilter, stats: VaultStats) -> String {
+        switch filter {
+        case .stale: return stats.stale > 0 ? "\(filter.label) \(stats.stale)" : filter.label
+        case .missingEnvVar: return stats.missingEnvVar > 0 ? "\(filter.label) \(stats.missingEnvVar)" : filter.label
+        default: return filter.label
         }
     }
 
@@ -509,6 +526,12 @@ struct EntryRow: View {
                 }
             }
             Spacer(minLength: 4)
+            if entry.isStale() {
+                Image(systemName: "clock.badge.exclamationmark")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .help("密钥已 \(entry.secretAgeDays()) 天未轮换，建议检查轮换")
+            }
             if entry.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
