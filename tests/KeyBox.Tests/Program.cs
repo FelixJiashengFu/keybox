@@ -293,6 +293,25 @@ try
     Check("EntryFilter.All matches all", testableEntry.Matches("", EntryFilter.All) && customEntry.Matches("", EntryFilter.All));
     Check("EntryFilter.Pinned matches pinned only", testableEntry.Matches("", EntryFilter.Pinned) && !customEntry.Matches("", EntryFilter.Pinned));
     Check("EntryFilter.Testable matches testable only", testableEntry.Matches("", EntryFilter.Testable) && !customEntry.Matches("", EntryFilter.Testable));
+    Check("EntryFilterInfo detects active filters and search",
+        !EntryFilterInfo.IsFiltered("", EntryFilter.All)
+        && !EntryFilterInfo.IsFiltered("   ", EntryFilter.All)
+        && EntryFilterInfo.IsFiltered("deep", EntryFilter.All)
+        && EntryFilterInfo.IsFiltered("", EntryFilter.Pinned)
+        && EntryFilterInfo.IsFiltered("", EntryFilter.Testable));
+    Check("EntryFilterInfo sidebar empty copy mentions active filter",
+        EntryFilterInfo.SidebarEmptyHint(0, "", EntryFilter.All) == "保存的 Key 会列在这里"
+        && EntryFilterInfo.SidebarEmptyHint(3, "xyz", EntryFilter.All) == "没有匹配的 Key"
+        && EntryFilterInfo.SidebarEmptyHint(3, "", EntryFilter.Pinned).Contains("置顶")
+        && EntryFilterInfo.SidebarEmptyHint(3, "", EntryFilter.Testable).Contains("可测")
+        && EntryFilterInfo.SidebarEmptyHint(3, "xyz", EntryFilter.Pinned).Contains("置顶"));
+    Check("EntryFilterInfo detail empty copy explains active filter or search",
+        EntryFilterInfo.DetailEmptyDescription(0, 0, "", EntryFilter.All).Contains("Ctrl+Shift+V")
+        && EntryFilterInfo.DetailEmptyDescription(3, 2, "", EntryFilter.All) == "在左边选一个，或者换个搜索词。"
+        && EntryFilterInfo.DetailEmptyDescription(3, 0, "xyz", EntryFilter.All).Contains("重置筛选")
+        && EntryFilterInfo.DetailEmptyDescription(3, 0, "", EntryFilter.Pinned).Contains("置顶")
+        && EntryFilterInfo.DetailEmptyDescription(3, 0, "", EntryFilter.Testable).Contains("可测")
+        && EntryFilterInfo.DetailEmptyDescription(3, 0, "xyz", EntryFilter.Testable).Contains("可测"));
     Check("FormatRelativeAge today", ApiEntry.FormatRelativeAge(now, now) == "今天");
     Check("FormatRelativeAge days", ApiEntry.FormatRelativeAge(now.AddDays(-5), now) == "5 天前");
     Check("FormatRelativeAge months", ApiEntry.FormatRelativeAge(now.AddDays(-45), now) == "1 个月前");

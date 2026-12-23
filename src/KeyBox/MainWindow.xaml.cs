@@ -102,6 +102,8 @@ public partial class MainWindow : Window
         // so the current selection and the detail scroll position stay put.
         view.IsLiveSorting = true;
         view.LiveSortingProperties.Add(nameof(ApiEntry.Pinned));
+        view.IsLiveFiltering = true;
+        view.LiveFilteringProperties.Add(nameof(ApiEntry.Pinned));
         EntryList.ItemsSource = view;
         ProviderBox.ItemsSource = Providers.All.Select(p => p.Name).ToList();
 
@@ -718,8 +720,21 @@ public partial class MainWindow : Window
         FilterBar.Visibility = Shown(entries.Count > 0);
         CountText.Text = entries.Count == 0 ? "" : view.Count == entries.Count ? $"{entries.Count} 个" : $"{view.Count} / {entries.Count}";
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ListHint.Text = entries.Count == 0 ? "保存的 Key 会列在这里" : activeFilter == EntryFilter.All ? "没有匹配的 Key" : "当前筛选下没有 Key";
-        ListHint.Visibility = view.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ListHint.Text = EntryFilterInfo.SidebarEmptyHint(entries.Count, SearchBox.Text, activeFilter);
+        ListEmptyPanel.Visibility = Shown(view.Count == 0);
+        ListResetFilterButton.Visibility = Shown(entries.Count > 0 && view.Count == 0 && EntryFilterInfo.IsFiltered(SearchBox.Text, activeFilter));
+    }
+
+    void ResetFiltersClick(object sender, RoutedEventArgs e) => ResetFilters();
+
+    void ResetFilters()
+    {
+        if (vault is null || draft is not null || saving) return;
+        bool hadSearch = SearchBox.Text.Length > 0;
+        SetActiveFilter(EntryFilter.All, refresh: !hadSearch);
+        if (hadSearch) SearchBox.Text = "";
+        if (view.Count > 0) EntryList.SelectedIndex = 0;
+        else ShowEmpty();
     }
 
     void FilterClick(object sender, RoutedEventArgs e)
@@ -800,8 +815,23 @@ public partial class MainWindow : Window
         try
         {
             if (!await TryPersistAsync(currentVault, next, generation)) return;
+            int index = Math.Max(0, view.IndexOf(entry));
             entry.Pinned = targetPinned;
-            EntryList.ScrollIntoView(entry);
+            UpdateListStatus();
+            if (view.Contains(entry))
+            {
+                EntryList.ScrollIntoView(entry);
+            }
+            else if (view.Count > 0)
+            {
+                if (EntryList.SelectedItem is null || !view.Contains(EntryList.SelectedItem))
+                    EntryList.SelectedIndex = Math.Min(index, view.Count - 1);
+            }
+            else
+            {
+                EntryList.SelectedItem = null;
+                ShowEmpty();
+            }
             ShowToast(entry.Pinned ? $"已置顶「{entry.DisplayName}」，排在列表最前" : $"已取消置顶「{entry.DisplayName}」");
         }
         finally
@@ -823,11 +853,11 @@ public partial class MainWindow : Window
         DetailView.Visibility = EditView.Visibility = Visibility.Collapsed;
         EmptyView.Visibility = Visibility.Visible;
         bool none = entries.Count == 0;
+        bool canReset = !none && view.Count == 0 && EntryFilterInfo.IsFiltered(SearchBox.Text, activeFilter);
         EmptyTitle.Text = none ? "还没有保存任何 API Key" : "没有选中的 Key";
-        EmptyText.Text = none
-            ? "按 Ctrl+Shift+V 粘贴 Key 或整段配置。先预览，再保存到本机加密库。"
-            : "在左边选一个，或者换个搜索词。";
+        EmptyText.Text = EntryFilterInfo.DetailEmptyDescription(entries.Count, view.Count, SearchBox.Text, activeFilter);
         EmptyPasteButton.Visibility = Shown(none);
+        EmptyResetFilterButton.Visibility = Shown(canReset);
     }
 
     void ShowDetail(ApiEntry entry)
@@ -1459,7 +1489,7 @@ public partial class MainWindow : Window
     }
 
     void SetListEnabled(bool enabled) =>
-        EntryList.IsEnabled = SearchBox.IsEnabled = FilterBar.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
+        EntryList.IsEnabled = SearchBox.IsEnabled = FilterBar.IsEnabled = ListResetFilterButton.IsEnabled = EmptyResetFilterButton.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
 
     // ───────────────────────── dialogs ─────────────────────────
 

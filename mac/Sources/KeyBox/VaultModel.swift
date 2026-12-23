@@ -127,7 +127,7 @@ final class VaultModel: ObservableObject {
         filtered = filterCache.update(entries: entries, query: search, filter: entryFilter)
     }
 
-    var selected: ApiEntry? { entries.first { $0.id == selection } }
+    var selected: ApiEntry? { filtered.first { $0.id == selection } }
     func entry(_ id: ApiEntry.ID) -> ApiEntry? { entries.first { $0.id == id } }
 
     var quickUnlockReady: Bool { settings.quickUnlock && !isCreating }
@@ -388,6 +388,25 @@ final class VaultModel: ObservableObject {
         selection = list.first?.id
     }
 
+    func resetFilters() {
+        guard isUnlocked, draft == nil, !saving else { return }
+        if !search.isEmpty { search = "" }
+        if entryFilter != .all { entryFilter = .all }
+        selection = filtered.first?.id
+    }
+
+    private func revealAndSelect(_ id: ApiEntry.ID?) {
+        guard let id else {
+            keepSelectionVisible()
+            return
+        }
+        if !filtered.contains(where: { $0.id == id }) {
+            search = ""
+            entryFilter = .all
+        }
+        selection = id
+    }
+
     func delete(_ e: ApiEntry) async {
         guard let v = vault, draft == nil, !saving, entry(e.id) == e else { return }
         let index = filtered.firstIndex { $0.id == e.id } ?? 0
@@ -412,7 +431,10 @@ final class VaultModel: ObservableObject {
         defer { if generation == lockGeneration { saving = false } }
         guard await persistAsync(next, on: v, generation: generation) else { return }
         entries = next
-        selection = e.id
+        if filtered.contains(where: { $0.id == e.id }) {
+            selection = e.id
+        }
+        keepSelectionVisible()
         showToast(pinned ? "已置顶「\(e.displayName)」，排在列表最前" : "已取消置顶「\(e.displayName)」")
     }
 
@@ -776,11 +798,7 @@ final class VaultModel: ObservableObject {
         guard await persistAsync(next, on: v, generation: generation, inlineEditError: true) else { return false }
         entries = next
         cancelEdit()
-        if !filtered.contains(where: { $0.id == saved.id }) {
-            search = ""
-            entryFilter = .all
-        }
-        selection = saved.id
+        revealAndSelect(saved.id)
         showToast((isNew ? "已保存「" : "已更新「") + saved.displayName + "」")
         return true
     }
@@ -810,8 +828,7 @@ final class VaultModel: ObservableObject {
             if preview.candidates.count == 1, preview.skipped == 0, preview.repeated == 0,
                let item = preview.candidates.first {
                 if let existing = entries.first(where: { $0.key.trimmed == item.value }) {
-                    search = ""
-                    selection = existing.id
+                    revealAndSelect(existing.id)
                     showToast("这个 Key 已保存，已定位到原条目。", severity: .info)
                 } else {
                     beginAdd()
@@ -838,8 +855,7 @@ final class VaultModel: ObservableObject {
         guard await persistAsync(next, on: v, generation: generation) else { return }
         entries = next
         importRequest = nil
-        search = ""
-        selection = added.first?.id
+        revealAndSelect(added.first?.id)
         showToast("已导入 \(added.count) 个 Key")
     }
 

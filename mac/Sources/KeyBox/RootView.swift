@@ -475,8 +475,22 @@ struct SidebarView: View {
         }
         .overlay {
             if items.isEmpty {
-                Text(model.entries.isEmpty ? "保存的 Key 会列在这里" : model.entryFilter == .all ? "没有匹配的 Key" : "当前筛选下没有 Key")
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 10) {
+                    Text(EntryFilterCopy.sidebarEmptyHint(
+                        totalEntries: model.entries.count,
+                        query: model.search,
+                        filter: model.entryFilter
+                    ))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    if !model.entries.isEmpty && EntryFilterCopy.isFiltered(query: model.search, filter: model.entryFilter) {
+                        Button("重置筛选") { model.resetFilters() }
+                            .modifier(VaultSecondaryAction())
+                            .controlSize(.small)
+                            .disabled(model.draft != nil || model.saving)
+                    }
+                }
+                .padding(.horizontal, 16)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -524,15 +538,21 @@ struct EmptyStateView: View {
     @EnvironmentObject var model: VaultModel
 
     var body: some View {
+        let canReset = !model.entries.isEmpty
+            && model.filtered.isEmpty
+            && EntryFilterCopy.isFiltered(query: model.search, filter: model.entryFilter)
         VStack(spacing: 10) {
             Image(systemName: "key")
                 .font(.system(size: 42))
                 .foregroundStyle(.tertiary)
             Text(model.entries.isEmpty ? "还没有保存任何 API Key" : "没有选中的 Key")
                 .font(.title3).fontWeight(.semibold)
-            Text(model.entries.isEmpty
-                 ? "粘贴单个 Key、请求头、.env 或 JSON。先在本机识别，再由你确认保存。"
-                 : "在左边选一个，或者换个搜索词。")
+            Text(EntryFilterCopy.detailEmptyDescription(
+                totalEntries: model.entries.count,
+                visibleEntries: model.filtered.count,
+                query: model.search,
+                filter: model.entryFilter
+            ))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
@@ -547,6 +567,12 @@ struct EmptyStateView: View {
                 }
                 .controlSize(.large)
                 .padding(.top, 6)
+            } else if canReset {
+                Button("重置筛选") { model.resetFilters() }
+                    .modifier(VaultSecondaryAction())
+                    .controlSize(.large)
+                    .disabled(model.draft != nil || model.saving)
+                    .padding(.top, 6)
             }
         }
         .padding(40)

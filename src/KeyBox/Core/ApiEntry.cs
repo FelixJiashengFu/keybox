@@ -6,6 +6,41 @@ namespace KeyBox.Core;
 
 public enum EntryFilter { All, Pinned, Testable }
 
+public static class EntryFilterInfo
+{
+    public static string Label(EntryFilter filter) => filter switch
+    {
+        EntryFilter.Pinned => "置顶",
+        EntryFilter.Testable => "可测",
+        _ => "全部",
+    };
+
+    public static bool IsFiltered(string query, EntryFilter filter) =>
+        filter != EntryFilter.All || !string.IsNullOrWhiteSpace(query);
+
+    public static string SidebarEmptyHint(int totalEntries, string query, EntryFilter filter)
+    {
+        if (totalEntries == 0) return "保存的 Key 会列在这里";
+        bool hasQuery = !string.IsNullOrWhiteSpace(query);
+        if (filter == EntryFilter.All) return hasQuery ? "没有匹配的 Key" : "当前筛选下没有 Key";
+        return hasQuery ? $"「{Label(filter)}」筛选下没有匹配的 Key" : $"「{Label(filter)}」筛选下没有 Key";
+    }
+
+    public static string DetailEmptyDescription(int totalEntries, int visibleEntries, string query, EntryFilter filter)
+    {
+        if (totalEntries == 0)
+            return "按 Ctrl+Shift+V 粘贴 Key 或整段配置。先预览，再保存到本机加密库。";
+        if (visibleEntries > 0)
+            return "在左边选一个，或者换个搜索词。";
+        bool hasQuery = !string.IsNullOrWhiteSpace(query);
+        if (filter == EntryFilter.All)
+            return hasQuery ? "当前搜索没有匹配的 Key，可以换个搜索词或重置筛选。" : "在左边选一个，或者换个搜索词。";
+        return hasQuery
+            ? $"当前「{Label(filter)}」筛选与搜索隐藏了全部 Key，可重置筛选查看全部。"
+            : $"当前「{Label(filter)}」筛选隐藏了全部 Key，可重置筛选查看全部。";
+    }
+}
+
 public sealed record VaultStats(int Total, int Pinned, int Testable, int MissingEnvVar, int Stale)
 {
     public const int StaleDaysThreshold = 180;
