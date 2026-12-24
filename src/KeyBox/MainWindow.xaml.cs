@@ -707,6 +707,27 @@ public partial class MainWindow : Window
         }
     }
 
+    async Task<bool> RunGuardedPersistAsync(Vault targetVault, List<ApiEntry> next, Action onSaved, bool inlineEditError = false)
+    {
+        var generation = lockGeneration;
+        saving = true;
+        UpdateInteractionState();
+        try
+        {
+            if (!await TryPersistAsync(targetVault, next, generation, inlineEditError: inlineEditError)) return false;
+            onSaved();
+            return true;
+        }
+        finally
+        {
+            if (generation == lockGeneration)
+            {
+                saving = false;
+                UpdateInteractionState();
+            }
+        }
+    }
+
     void RefreshList()
     {
         view.Refresh();
@@ -794,24 +815,12 @@ public partial class MainWindow : Window
             clone.Pinned = targetPinned;
             return clone;
         }).ToList();
-        var generation = lockGeneration;
-        saving = true;
-        UpdateInteractionState();
-        try
+        await RunGuardedPersistAsync(currentVault, next, () =>
         {
-            if (!await TryPersistAsync(currentVault, next, generation)) return;
             entry.Pinned = targetPinned;
             EntryList.ScrollIntoView(entry);
             ShowToast(entry.Pinned ? $"已置顶「{entry.DisplayName}」，排在列表最前" : $"已取消置顶「{entry.DisplayName}」");
-        }
-        finally
-        {
-            if (generation == lockGeneration)
-            {
-                saving = false;
-                UpdateInteractionState();
-            }
-        }
+        });
     }
 
     // ───────────────────────── detail ─────────────────────────
@@ -1154,26 +1163,14 @@ public partial class MainWindow : Window
             || vault is not { } currentVault || draft is not null || saving || !entries.Contains(entry)) return;
         int index = Math.Max(0, view.IndexOf(entry));
         var next = entries.Where(x => x != entry).ToList();
-        var generation = lockGeneration;
-        saving = true;
-        UpdateInteractionState();
-        try
+        await RunGuardedPersistAsync(currentVault, next, () =>
         {
-            if (!await TryPersistAsync(currentVault, next, generation)) return;
             entries.Remove(entry);
             RefreshList();
             if (view.Count > 0) EntryList.SelectedIndex = Math.Min(index, view.Count - 1);
             else ShowEmpty();
             ShowToast("已删除「" + entry.DisplayName + "」");
-        }
-        finally
-        {
-            if (generation == lockGeneration)
-            {
-                saving = false;
-                UpdateInteractionState();
-            }
-        }
+        });
     }
 
     // ───────────────────────── add / edit ─────────────────────────
@@ -1378,28 +1375,15 @@ public partial class MainWindow : Window
         if (index < 0) next.Add(saved);
         else next[index] = saved;
 
-        var generation = lockGeneration;
-        saving = true;
-        UpdateInteractionState();
-        try
+        return await RunGuardedPersistAsync(currentVault, next, () =>
         {
-            if (!await TryPersistAsync(currentVault, next, generation, inlineEditError: true)) return false;
             if (index < 0) entries.Add(saved);
             else entries[index] = saved;
             EndEdit();
             RefreshList();
             Select(saved);
             ShowToast(isNew ? "已保存「" + saved.DisplayName + "」" : "已更新「" + saved.DisplayName + "」");
-            return true;
-        }
-        finally
-        {
-            if (generation == lockGeneration)
-            {
-                saving = false;
-                UpdateInteractionState();
-            }
-        }
+        }, inlineEditError: true);
     }
 
     async Task<bool> ConfirmLeaveDirtyEditAsync()
@@ -1478,25 +1462,13 @@ public partial class MainWindow : Window
         var next = new List<ApiEntry>(entries.Count + added.Count);
         next.AddRange(entries);
         next.AddRange(added);
-        var generation = lockGeneration;
-        saving = true;
-        UpdateInteractionState();
-        try
+        await RunGuardedPersistAsync(currentVault, next, () =>
         {
-            if (!await TryPersistAsync(currentVault, next, generation)) return;
             entries.AddRange(added);
             UpdateListStatus();
             Select(added[0]);
             ShowToast($"已导入 {added.Count} 个 Key");
-        }
-        finally
-        {
-            if (generation == lockGeneration)
-            {
-                saving = false;
-                UpdateInteractionState();
-            }
-        }
+        });
     }
 
     void SettingsClick(object sender, RoutedEventArgs e)
