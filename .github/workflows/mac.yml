@@ -63,6 +63,17 @@ jobs:
       - name: UI snapshot run
         run: scripts/ui-snapshot.sh ../shots
 
+      # For a snapshot run on a real Mac, with its own macOS version, display and appearance.
+      - name: Pack the debug app
+        if: github.event_name == 'workflow_dispatch'
+        run: ditto -c -k --keepParent "dist/debug/密钥匣.app" dist/KeyBox-mac-debug.zip
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: KeyBox-mac-debug
+          path: mac/dist/KeyBox-mac-debug.zip
+
       - name: Build release app
         run: scripts/build-app.sh release
 

@@ -1,43 +1,64 @@
 # 密钥匣 KeyBox
 
-KeyBox 是 Windows 和 macOS 上的本地 API 密钥库。把一个 Key 或一段配置粘贴进来，核对识别结果，再保存。两端沿用相同的 `vault.json` 格式，可以用同一个主密码打开。
+[![最新版本](https://img.shields.io/github/v/release/FelixJiashengFu/keybox?label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC)](https://github.com/FelixJiashengFu/keybox/releases/latest)
+[![windows](https://github.com/FelixJiashengFu/keybox/actions/workflows/windows.yml/badge.svg?branch=main)](https://github.com/FelixJiashengFu/keybox/actions/workflows/windows.yml)
+[![mac](https://github.com/FelixJiashengFu/keybox/actions/workflows/mac.yml/badge.svg?branch=main)](https://github.com/FelixJiashengFu/keybox/actions/workflows/mac.yml)
+[![MIT](https://img.shields.io/github/license/FelixJiashengFu/keybox?label=%E8%AE%B8%E5%8F%AF%E8%AF%81)](LICENSE)
 
-**1.3.0** 包含 52 个服务商预设、43 种前缀和 17 个内置连接测试。完整清单见 [Providers.cs](src/KeyBox/Core/Providers.cs)。[下载已发布版本](../../releases)时请核对版本号，也可直接从本分支构建。
+Windows 和 macOS 上的本地 API 密钥库。粘贴一个 Key 或一段配置，核对识别结果，再加密保存在自己的电脑上。两端使用相同的 `vault.json` 格式，用同一个主密码就能打开。
 
-### 1.3.0 升级亮点
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-list-dark.png">
+  <img alt="macOS 上的密钥列表与详情" src="docs/images/mac-list-light.png">
+</picture>
 
-- **备份能导出，也能导回来**：首次启动、密钥库损坏时和设置页都可以选择加密备份。先用备份自己的主密码验证，再恢复。解锁状态下可选「合并缺失条目」或「替换当前密钥库」，替换前的版本保留在 `vault.json.bak`，仍用原主密码打开。
-- **该换的 Key 会提醒**：单独记录 Key 的轮换时间，改备注不会重置。超过 180 天的条目在列表和详情页提示，侧栏多出「待轮换」和「缺变量名」筛选，设置页可一键跳转。
-- **键盘更顺手**：Ctrl+D / ⌘D 以此新建，列表中按 Delete / ⌫ 删除（需确认）。Windows 列表里按 Enter 复制，保存或取消后焦点回到所选条目。
-- **导入时不丢勾选**：保存期间窗口保持打开，失败原因就地显示。Windows 粘贴 500 项也不会卡住窗口。
-- **更圆的按钮**：Windows 的按钮两端原来是尖的椭圆，现在是真正的半圆。图标按钮是正圆，主按钮带柔光，按下会轻轻回弹（系统关闭动画时不动）。macOS 13–15 也用上了真正的胶囊按钮。
-- **细节修正**：剪贴板被占用时不再卡界面，退出时仍会短暂重试清除。空闲锁定不受系统时间回拨影响。较短的 Key 掩码只露出首尾各 2 位。搜索支持全角空格。小屏幕上窗口不会超出工作区。
+## 下载
 
-### 1.2.0 升级亮点
+到[最新版本](https://github.com/FelixJiashengFu/keybox/releases/latest)页面下载，页面上的 `SHA256SUMS.txt` 可以核对文件。
 
-- **体验与界面焕新**：Windows 与 macOS 全部按钮升级为圆润胶囊风格（macOS 26 适配 Liquid Glass 胶囊，macOS 13–15 保持统一胶囊圆角）。卡片、横幅与提示条圆角同步柔和化，并支持语义化提示等级（成功 / 信息 / 错误）。
-- **快速筛选胶囊与模板新建**：侧栏新增 `全部` / `置顶` / `可测` 筛选胶囊，可与搜索叠加；右键条目支持「以此新建（保留配置）」，清空 Key 后直接打开新草稿。
-- **密钥库概览、相对时间与加密备份导出**：设置页展示本地条目健康概览（总数 / 置顶 / 可测 / 未填变量名 / 超 180 天未更新）并提供「导出加密备份…」（始终只复制已加密的 `vault.json`，拒绝覆盖活动库及 `.bak`，macOS 保持 `0o600` 权限）；详情页底部显示相对更新时间和超过 180 天的轮换提醒。
-- **更稳的编辑、保存与恢复**：全链路异步串行写入（不卡界面）+ `EntryCollection` 批量刷新、未保存改动离开确认与空闲自动锁定内存加密草稿恢复、引导式锁屏损坏恢复与仅结构变更轮换 `.bak`、批量导入分拣工具栏与冲突徽标、主密码与编辑 Key 内联显隐切换、首次创建实时强度提示、可取消连接测试与并发 DeepSeek 探针、30 秒显隐与剪贴板实时倒计时横幅。
-- **安全与现代化**：macOS 数据目录与密钥库强制 `0o700`/`0o600` POSIX 权限；免密解锁移至后台线程；Windows `user32.dll` 全面迁移至 `[LibraryImport]`；macOS 迁移至 `.foregroundStyle`、`Task.sleep(for:)`、Swift `Regex` 与 macOS 13 兼容的 `onChangeCompat`。
+| 平台 | 文件 | 安装 |
+| --- | --- | --- |
+| Windows x64 | `KeyBox-<版本>-windows-x64.zip` | 解压后运行 `dist\KeyBox.exe`，不需要另装 .NET。运行 `install.ps1` 可安装到当前用户并创建快捷方式。 |
+| macOS 13+ | `KeyBox-<版本>-mac-universal.zip` | 解压后把「密钥匣」拖进「应用程序」。Apple 芯片和 Intel 通用。 |
+
+Windows 程序没有代码签名，Mac 应用没有经过 Apple 公证，首次打开时系统会拦一下：
+
+- **Windows**：在 SmartScreen 提示里点「更多信息」→「仍要运行」。
+- **macOS**：先打开一次，再到「系统设置」→「隐私与安全性」，点「仍要打开」。
+
+## 能做什么
+
+- **粘贴即识别**：支持原始 Key、`.env`、`export`、`$env:`、请求头和 JSON。内置 [52 个服务商预设](src/KeyBox/Core/Providers.cs)，自动补齐 Base URL、变量名和控制台网址。
+- **找得到，用得快**：搜索、置顶和筛选，双击就能复制。复制的 Key 默认 30 秒后从剪贴板清除。
+- **接到终端里**：生成 PowerShell、Bash 和 `.env` 行，或写入用户环境变量（Mac 为 `~/.zshrc`）。Windows 还能打开一个只带这个 Key 的临时终端。
+- **测一下还能不能用**：17 个服务商有内置连接测试，只在你点击时发送 Key。
+- **提醒你更换**：Key 超过 180 天没换会有提示，改备注不会重置时间。
+- **备份能导出，也能导回来**：备份始终是加密文件。换电脑时用它恢复，也可以合并到现有密钥库。
 
 ## 界面预览
 
-![创建密钥匣](docs/images/create-vault.png)
-
-首次使用时设置主密码创建密钥匣。主密码只用于本机加密，应用不保存它，也没有找回功能。
-
-![密钥列表与详情](docs/images/key-list.png)
-
-主界面左侧是搜索和密钥列表，右侧显示选中 Key 的掩码、Base URL、环境变量、控制台网址和连接测试。复制、临时终端和复制配置行都在详情页。在详情页点「置顶」或右键列表条目，可以把常用的 Key 固定在列表最前；置顶状态随条目一起加密保存，Windows 和 Mac 两端通用。
-
-![新增 Key 自动填充](docs/images/key-edit-autofill.png)
-
-粘贴一条 Key 后会按前缀识别服务商，并补齐名称、Base URL、环境变量名和控制台网址；手动改过的字段会保留。
-
-![智能粘贴导入预览](docs/images/smart-paste-preview.png)
-
-粘贴多条配置时先显示掩码预览，核对服务商识别结果再导入。Windows 按 Ctrl+Shift+V，macOS 按 ⇧⌘V。
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/windows-create.png" alt="在 Windows 上首次创建密钥匣"><br>
+      <b>创建密钥匣</b><br>主密码只用于本机加密。应用不保存它，也没有找回功能。
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/windows-edit.png" alt="粘贴 Key 后自动填充服务商信息"><br>
+      <b>新增时自动填充</b><br>按前缀和变量名识别服务商，手动改过的字段会保留。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/windows-rotation.png" alt="超过 180 天未轮换的 Key 显示提醒"><br>
+      <b>太久没换的提醒</b><br>用「待轮换」筛选集中处理，更新密钥后提醒消失。
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/windows-import.png" alt="智能粘贴导入预览"><br>
+      <b>批量导入预览</b><br>先看掩码和识别结果，再勾选导入。有冲突的条目不会默认勾选。
+    </td>
+  </tr>
+</table>
 
 ## 先试一次智能粘贴
 
@@ -86,11 +107,17 @@ TAVILY_API_KEY=demo-tavily
 - 内置连接测试拒绝重定向、账号密码式 URL、查询参数和片段。HTTP 仅允许 `localhost`、`127.0.0.1`、`[::1]`。更换预设地址、使用自定义地址或检测到服务商不一致时，每次都需确认接收方。响应上限 2 MiB，界面不回显原始错误正文。
 - Windows 免密解锁默认关闭。用同一 Windows 用户身份运行的程序也可能使用 DPAPI 解开保存在本机的密钥。锁定无法保护已经交给其他程序的明文。
 
-## 安装和开发
+## 更新记录
+
+**1.3.0** 新增从加密备份恢复、轮换提醒、「待轮换」和「缺变量名」筛选，按钮改为真正的半圆和正圆，并修复了剪贴板占用时卡住界面等问题。
+
+各版本的完整说明见 [Releases](https://github.com/FelixJiashengFu/keybox/releases)。
+
+## 从源码构建
 
 ### Windows x64
 
-从源码构建需要 .NET 10 SDK。普通包需要 .NET 10 Desktop Runtime，自包含包可单独运行。
+需要 .NET 10 SDK。加 `-SelfContained` 会带上运行时，和发布的下载包一样。不加则体积更小，但运行时需要 .NET 10 Desktop Runtime。
 
 ```powershell
 dotnet run --project tests/KeyBox.Tests
@@ -105,7 +132,7 @@ dotnet run --project tests/KeyBox.Tests
 dotnet run --project tests/KeyBox.UiSmoke -- dist/KeyBox.exe shots --skip-clipboard
 ```
 
-CI 在隔离的 Windows 桌面上运行完整界面检查，包含剪贴板读写、导入预览、自定义地址确认和空闲锁定。应用本身可用 `KeyBox.exe --data <目录>` 指定独立数据目录。
+CI 在隔离的 Windows 桌面上运行完整界面检查，包含剪贴板读写、导入预览、备份恢复、自定义地址确认和空闲锁定。应用本身可用 `KeyBox.exe --data <目录>` 指定独立数据目录。
 
 ### macOS 13+
 
@@ -115,7 +142,17 @@ swift test
 scripts/build-app.sh
 ```
 
-将 `mac/dist/KeyBox-mac.zip` 解压，把「密钥匣」拖进「应用程序」。通用包包含 Apple 芯片和 Intel 二进制，仅做了本地签名，未经 Apple 公证。请核对下载来源。macOS 26 在支持的 SDK 下使用 [SwiftUI Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views)，旧版使用系统材质。Windows 采用 WPF 绘制玻璃风格，关闭系统透明效果时切换为实色。
+生成的 `mac/dist/KeyBox-mac.zip` 是通用包，只做了本地签名。需要完整的 Xcode，只装命令行工具不够。macOS 26 及以上在支持的 SDK 下使用 [SwiftUI Liquid Glass](https://developer.apple.com/documentation/SwiftUI/Applying-Liquid-Glass-to-custom-views)，旧版使用系统材质。Windows 采用 WPF 绘制玻璃风格，关闭系统透明效果时切换为实色。
+
+```bash
+# 界面检查：使用临时密钥库，不碰剪贴板
+scripts/build-app.sh debug
+scripts/ui-snapshot.sh ../shots --skip-clipboard
+```
+
+### 更新本页截图
+
+截图来自 CI 的界面检查。手动运行 windows 工作流并勾选 `showcase`，可得到深色、高分辨率的 Windows 截图。本页的 macOS 截图来自手动运行的 mac 工作流（`macos-26`），浅色和深色各保存一套（`20-` 到 `23-` 开头）。
 
 ### 维护提供商清单
 

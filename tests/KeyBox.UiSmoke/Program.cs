@@ -66,7 +66,7 @@ static partial class Program
             Check("provider guessed from sk-ant- prefix", WaitValue(w, "ProviderBox", v => v == "Anthropic"));
             // ShowDetail checks the stored variable against HKCU. Use a test-only name on personal desktops.
             if (skipClipboard) Set(w, "EnvInput", "KEYBOX_UI_TEST_ANTHROPIC_API_KEY");
-            Shot(w, "03-edit");
+            Shot(w, "03-edit", clean: true);
             Invoke(w, "SaveButton");
             Check("detail shows the key masked", WaitValue(w, "KeyText", v => v.StartsWith("sk-a") && v.Contains('•') && v.EndsWith("abcd")));
             Check("detail header hides duplicate provider", Find(w, "DetailProviderText", 300) is null);
@@ -352,7 +352,23 @@ static partial class Program
             Name = "很久没换的 Key", Provider = "OpenAI", Key = "sk-proj-old-0123456789abcdef",
             ConsoleUrl = "https://platform.openai.com/api-keys", SecretRotatedAt = DateTime.Now.AddDays(-200),
         });
-        source.Data.Entries.Add(new ApiEntry { Name = "新 Key", Provider = "GitHub", Key = "ghp_new0123456789abcdef", EnvVar = "GITHUB_TOKEN" });
+        // Also the demo vault in the README screenshots, so give the rest believable presets.
+        foreach (var (name, provider, key, pinned) in new[]
+        {
+            ("DeepSeek 主账号", "DeepSeek", "sk-0123456789abcdef0123456789abcd", true),
+            ("Claude 写作", "Anthropic", "sk-ant-api03-FAKEkeyForUiTest000000000000000abcd", false),
+            ("Gemini 免费额度", "Google Gemini", "AIzaFAKE0123456789abcdefghijklmnopq", false),
+            ("GitHub 发布", "GitHub", "ghp_fake0123456789abcdefghijklmnopq", false),
+            ("硅基流动", "硅基流动", "sk-siliconfake0123456789abcdefghij", false),
+        })
+        {
+            var preset = Providers.Find(provider)!;
+            source.Data.Entries.Add(new ApiEntry
+            {
+                Name = name, Provider = provider, Key = key, Pinned = pinned,
+                BaseUrl = preset.BaseUrl, EnvVar = preset.EnvVar, ConsoleUrl = preset.ConsoleUrl,
+            });
+        }
         source.Save();
         source.Close();
 
@@ -377,16 +393,19 @@ static partial class Program
             Shot(restore, "10-restore");
             Set(restore, "PasswordBox", backupPassword);
             Invoke(restore, "ConfirmButton");
-            Check("restore unlocks the backup on a new PC", WaitText(w, "CountText", t => t == "2 个", 15000)
+            Check("restore unlocks the backup on a new PC", WaitText(w, "CountText", t => t == "6 个", 15000)
                 && File.Exists(Path.Combine(data, "vault.json")) && File.Exists(backup));
 
             Invoke(w, "FilterStaleButton");
-            Check("rotation filter keeps only the old key", WaitText(w, "CountText", t => t == "1 / 2"));
+            Check("rotation filter keeps only the old key", WaitText(w, "CountText", t => t == "1 / 6"));
             Check("rotation banner names the age", WaitText(w, "RotationBannerText", t => t.Contains("200 天")));
             var banner = Must(w, "RotationBannerText").Current.BoundingRectangle;
             Check("rotation banner text wraps instead of running under its buttons",
                 banner.Right <= Must(w, "RotationConsoleButton").Current.BoundingRectangle.Left);
-            Shot(w, "11-rotation");
+            Shot(w, "11-rotation", clean: true);
+            Invoke(w, "FilterAllButton");
+            Check("pinned demo entry can be selected", SelectListItem(w, "DeepSeek 主账号"));
+            Shot(w, "12-showcase", clean: true);
         }
         finally
         {
@@ -603,8 +622,10 @@ static partial class Program
     static bool WaitValue(AutomationElement root, string id, Func<string, bool> ok, int timeoutMs = 5000) =>
         WaitFor(() => Find(root, id, 200) is { } el && ok(((ValuePattern)el.GetCurrentPattern(ValuePattern.Pattern)).Current.Value) ? el : null, timeoutMs) is not null;
 
-    static void Shot(AutomationElement window, string name)
+    /// <param name="clean">Wait for the toast to go away first, for the screenshots in the README.</param>
+    static void Shot(AutomationElement window, string name, bool clean = false)
     {
+        if (clean) WaitFor(() => Find(window, "ToastText", 100) is null ? window : null, 7000);
         Thread.Sleep(350); // let animations settle
         var hwnd = new IntPtr(window.Current.NativeWindowHandle);
         GetWindowRect(hwnd, out var r);

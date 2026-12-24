@@ -5,6 +5,7 @@ import KeyBoxCore
 /// `KeyBox --data <empty dir> --ui-snapshot <dir>` (debug builds only, used by CI): drives the real window
 /// through the main flows with the same model calls the buttons make, checks the results, saves a
 /// screenshot of each screen, then quits with status 0 (all passed) or 1.
+/// Add `--skip-clipboard` on a personal Mac: the full run replaces the clipboard with synthetic samples.
 @MainActor
 enum SnapshotRun {
     static func start(model: VaultModel, outputDir: URL) {
@@ -24,6 +25,7 @@ private final class Runner {
     let model: VaultModel
     let dir: URL
     var failures: [String] = []
+    let skipClipboard = CommandLine.arguments.contains("--skip-clipboard")
 
     init(model: VaultModel, dir: URL) {
         self.model = model
@@ -45,7 +47,9 @@ private final class Runner {
 
     /// Renders the window's own views into a PNG (no screen-recording permission needed), plus a
     /// best-effort `screencapture` of the same window for comparison.
-    func shot(_ name: String, _ window: NSWindow? = nil) async {
+    /// `clean` waits for the toast to go away first, for the screenshots in the README.
+    func shot(_ name: String, _ window: NSWindow? = nil, clean: Bool = false) async {
+        for _ in 0..<70 where clean && model.toast != nil { await pause(0.1) }
         await pause(0.7)
         guard let w = window ?? mainWindow, let view = w.contentView?.superview ?? w.contentView else {
             check("window for \(name)", false)
@@ -84,6 +88,60 @@ private final class Runner {
         } else {
             check("toolbar buttons are usable \(moment)", buttons.allSatisfy(\.isEnabled))
         }
+    }
+
+    /// Started from a script the window can stay in the background, with grey titles and buttons.
+    func bringToFront() async {
+        if NSApp.isActive { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = [Bundle.main.bundlePath]
+        try? p.run()
+        for _ in 0..<30 where !NSApp.isActive { await pause(0.1) }
+        mainWindow?.makeKeyAndOrderFront(nil)
+        print("  --   showcase window active: \(NSApp.isActive)")
+    }
+
+    /// A believable vault in both appearances, for the README and for a look at dark mode.
+    func showcase(password: String) async {
+        model.idleLimitOverride = nil
+        let demo: [(name: String, provider: String, key: String, pinned: Bool)] = [
+            ("DeepSeek 主账号", "DeepSeek", "sk-0123456789abcdef0123456789abcd", true),
+            ("Claude 写作", "Anthropic", "sk-ant-api03-FAKEkeyForUiTest000000000000000abcd", false),
+            ("Gemini 免费额度", "Google Gemini", "AIzaFAKE0123456789abcdefghijklmnopq", false),
+            ("GitHub 发布", "GitHub", "ghp_fake0123456789abcdefghijklmnopq", false),
+            ("硅基流动", "硅基流动", "sk-siliconfake0123456789abcdefghij", false),
+            ("很久没换的 Key", "OpenAI", "sk-proj-old-0123456789abcdef", false),
+        ]
+        let entries = demo.map { item in
+            let preset = Providers.find(item.provider)
+            var entry = ApiEntry(name: item.name, provider: item.provider, key: item.key, baseUrl: preset?.baseUrl ?? "",
+                                 envVar: preset?.envVar ?? "", consoleUrl: preset?.consoleUrl ?? "")
+            entry.pinned = item.pinned
+            if item.provider == "OpenAI" { entry.secretRotatedAt = Date().addingTimeInterval(-200 * 86_400) }
+            return entry
+        }
+        if let v = try? Vault.open(at: model.paths.vault, password: password) {
+            try? await v.saveAsync(entries: entries)
+            v.close()
+        }
+        for (suffix, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: name)
+            await bringToFront()
+            if model.isUnlocked { model.lock() }
+            await shot("20-lock-\(suffix)")
+            await model.unlock(password: password)
+            check("demo vault opens in the \(suffix) appearance", model.entries.count == entries.count)
+            await shot("21-list-\(suffix)", clean: true)
+            model.applyHygieneFilter(.stale)
+            await shot("22-rotation-\(suffix)", clean: true)
+            model.resetFilters()
+            model.beginAdd()
+            model.draftChanged(.key, value: "Authorization: Bearer sk-ant-api03-FAKEanotherKey00000000000000wxyz", paste: true)
+            await shot("23-edit-\(suffix)", clean: true)
+            model.cancelEdit()
+        }
+        NSApp.appearance = nil
     }
 
     func run() async -> Int32 {
@@ -135,14 +193,16 @@ private final class Runner {
         await shot("06-revealed")
         model.toggleReveal()
 
-        if let e = model.selected {
+        if skipClipboard { print("  --   skipping clipboard copy, expiry and smart paste") }
+        if let e = model.selected, !skipClipboard {
             model.copyKey(e)
             let pb = NSPasteboard.general
             check("copy puts the key on the clipboard", pb.string(forType: .string) == deepseekKey)
             check("copy marks it concealed", pb.types?.contains(SecureClipboard.concealed) == true)
             await pause(3)
             check("clipboard cleared after 2 s", pb.string(forType: .string) != deepseekKey)
-
+        }
+        if let e = model.selected {
             model.writeToZshrc(e)
             let zshrc = (try? String(contentsOf: model.zshrcURL, encoding: .utf8)) ?? ""
             check("export line written to .zshrc", zshrc.contains("export DEEPSEEK_API_KEY='\(deepseekKey)'"))
@@ -188,17 +248,19 @@ private final class Runner {
         await model.importSelected(found.filter { !$0.alreadyStored })
         check("imported", model.entries.count == 3)
         await pause(0.6)
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString("DEEPSEEK_API_KEY=\(deepseekKey)\nHF_TOKEN=hf_FAKE_TEST_KEY\nPATH=/tmp", forType: .string)
-        model.openPaste()
-        await pause(0.6)
-        let preview = model.importRequest?.candidates ?? []
-        check("paste candidates reviewed before saving", preview.count == 2 && preview.filter(\.alreadyStored).count == 1 && model.entries.count == 3)
-        if let sheet = mainWindow?.attachedSheet { await shot("07b-paste", sheet) } else { check("paste sheet is shown", false) }
-        model.importRequest = nil
-        pasteboard.clearContents()
-        await pause(0.6)
+        if !skipClipboard {
+            let pasteboard = NSPasteboard.general
+            pasteboard.clearContents()
+            pasteboard.setString("DEEPSEEK_API_KEY=\(deepseekKey)\nHF_TOKEN=hf_FAKE_TEST_KEY\nPATH=/tmp", forType: .string)
+            model.openPaste()
+            await pause(0.6)
+            let preview = model.importRequest?.candidates ?? []
+            check("paste candidates reviewed before saving", preview.count == 2 && preview.filter(\.alreadyStored).count == 1 && model.entries.count == 3)
+            if let sheet = mainWindow?.attachedSheet { await shot("07b-paste", sheet) } else { check("paste sheet is shown", false) }
+            model.importRequest = nil
+            pasteboard.clearContents()
+            await pause(0.6)
+        }
 
         if let open = model.openSettings {
             open()
@@ -265,6 +327,8 @@ private final class Runner {
         model.idleLimitOverride = 3
         await pause(9) // the idle timer ticks every 5 s
         check("locks itself when idle", !model.isUnlocked)
+
+        await showcase(password: password)
 
         print(failures.isEmpty ? "\nUI 冒烟测试全部通过" : "\n\(failures.count) 项失败：\(failures)")
         return failures.isEmpty ? 0 : 1
