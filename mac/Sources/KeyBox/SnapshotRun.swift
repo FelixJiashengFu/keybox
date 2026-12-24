@@ -144,12 +144,18 @@ private final class Runner {
         mainWindow?.makeFirstResponder(nil) // the screenshots that follow show the list without the focus
     }
 
-    /// Real edits in the search field: on macOS 15 it is a row of the list itself.
-    /// Runs last, because on macOS 26 the field does not give the focus back by itself.
-    func checkSearchTyping() async {
+    private var typingInSearch: Bool { (mainWindow?.firstResponder as? NSTextView)?.delegate is NSSearchField }
+
+    private func focusSearch() async {
         model.requestFocusSearch()
-        await wait { (mainWindow?.firstResponder as? NSTextView)?.delegate is NSSearchField }
+        await wait { typingInSearch }
         await pause(0.3)
+    }
+
+    /// Real edits in the search field: on macOS 15 it is a row of the list itself.
+    /// Runs last, because on macOS 26 the field takes the focus back from the list.
+    func checkSearchTyping() async {
+        await focusSearch()
         var typing = true
         for step in ["g", "i", "t", "h", nil, nil, nil, nil] as [String?] {
             let editor = mainWindow?.firstResponder as? NSTextView
@@ -162,6 +168,27 @@ private final class Runner {
             await pause(0.15)
         }
         check("search field can be typed in and cleared again", typing && model.search.isEmpty && model.filtered.count == model.entries.count)
+
+        // The form takes the cursor from the search field, or the key pasted next would end up there.
+        guard let entry = model.selected else { return check("an entry is selected after a search", false) }
+        for (form, open, field) in [
+            ("a new key", { self.model.beginAdd() }, \.key),
+            ("an edit", { self.model.beginEdit(entry) }, \.name),
+            ("a copy", { self.model.beginDuplicate(entry) }, \.key),
+        ] as [(String, () -> Void, KeyPath<ApiEntry, String>)] {
+            await focusSearch()
+            open()
+            await wait(upTo: 2) { mainWindow?.firstResponder is NSTextView && !typingInSearch }
+            await pause(0.3)
+            let before = model.draft?[keyPath: field]
+            (mainWindow?.firstResponder as? NSTextView)?.insertText("typed", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await pause(0.3)
+            check("typing goes into the form when \(form) is opened from the search field",
+                  model.search.isEmpty && model.draft != nil && model.draft?[keyPath: field] != before)
+            model.cancelEdit()
+            model.search = ""
+            await pause(0.4)
+        }
     }
 
     /// Started from a script the window can stay in the background, with grey titles and buttons.

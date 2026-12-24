@@ -446,6 +446,11 @@ struct MainView: View {
                 focusSidebarSearchField()
             }
         }
+        .onChangeCompat(of: model.draft != nil) { editing in
+            // On macOS 26 an empty search field that is still presented takes the cursor back from the edit form,
+            // and the key pasted next would end up in the search field. The search text itself stays.
+            if editing { searchPresented = false }
+        }
         .onSubmit(of: .search) {
             if let e = model.selected { model.copyKey(e) }
         }
