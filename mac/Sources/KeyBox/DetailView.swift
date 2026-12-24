@@ -21,10 +21,8 @@ struct DetailView: View {
                             .font(.system(size: 14, design: .monospaced))
                             .privacySensitive()
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if model.revealed && model.revealSecondsRemaining > 0 {
-                            Text("\(model.revealSecondsRemaining) 秒")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                        if model.revealed {
+                            RevealCountdownLabel(countdown: model.countdown)
                         }
                         Button { model.toggleReveal() } label: {
                             Image(systemName: model.revealed ? "eye.slash" : "eye")
@@ -182,6 +180,18 @@ struct DetailView: View {
         let copied = entry.lastCopied.map { f.string(from: $0) } ?? "从未"
         let age = ApiEntry.relativeAge(from: entry.updated)
         return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))（\(age)）　·　上次复制 \(copied)"
+    }
+}
+
+private struct RevealCountdownLabel: View {
+    @ObservedObject var countdown: CountdownState
+
+    var body: some View {
+        if countdown.revealSecondsRemaining > 0 {
+            Text("\(countdown.revealSecondsRemaining) 秒")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
     }
 }
 

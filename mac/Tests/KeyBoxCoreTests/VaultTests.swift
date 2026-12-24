@@ -598,4 +598,78 @@ final class VaultTests: XCTestCase {
         try Data("not-json".utf8).write(to: bad)
         XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: bad, to: dir.appendingPathComponent("never.json")))
     }
+
+    func testVaultStatsCacheCachesRepeatedReadsAndInvalidatesOnChangeOrDayRollover() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let day1 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 12, minute: 0, second: 0)))
+        let sameDayLater = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 18, minute: 30, second: 0)))
+        let nextDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 12, minute: 0, second: 0)))
+
+        var testableEntry = ApiEntry(name: "DeepSeek 主账号", provider: "DeepSeek", key: "sk-0123456789abcdef0123456789abcd", envVar: "DEEPSEEK_API_KEY")
+        testableEntry.updated = day1
+        testableEntry.pinned = true
+        var almostStaleEntry = ApiEntry(name: "内部网关", provider: "Custom", key: "sk-custom-0123456789abcdef", envVar: "")
+        almostStaleEntry.updated = day1.addingTimeInterval(-179.5 * 86_400)
+        var entries = [testableEntry, almostStaleEntry]
+
+        var cache = VaultStatsCache()
+        let first = cache.update(entries: entries, now: day1, calendar: calendar)
+        XCTAssertEqual(first, VaultStats(total: 2, pinned: 1, testable: 1, missingEnvVar: 1, stale: 0))
+        XCTAssertEqual(cache.computeCount, 1)
+
+        // Repeated reads on the same calendar day with unchanged entries must hit the cache.
+        for _ in 0..<20 {
+            let cached = cache.update(entries: entries, now: sameDayLater, calendar: calendar)
+            XCTAssertEqual(cached, first)
+        }
+        XCTAssertEqual(cache.computeCount, 1)
+
+        // Mutating entries invalidates the cache.
+        var added = ApiEntry(name: "OpenAI", provider: "OpenAI", key: "sk-proj-0123456789abcdef0123456789", envVar: "OPENAI_API_KEY")
+        added.updated = sameDayLater
+        entries.append(added)
+        let afterAdd = cache.update(entries: entries, now: sameDayLater, calendar: calendar)
+        XCTAssertEqual(afterAdd, VaultStats(total: 3, pinned: 1, testable: 2, missingEnvVar: 1, stale: 0))
+        XCTAssertEqual(cache.computeCount, 2)
+
+        // Advancing to the next calendar day invalidates the cache and refreshes the 180-day stale count.
+        let afterDayAdvance = cache.update(entries: entries, now: nextDay, calendar: calendar)
+        XCTAssertEqual(afterDayAdvance, VaultStats(total: 3, pinned: 1, testable: 2, missingEnvVar: 1, stale: 1))
+        XCTAssertEqual(cache.computeCount, 3)
+
+        // Further reads on the new day hit the cache again.
+        XCTAssertEqual(cache.update(entries: entries, now: nextDay.addingTimeInterval(60), calendar: calendar), afterDayAdvance)
+        XCTAssertEqual(cache.computeCount, 3)
+    }
+
+    func testVaultStatsCache500Entries60ReadsBenchmark() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let baseNow = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 12, minute: 0, second: 0)))
+
+        let entries: [ApiEntry] = (0..<500).map { i in
+            var entry = ApiEntry(
+                name: "Entry \(String(format: "%03d", i))",
+                provider: i % 2 == 0 ? "OpenAI" : "DeepSeek",
+                key: "sk-synthetic-\(i)-0123456789abcdef",
+                baseUrl: i % 5 == 0 ? "https://api.example\(i % 10).com/v1" : "",
+                envVar: i % 4 == 0 ? "" : "SYNTHETIC_\(i)_API_KEY",
+                notes: "Synthetic note #\(i)"
+            )
+            entry.pinned = (i % 50 == 0)
+            entry.updated = baseNow.addingTimeInterval(i % 10 == 0 ? -200 * 86_400 : -10 * 86_400)
+            return entry
+        }
+
+        let expected = VaultStats.compute(entries, now: baseNow)
+        var cache = VaultStatsCache()
+        // Simulate 30 1-Hz countdown ticks + 30 password keystrokes on the same day.
+        for tick in 0..<60 {
+            let result = cache.update(entries: entries, now: baseNow.addingTimeInterval(Double(tick)), calendar: calendar)
+            XCTAssertEqual(result, expected)
+        }
+        XCTAssertEqual(cache.computeCount, 1, "60 unchanged same-day reads must compute VaultStats only once")
+        XCTAssertEqual(cache.stats, expected)
+    }
 }
