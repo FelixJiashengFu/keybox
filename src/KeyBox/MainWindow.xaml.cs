@@ -72,6 +72,7 @@ public partial class MainWindow : Window
     bool allowClose;
     Task closingTask = Task.CompletedTask;
 
+    DateTime agesShownFor;
     bool keyRevealed;
     EntryFilter activeFilter = EntryFilter.All;
     int revealSecondsRemaining;
@@ -127,6 +128,7 @@ public partial class MainWindow : Window
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerMode;
         Deactivated += (_, _) => HideSensitiveInputs();
+        Activated += (_, _) => RefreshAges();
         idleTimer.Tick += (_, _) => CheckIdle();
         idleTimer.Start();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
@@ -613,8 +615,7 @@ public partial class MainWindow : Window
         else if (noMod && e.Key == Key.Escape && draft is null && SearchBox.IsKeyboardFocused && SearchBox.Text.Length == 0 && activeFilter != EntryFilter.All)
         {
             SetActiveFilter(EntryFilter.All, refresh: true);
-            if (EntryList.SelectedItem is null && view.Count > 0) EntryList.SelectedIndex = 0;
-            else if (EntryList.SelectedItem is null) ShowEmpty();
+            EnsureSelection();
         }
         else if (noMod && e.Key == Key.Enter && draft is null && (SearchBox.IsKeyboardFocused || EntryList.IsKeyboardFocusWithin) && EntryList.SelectedItem is ApiEntry hit) CopyKey(hit);
         else if (noMod && e.Key == Key.Delete && draft is null && EntryList.IsKeyboardFocusWithin && EntryList.SelectedItem is ApiEntry doomed) DeleteEntry(doomed);
@@ -686,8 +687,20 @@ public partial class MainWindow : Window
         UpdateListStatus();
     }
 
+    /// <summary>The app may stay open for days; ages and the 180-day filter move on at midnight.</summary>
+    void RefreshAges()
+    {
+        if (vault is null || draft is not null || saving || agesShownFor == DateTime.Today) return;
+        RefreshList();
+        EnsureSelection();
+        if (Current is not { } entry) return;
+        UpdateRotationBanner(entry);
+        UpdateMeta(entry);
+    }
+
     void UpdateListStatus()
     {
+        agesShownFor = DateTime.Today;
         var stats = VaultStats.Compute(entries, DateTime.Now);
         FilterBar.Visibility = Shown(entries.Count > 0);
         FilterStaleButton.Visibility = Shown(stats.Stale > 0 || activeFilter == EntryFilter.Stale);

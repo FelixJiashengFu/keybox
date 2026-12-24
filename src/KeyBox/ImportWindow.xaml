@@ -69,7 +69,8 @@
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch">
+                        <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
+                                  AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding Note}">
                             <StackPanel Margin="4,0,0,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
