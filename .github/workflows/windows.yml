@@ -10,6 +10,10 @@ on:
         description: "Bundle the .NET runtime, as in the release download"
         type: boolean
         default: false
+      showcase:
+        description: "Dark theme on a larger, scaled display, for README screenshots"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,6 +38,9 @@ jobs:
         run: python tools/sync-providers.py --check
       - name: Core tests and single-file build
         run: ./build.ps1 -SelfContained:${{ inputs.self_contained && '$true' || '$false' }}
+      - name: Dark theme on a scaled display
+        if: inputs.showcase
+        run: ./tools/showcase-display.ps1
       - name: Desktop smoke tests with a throwaway vault
         run: dotnet run --project tests/KeyBox.UiSmoke -c Release -- dist/KeyBox.exe shots
       - uses: actions/upload-artifact@v4
