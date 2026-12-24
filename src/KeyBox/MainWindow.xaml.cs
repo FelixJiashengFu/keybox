@@ -593,7 +593,7 @@ public partial class MainWindow : Window
             if (w is ImportWindow importWindow) importWindow.ForceClose();
             else w.Close();
         }
-        SecureClipboard.ClearIfOurs();
+        _ = SecureClipboard.ClearIfOursAsync();
         DismissClipboardBanner();
         if (stashDirtyDraft && IsDraftDirty && draft is not null && editBaseline is not null)
             draftStash.Stash(closing, editing?.Id, draft, editBaseline);
@@ -696,7 +696,7 @@ public partial class MainWindow : Window
         revealTimer.Stop();
         toastTimer.Stop();
         clipboardBannerTimer.Stop();
-        SecureClipboard.ClearIfOurs();
+        SecureClipboard.ClearIfOursImmediate();
         var closing = vault;
         vault = null;
         closing?.Close();
@@ -1117,7 +1117,7 @@ public partial class MainWindow : Window
 
     void ClearClipboardClick(object sender, RoutedEventArgs e)
     {
-        SecureClipboard.ClearIfOurs();
+        _ = SecureClipboard.ClearIfOursAsync();
         DismissClipboardBanner();
     }
 
@@ -1133,18 +1133,26 @@ public partial class MainWindow : Window
     async void CopySecret(ApiEntry entry, string text, string what)
     {
         if (vault is not { } currentVault || draft is not null || !entries.Contains(entry)) return;
-        try { SecureClipboard.Copy(text, settings.ClipboardSeconds); }
-        catch (ExternalException) { ShowToast("无法写入剪贴板，请重试。", ToastSeverity.Error); return; }
-        StartClipboardBanner(what, settings.ClipboardSeconds);
-        ShowToast(settings.ClipboardSeconds > 0 ? $"已复制{what}，{settings.ClipboardSeconds} 秒后自动从剪贴板清除" : $"已复制{what}", ToastSeverity.Success);
-        if (saving) return;
+        var generation = lockGeneration;
+        var clearSeconds = settings.ClipboardSeconds;
+        try { await SecureClipboard.CopyAsync(text, clearSeconds); }
+        catch (OperationCanceledException) { return; }
+        catch (ExternalException)
+        {
+            if (generation == lockGeneration && vault == currentVault)
+                ShowToast("无法写入剪贴板，请重试。", ToastSeverity.Error);
+            return;
+        }
+        if (generation != lockGeneration || vault != currentVault) return;
+        StartClipboardBanner(what, clearSeconds);
+        ShowToast(clearSeconds > 0 ? $"已复制{what}，{clearSeconds} 秒后自动从剪贴板清除" : $"已复制{what}", ToastSeverity.Success);
+        if (saving || !entries.Contains(entry)) return;
 
         var previous = entry.LastCopied;
         var stampedAt = DateTime.Now;
         entry.LastCopied = stampedAt;
         if (Current == entry) UpdateMeta(entry);
 
-        var generation = lockGeneration;
         if (!await TryPersistAsync(currentVault, entries.ToList(), generation, rotateBackup: false))
         {
             if (generation != lockGeneration || vault != currentVault) return;
@@ -1179,10 +1187,20 @@ public partial class MainWindow : Window
         { EnvStatus.Text = "无法启动系统 PowerShell，请检查系统设置和密钥变量名。"; }
     }
 
-    void CopyBaseUrlClick(object sender, RoutedEventArgs e)
+    async void CopyBaseUrlClick(object sender, RoutedEventArgs e)
     {
-        if (Current is not { } x) return;
-        SecureClipboard.CopyPlain(x.BaseUrl);
+        if (vault is not { } currentVault || Current is not { } x) return;
+        var generation = lockGeneration;
+        var baseUrl = x.BaseUrl;
+        try { await SecureClipboard.CopyPlainAsync(baseUrl); }
+        catch (OperationCanceledException) { return; }
+        catch (ExternalException)
+        {
+            if (generation == lockGeneration && vault == currentVault)
+                ShowToast("无法写入剪贴板，请重试。", ToastSeverity.Error);
+            return;
+        }
+        if (generation != lockGeneration || vault != currentVault) return;
         DismissClipboardBanner();
         ShowToast("已复制 Base URL", ToastSeverity.Success);
     }
@@ -1447,13 +1465,21 @@ public partial class MainWindow : Window
         ShowEditError(paste.Error ?? "检测到多条内容。请退出编辑后按 Ctrl+Shift+V 预览批量导入。");
     }
 
-    void PasteClick(object sender, RoutedEventArgs e)
+    async void PasteClick(object sender, RoutedEventArgs e)
     {
-        if (vault is null || draft != null || saving) return;
-        SmartPaste paste;
-        try { paste = SmartPaste.Parse(SecureClipboard.ReadPaste(), entries); }
-        catch (ExternalException) { ShowToast("剪贴板暂时不可用，请重试。", ToastSeverity.Error); return; }
-        if (vault is null) return;
+        if (vault is not { } currentVault || draft != null || saving) return;
+        var generation = lockGeneration;
+        string text;
+        try { text = await SecureClipboard.ReadPasteAsync(); }
+        catch (OperationCanceledException) { return; }
+        catch (ExternalException)
+        {
+            if (generation == lockGeneration && vault == currentVault)
+                ShowToast("剪贴板暂时不可用，请重试。", ToastSeverity.Error);
+            return;
+        }
+        if (generation != lockGeneration || vault != currentVault || draft != null || saving) return;
+        var paste = SmartPaste.Parse(text, entries);
         if (paste.Error != null) { ShowToast(paste.Error, ToastSeverity.Error); return; }
         if (paste.Candidates.Count == 1 && paste.Repeated + paste.Skipped == 0)
         {

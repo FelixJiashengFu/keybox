@@ -96,6 +96,7 @@ try
     Check("Close forgets entries and key", !reopened.IsOpen && reopened.Data.Entries.Count == 0);
     Throws<InvalidOperationException>("Save after Close is refused", reopened.Save);
     await QuickUnlockChecks.RunAsync(Check, tmp);
+    await SecureClipboardChecks.RunAsync(Check);
 
     Console.WriteLine("Providers");
     CatalogChecks.Run(Check);
