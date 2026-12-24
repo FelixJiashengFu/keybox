@@ -1,6 +1,7 @@
 <Application x:Class="KeyBox.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:KeyBox"
              ThemeMode="System"
              ShutdownMode="OnMainWindowClose">
     <Application.Resources>
@@ -15,22 +16,29 @@
         <Style x:Key="GlassButton" TargetType="Button">
             <Setter Property="Background" Value="{DynamicResource ControlTint}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ControlLine}" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
-            <Setter Property="Padding" Value="16,7" />
-            <Setter Property="MinHeight" Value="34" />
+            <Setter Property="Padding" Value="18,8" />
+            <Setter Property="MinHeight" Value="38" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" /> <!-- the template draws a rounded one -->
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Border x:Name="Face" Background="{TemplateBinding Background}"
-                                    BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="28" />
-                            <Border x:Name="Light" CornerRadius="28" Margin="1" IsHitTestVisible="False" />
+                        <local:Squish Pressed="{TemplateBinding IsPressed}">
+                            <local:Pill x:Name="Glow" Background="{TemplateBinding local:Pill.Glow}" Margin="6,8,6,-4" IsHitTestVisible="False">
+                                <local:Pill.Effect>
+                                    <BlurEffect Radius="12" RenderingBias="Performance" />
+                                </local:Pill.Effect>
+                            </local:Pill>
+                            <local:Pill x:Name="Face" Background="{TemplateBinding Background}"
+                                        BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" />
+                            <local:Pill x:Name="Light" Margin="1" IsHitTestVisible="False" />
                             <ContentPresenter Margin="{TemplateBinding Padding}" RecognizesAccessKey="True"
                                               HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
                                               VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
-                        </Grid>
+                        </local:Squish>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Light" Property="Background" Value="{DynamicResource HoverSheen}" />
@@ -43,7 +51,11 @@
                             <Trigger Property="IsPressed" Value="True">
                                 <Setter TargetName="Light" Property="Background" Value="#25023968" />
                             </Trigger>
+                            <Trigger Property="local:Pill.Glow" Value="{x:Null}">
+                                <Setter TargetName="Glow" Property="Visibility" Value="Collapsed" />
+                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="Glow" Property="Visibility" Value="Collapsed" />
                                 <Setter Property="Opacity" Value="0.54" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -56,10 +68,18 @@
             <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
             <Setter Property="BorderBrush" Value="{DynamicResource ControlLine}" />
             <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="local:Pill.Glow" Value="{DynamicResource PrimaryGlow}" />
+        </Style>
+        <!-- Icon-only buttons are circles, not short ovals. -->
+        <Style x:Key="RoundButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="38" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
         </Style>
         <Style x:Key="FilterPill" TargetType="Button" BasedOn="{StaticResource GlassButton}">
-            <Setter Property="MinHeight" Value="28" />
-            <Setter Property="Padding" Value="12,3" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="13,4" />
             <Setter Property="FontSize" Value="12" />
             <Style.Triggers>
                 <Trigger Property="Tag" Value="active">

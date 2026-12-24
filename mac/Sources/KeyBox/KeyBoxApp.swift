@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         guard let model, model.isUnlocked else { return }
         model.refreshShellCache()
+        model.refreshAges()
     }
 
     func applicationDidResignActive(_ notification: Notification) {
@@ -106,12 +107,27 @@ struct KeyBoxCommands: Commands {
                 .keyboardShortcut("v", modifiers: [.command, .shift])
                 .disabled(!model.isUnlocked || model.draft != nil || model.saving || model.importRequest != nil)
         }
+        CommandGroup(after: .textEditing) {
+            Button("搜索密钥") { model.requestFocusSearch() }
+                .keyboardShortcut("f")
+                .disabled(!model.isUnlocked || model.draft != nil)
+        }
         CommandMenu("密钥") {
             Button("复制 API Key") { if let e = model.selected { model.copyKey(e) } }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(model.selected == nil || model.draft != nil)
             Button("编辑") { if let e = model.selected { model.beginEdit(e) } }
                 .keyboardShortcut("e")
+                .disabled(model.selected == nil || model.draft != nil || model.saving)
+            Button("以此新建（保留配置）") { if let e = model.selected { model.beginDuplicate(e) } }
+                .keyboardShortcut("d")
+                .disabled(model.selected == nil || model.draft != nil || model.saving)
+            Button(model.selected?.pinLabel ?? "置顶") {
+                if let e = model.selected { Task { await model.togglePin(e) } }
+            }
+                .disabled(model.selected == nil || model.draft != nil || model.saving)
+            Divider()
+            Button("删除…") { if let e = model.selected { model.requestDelete(e) } }
                 .disabled(model.selected == nil || model.draft != nil || model.saving)
             Divider()
             Button("立即锁定") { model.requestLock() }

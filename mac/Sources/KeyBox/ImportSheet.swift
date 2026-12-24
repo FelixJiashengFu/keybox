@@ -36,14 +36,17 @@ struct ImportSheet: View {
             if importableCount > 0 {
                 HStack(spacing: 8) {
                     Button("全选") { selectAll() }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .controlSize(.small)
+                        .disabled(model.saving)
                     Button("取消全选") { deselectAll() }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .controlSize(.small)
+                        .disabled(model.saving)
                     Button("仅选新识别") { selectRecognizedOnly() }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .controlSize(.small)
+                        .disabled(model.saving)
                     Spacer()
                     Text("已选 \(selectedCount) / \(importableCount) 项可导入")
                         .font(.caption)
@@ -52,14 +55,32 @@ struct ImportSheet: View {
             }
 
             if rows.isEmpty {
-                Text("没找到像 Key 的变量。可以关掉这个窗口，点「新增」手动粘贴。")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 12) {
+                    Text("没找到像 Key 的变量。")
+                        .font(.headline)
+                    Text("可以直接手动新增并粘贴 API Key。")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        model.addManuallyFromImport()
+                    } label: {
+                        Label("新增 API Key", systemImage: "plus")
+                    }
+                    .modifier(VaultAction())
+                    .disabled(model.saving)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 List {
                     ForEach($rows) { $row in
                         let isConflict = !row.candidate.alreadyStored && row.candidate.conflict
-                        Toggle(isOn: $row.checked) {
+                        Toggle(isOn: Binding(
+                            get: { row.checked },
+                            set: { newValue in
+                                $row.checked.wrappedValue = newValue
+                                if model.importError != nil { model.importError = nil }
+                            }
+                        )) {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                                     Text(row.candidate.name.isEmpty ? row.candidate.guess?.name ?? "未命名" : row.candidate.name)
@@ -93,7 +114,7 @@ struct ImportSheet: View {
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .disabled(row.candidate.alreadyStored)
+                        .disabled(row.candidate.alreadyStored || model.saving)
                         .padding(.vertical, 3)
                         .listRowBackground(isConflict ? Color.orange.opacity(0.08) : nil)
                     }
@@ -101,13 +122,25 @@ struct ImportSheet: View {
                 .listStyle(.bordered(alternatesRowBackgrounds: true))
             }
 
+            if let error = model.importError {
+                ErrorNotice(message: error)
+            }
+
             HStack {
+                if model.saving {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("正在保存到密钥库…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 Spacer()
-                Button("取消") { model.importRequest = nil }
-                    .modifier(VaultSecondaryAction())
+                Button("取消") { model.dismissImport() }
+                    .modifier(VaultAction(prominent: false))
                     .keyboardShortcut(.cancelAction)
                     .disabled(model.saving)
-                Button("导入所选（\(selectedCount)）") {
+                Button(model.saving ? "正在保存…" : "导入所选（\(selectedCount)）") {
                     let chosen = rows.filter { $0.checked && !$0.candidate.alreadyStored }.map(\.candidate)
                     Task { await model.importSelected(chosen) }
                 }
@@ -118,21 +151,25 @@ struct ImportSheet: View {
         }
         .padding(22)
         .frame(width: 600, height: 520)
+        .interactiveDismissDisabled(model.saving)
     }
 
     private func selectAll() {
+        model.importError = nil
         for i in rows.indices {
             rows[i].checked = !rows[i].candidate.alreadyStored
         }
     }
 
     private func deselectAll() {
+        model.importError = nil
         for i in rows.indices {
             rows[i].checked = false
         }
     }
 
     private func selectRecognizedOnly() {
+        model.importError = nil
         for i in rows.indices {
             let c = rows[i].candidate
             rows[i].checked = !c.alreadyStored && !c.conflict && c.guess != nil

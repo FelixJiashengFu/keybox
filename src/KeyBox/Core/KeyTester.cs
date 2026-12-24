@@ -20,7 +20,7 @@ public static class KeyTester
         {
             AllowAutoRedirect = false, UseCookies = false, UseProxy = useProxy,
         }) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = MaxResponseBytes };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("KeyBox/1.1");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("KeyBox/" + (typeof(KeyTester).Assembly.GetName().Version?.ToString(2) ?? "1"));
         client.DefaultRequestHeaders.CacheControl = new() { NoCache = true, NoStore = true };
         return client;
     }

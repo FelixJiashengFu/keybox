@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:core="clr-namespace:KeyBox.Core"
+        xmlns:local="clr-namespace:KeyBox"
         Title="密钥匣" Width="1100" Height="756" MinWidth="880" MinHeight="590"
         Background="{DynamicResource Stage}" UseLayoutRounding="True"
         WindowStartupLocation="CenterScreen"
@@ -23,7 +24,7 @@
         <DataTemplate x:Key="IconContent">
             <StackPanel Orientation="Horizontal">
                 <TextBlock Text="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}"
-                           FontFamily="{StaticResource IconFont}" FontSize="14" VerticalAlignment="Center" Margin="0,1,8,0" />
+                           FontFamily="{StaticResource IconFont}" FontSize="15" VerticalAlignment="Center" Margin="0,1,8,0" />
                 <TextBlock Text="{Binding}" VerticalAlignment="Center" />
             </StackPanel>
         </DataTemplate>
@@ -39,6 +40,7 @@
                     <Setter Property="Background" Value="{DynamicResource PrimaryTint}" />
                     <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
                     <Setter Property="FontWeight" Value="SemiBold" />
+                    <Setter Property="local:Pill.Glow" Value="{DynamicResource PrimaryGlow}" />
                 </DataTrigger>
             </Style.Triggers>
         </Style>
@@ -47,11 +49,11 @@
         <ContextMenu x:Key="EntryMenu" DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
             <MenuItem Header="置顶" Click="MenuPinClick" />
             <Separator />
-            <MenuItem Header="复制 API Key" Click="MenuCopyClick" />
-            <MenuItem Header="编辑" Click="MenuEditClick" />
-            <MenuItem Header="以此新建（保留配置）" Click="MenuDuplicateClick" />
+            <MenuItem Header="复制 API Key" InputGestureText="Ctrl+Shift+C" Click="MenuCopyClick" />
+            <MenuItem Header="编辑" InputGestureText="Ctrl+E" Click="MenuEditClick" />
+            <MenuItem Header="以此新建（保留配置）" InputGestureText="Ctrl+D" Click="MenuDuplicateClick" />
             <Separator />
-            <MenuItem Header="删除" Click="MenuDeleteClick" />
+            <MenuItem Header="删除…" InputGestureText="Delete" Click="MenuDeleteClick" />
         </ContextMenu>
     </Window.Resources>
 
@@ -84,12 +86,11 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <PasswordBox x:Name="MasterBox" AutomationProperties.Name="主密码" KeyDown="PasswordKeyDown" PasswordChanged="LockPasswordChanged" />
+                    <PasswordBox x:Name="MasterBox" AutomationProperties.Name="主密码" KeyDown="PasswordKeyDown" />
                     <TextBox x:Name="MasterPlainBox" AutomationProperties.Name="主密码（明文）" IsUndoEnabled="False"
-                             Visibility="Collapsed" KeyDown="PasswordKeyDown" TextChanged="MasterPlainChanged" />
-                    <Button x:Name="MasterRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
-                            Click="ToggleMasterRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏主密码"
-                            MinWidth="38" Padding="10,7" Margin="8,0,0,0">
+                             Visibility="Collapsed" KeyDown="PasswordKeyDown" />
+                    <Button x:Name="MasterRevealButton" Grid.Column="1" Style="{StaticResource RoundButton}"
+                            ToolTip="显示" AutomationProperties.Name="显示或隐藏主密码" Margin="8,0,0,0">
                         <TextBlock x:Name="MasterRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                     </Button>
                 </Grid>
@@ -100,12 +101,11 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <PasswordBox x:Name="ConfirmBox" AutomationProperties.Name="确认主密码" KeyDown="PasswordKeyDown" PasswordChanged="LockPasswordChanged" />
+                        <PasswordBox x:Name="ConfirmBox" AutomationProperties.Name="确认主密码" KeyDown="PasswordKeyDown" />
                         <TextBox x:Name="ConfirmPlainBox" AutomationProperties.Name="确认主密码（明文）" IsUndoEnabled="False"
-                                 Visibility="Collapsed" KeyDown="PasswordKeyDown" TextChanged="ConfirmPlainChanged" />
-                        <Button x:Name="ConfirmRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
-                                Click="ToggleConfirmRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏确认主密码"
-                                MinWidth="38" Padding="10,7" Margin="8,0,0,0">
+                                 Visibility="Collapsed" KeyDown="PasswordKeyDown" />
+                        <Button x:Name="ConfirmRevealButton" Grid.Column="1" Style="{StaticResource RoundButton}"
+                                ToolTip="显示" AutomationProperties.Name="显示或隐藏确认主密码" Margin="8,0,0,0">
                             <TextBlock x:Name="ConfirmRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                         </Button>
                     </Grid>
@@ -136,24 +136,30 @@
                             </StackPanel>
                         </Grid>
 
-                        <Grid Margin="0,12,0,0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition x:Name="RestoreColumn" Width="*" />
-                                <ColumnDefinition x:Name="RestoreGapColumn" Width="8" />
-                                <ColumnDefinition Width="*" />
-                            </Grid.ColumnDefinitions>
-                            <Button x:Name="RestoreBackupButton" Grid.Column="0" Style="{StaticResource IconButton}"
-                                    Tag="&#xE777;" Content="从备份恢复" Click="RestoreBackupClick"
-                                    Padding="10,6" MinHeight="32" FontSize="12" FontWeight="SemiBold"
-                                    HorizontalAlignment="Stretch"
-                                    Background="{DynamicResource RecoveryAccentSurface}"
-                                    BorderBrush="{DynamicResource RecoveryAccentBorder}"
-                                    Foreground="{DynamicResource RecoveryAccentText}" />
-                            <Button x:Name="OpenDataFolderButton" Grid.Column="2" Style="{StaticResource IconButton}"
-                                    Tag="&#xE8B7;" Content="打开数据文件夹" Click="OpenDataFolderClick"
-                                    Padding="10,6" MinHeight="32" FontSize="12"
+                        <StackPanel Margin="0,12,0,0">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition x:Name="RestoreColumn" Width="*" />
+                                    <ColumnDefinition x:Name="RestoreGapColumn" Width="8" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="RestoreBackupButton" Grid.Column="0" Style="{StaticResource IconButton}"
+                                        Tag="&#xE777;" Content="从备份恢复" Click="RestoreBackupClick"
+                                        Padding="8,6" MinHeight="34" FontSize="12" FontWeight="SemiBold"
+                                        HorizontalAlignment="Stretch"
+                                        Background="{DynamicResource RecoveryAccentSurface}"
+                                        BorderBrush="{DynamicResource RecoveryAccentBorder}"
+                                        Foreground="{DynamicResource RecoveryAccentText}" />
+                                <Button x:Name="OpenDataFolderButton" Grid.Column="2" Style="{StaticResource IconButton}"
+                                        Tag="&#xE8B7;" Content="打开数据文件夹" Click="OpenDataFolderClick"
+                                        Padding="8,6" MinHeight="34" FontSize="12"
+                                        HorizontalAlignment="Stretch" />
+                            </Grid>
+                            <Button x:Name="RecoveryRestoreFileButton" Style="{StaticResource IconButton}"
+                                    Tag="&#xE8E5;" Content="从加密备份恢复…" Click="RestoreFromFileClick"
+                                    Padding="8,6" MinHeight="34" FontSize="12" Margin="0,8,0,0"
                                     HorizontalAlignment="Stretch" />
-                        </Grid>
+                        </StackPanel>
 
                         <TextBlock x:Name="RecoveryNote" Style="{StaticResource Secondary}" FontSize="11"
                                    TextAlignment="Center" Margin="0,10,0,0"
@@ -164,7 +170,9 @@
                 <TextBlock x:Name="LockError" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
                            TextWrapping="Wrap" Margin="0,10,0,0" Visibility="Collapsed" />
                 <Button x:Name="UnlockButton" Style="{StaticResource GlassPrimary}" HorizontalAlignment="Stretch"
-                        Margin="0,18,0,0" Padding="0,8" Click="UnlockClick" Content="解锁" />
+                        Margin="0,18,0,0" Padding="0,10" Click="UnlockClick" Content="解锁" />
+                <Button x:Name="RestoreFromFileButton" Style="{StaticResource GlassButton}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Padding="0,8"
+                        Click="RestoreFromFileClick" Visibility="Collapsed" Content="从加密备份恢复…" />
                 <Button x:Name="QuickUnlockButton" Style="{StaticResource GlassButton}" HorizontalAlignment="Stretch" Margin="0,8,0,0" Padding="0,8"
                         Click="QuickUnlockClick" Visibility="Collapsed" Content="用本机 Windows 账户解锁" />
                 <TextBlock x:Name="CreateHint" Style="{StaticResource Note}" Margin="0,16,0,0"
@@ -210,11 +218,13 @@
                                    VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                     </Grid>
 
-                    <StackPanel x:Name="FilterBar" Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8" Visibility="Collapsed">
-                        <Button x:Name="FilterAllButton" Style="{StaticResource FilterPill}" Tag="active" Content="全部" Margin="0,0,6,0" Click="FilterClick" />
-                        <Button x:Name="FilterPinnedButton" Style="{StaticResource FilterPill}" Content="置顶" Margin="0,0,6,0" Click="FilterClick" />
-                        <Button x:Name="FilterTestableButton" Style="{StaticResource FilterPill}" Content="可测" Click="FilterClick" />
-                    </StackPanel>
+                    <WrapPanel x:Name="FilterBar" Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,4" Visibility="Collapsed">
+                        <Button x:Name="FilterAllButton" Style="{StaticResource FilterPill}" Tag="active" Content="全部" Margin="0,0,6,4" Click="FilterClick" />
+                        <Button x:Name="FilterPinnedButton" Style="{StaticResource FilterPill}" Content="置顶" Margin="0,0,6,4" Click="FilterClick" />
+                        <Button x:Name="FilterTestableButton" Style="{StaticResource FilterPill}" Content="可测" Margin="0,0,6,4" Click="FilterClick" />
+                        <Button x:Name="FilterStaleButton" Style="{StaticResource FilterPill}" Content="待轮换" Margin="0,0,6,4" Visibility="Collapsed" Click="FilterClick" />
+                        <Button x:Name="FilterMissingEnvButton" Style="{StaticResource FilterPill}" Content="缺变量名" Margin="0,0,0,4" Visibility="Collapsed" Click="FilterClick" />
+                    </WrapPanel>
 
                     <ListBox x:Name="EntryList" Grid.Row="3" SelectionChanged="EntrySelected" BorderThickness="0"
                              Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -222,6 +232,7 @@
                             <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                 <Setter Property="ContextMenu" Value="{StaticResource EntryMenu}" />
                                 <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
+                                <Setter Property="FocusVisualStyle" Value="{x:Null}" /> <!-- the theme's square frame ignores the rounded row -->
                                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
                                 <Setter Property="Template">
                                     <Setter.Value>
@@ -266,16 +277,27 @@
                                         <TextBlock Text="{Binding Subtitle}" FontSize="12" TextTrimming="CharacterEllipsis"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
-                                    <TextBlock Grid.Column="2" Text="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="13"
-                                               VerticalAlignment="Center" Margin="6,1,2,0" ToolTip="已置顶"
-                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                                               Visibility="{Binding Pinned, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                                   VerticalAlignment="Center" Margin="6,1,2,0" ToolTip="{Binding StaleTooltip}"
+                                                   Foreground="{DynamicResource WarningForeground}"
+                                                   Visibility="{Binding IsCurrentlyStale, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                                   VerticalAlignment="Center" Margin="6,1,2,0" ToolTip="已置顶"
+                                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                   Visibility="{Binding Pinned, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
-                    <TextBlock x:Name="ListHint" Grid.Row="3" Style="{StaticResource Secondary}" TextAlignment="Center"
-                               HorizontalAlignment="Center" Margin="12,40,12,0" Visibility="Collapsed" />
+                    <StackPanel x:Name="ListEmptyPanel" Grid.Row="3" HorizontalAlignment="Center" VerticalAlignment="Top"
+                                Margin="12,40,12,0" Visibility="Collapsed">
+                        <TextBlock x:Name="ListHint" Style="{StaticResource Secondary}" TextAlignment="Center"
+                                   HorizontalAlignment="Center" />
+                        <Button x:Name="ListResetFilterButton" Style="{StaticResource FilterPill}" Content="重置筛选"
+                                Click="ResetFiltersClick" HorizontalAlignment="Center" Margin="0,12,0,0" Visibility="Collapsed" />
+                    </StackPanel>
 
                     <Grid Grid.Row="4" Margin="0,12,0,0">
                         <Grid.ColumnDefinitions>
@@ -283,10 +305,10 @@
                             <ColumnDefinition Width="8" />
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
-                        <Button x:Name="AddButton" Style="{StaticResource AccentIconButton}" Tag="&#xE710;" Content="新增"
+                        <Button x:Name="AddButton" Style="{StaticResource AccentIconButton}" Tag="&#xE710;" Content="新增" Padding="8"
                                 HorizontalAlignment="Stretch" Click="AddClick" ToolTip="新增一个 API Key（Ctrl+N）" />
                         <Button x:Name="ImportButton" Grid.Column="2" Style="{StaticResource IconButton}" Tag="&#xE896;"
-                                Content="导入环境变量" HorizontalAlignment="Stretch" Click="ImportClick"
+                                Content="导入环境变量" Padding="8" HorizontalAlignment="Stretch" Click="ImportClick"
                                 ToolTip="把 Windows 用户环境变量里已有的 Key 收进来（Ctrl+Shift+I）" />
                     </Grid>
                     <Button x:Name="PasteButton" Grid.Row="5" Style="{StaticResource IconButton}" Tag="&#xE77F;"
@@ -316,12 +338,12 @@
                         BorderBrush="{DynamicResource ControlLine}" BorderThickness="1">
                     <DockPanel>
                         <Button x:Name="ClearClipboardButton" DockPanel.Dock="Right" Style="{StaticResource GlassButton}"
-                                Content="立即清除" Click="ClearClipboardClick" Padding="12,4" MinHeight="28" Margin="12,0,0,0" />
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource Glyph}" Text="&#xE77F;" Margin="0,1,8,0"
+                                Content="立即清除" Click="ClearClipboardClick" Padding="14,4" MinHeight="30" Margin="12,0,0,0" />
+                        <DockPanel VerticalAlignment="Center">
+                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE77F;" Margin="0,1,8,0"
                                        Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
                             <TextBlock x:Name="ClipboardBannerText" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                        </StackPanel>
+                        </DockPanel>
                     </DockPanel>
                 </Border>
 
@@ -336,6 +358,8 @@
                                Text="按 Ctrl+Shift+V 粘贴 Key 或整段配置，预览后再保存。" />
                     <Button x:Name="EmptyPasteButton" Style="{StaticResource AccentIconButton}" Tag="&#xE77F;" Content="智能粘贴"
                             Click="PasteClick" HorizontalAlignment="Center" Padding="20,9" Margin="0,22,0,0" />
+                    <Button x:Name="EmptyResetFilterButton" Style="{StaticResource GlassButton}" Content="重置筛选"
+                            Click="ResetFiltersClick" HorizontalAlignment="Center" Padding="20,9" Margin="0,18,0,0" Visibility="Collapsed" />
                 </StackPanel>
 
                 <!-- detail -->
@@ -352,7 +376,7 @@
                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
                             <StackPanel Grid.Column="1" Margin="16,0,12,0" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding DisplayName}" FontSize="24" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                <TextBlock x:Name="DetailNameText" Text="{Binding DisplayName}" FontSize="24" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding DisplayName}" />
                                 <TextBlock x:Name="DetailProviderText" Text="{Binding Provider}" Style="{StaticResource Secondary}" />
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
@@ -360,9 +384,37 @@
                                         Click="PinClick" ToolTip="{Binding PinTip}" Margin="0,0,8,0" />
                                 <Button x:Name="EditButton" Style="{StaticResource IconButton}" Tag="&#xE70F;" Content="编辑" Click="EditClick"
                                         ToolTip="编辑（Ctrl+E）" Margin="0,0,8,0" />
-                                <Button x:Name="DeleteButton" Style="{StaticResource IconButton}" Tag="&#xE74D;" Content="删除" Click="DeleteClick" />
+                                <!-- Icons only: four labelled buttons leave no room for the name at the minimum window width. -->
+                                <Button x:Name="DuplicateButton" Style="{StaticResource RoundButton}" Click="DuplicateClick"
+                                        ToolTip="以此新建（保留配置，Ctrl+D）" AutomationProperties.Name="以此新建" Margin="0,0,8,0">
+                                    <TextBlock Style="{StaticResource Glyph}" Text="&#xECC8;" />
+                                </Button>
+                                <Button x:Name="DeleteButton" Style="{StaticResource RoundButton}" Click="DeleteClick"
+                                        ToolTip="删除（列表中按 Delete）" AutomationProperties.Name="删除">
+                                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE74D;" />
+                                </Button>
                             </StackPanel>
                         </Grid>
+
+                        <Border x:Name="RotationBanner" Visibility="Collapsed" Margin="0,0,0,10" Padding="14,10"
+                                CornerRadius="18" BorderThickness="1"
+                                Background="{DynamicResource WarningCardBackground}"
+                                BorderBrush="{DynamicResource WarningBorder}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <Button x:Name="RotationConsoleButton" Style="{StaticResource GlassButton}" Content="打开控制台"
+                                            Click="ConsoleLinkClick" Padding="14,4" MinHeight="30" Margin="0,0,8,0" Visibility="Collapsed" />
+                                    <Button x:Name="RotationEditButton" Style="{StaticResource GlassButton}" Content="更新密钥"
+                                            Click="EditClick" Padding="14,4" MinHeight="30" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <DockPanel VerticalAlignment="Center">
+                                    <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" Text="&#xE7BA;" Margin="0,1,8,0"
+                                               Foreground="{DynamicResource WarningForeground}" />
+                                    <TextBlock x:Name="RotationBannerText" VerticalAlignment="Center" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource WarningForeground}" />
+                                </DockPanel>
+                            </DockPanel>
+                        </Border>
 
                         <Border Style="{StaticResource Card}">
                             <StackPanel>
@@ -379,7 +431,7 @@
                                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                         <TextBlock x:Name="RevealCountdownText" Style="{StaticResource Secondary}" FontSize="12"
                                                    VerticalAlignment="Center" Margin="0,0,8,0" Visibility="Collapsed" />
-                                        <Button x:Name="RevealButton" Style="{StaticResource GlassButton}" Click="RevealClick" ToolTip="显示 / 隐藏" AutomationProperties.Name="显示或隐藏 Key" MinWidth="38" Padding="10,7" Margin="0,0,8,0">
+                                        <Button x:Name="RevealButton" Style="{StaticResource RoundButton}" Click="RevealClick" ToolTip="显示 / 隐藏" AutomationProperties.Name="显示或隐藏 Key" Margin="0,0,8,0">
                                             <TextBlock x:Name="RevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                                         </Button>
                                         <Button x:Name="CopyKeyButton" Style="{StaticResource AccentIconButton}" Tag="&#xE8C8;"
@@ -485,12 +537,12 @@
                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,12,0" />
                             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="SaveButton" Style="{StaticResource AccentIconButton}" Tag="&#xE74E;" Content="保存"
-                                        Click="SaveEditClick" Padding="16,6" Margin="0,0,8,0" ToolTip="保存（Ctrl+S）" />
-                                <Button x:Name="CancelButton" Style="{StaticResource GlassButton}" Content="取消" Click="CancelEditClick" Padding="16,6" ToolTip="取消（Esc）" />
+                                        Click="SaveEditClick" Padding="18,7" Margin="0,0,8,0" ToolTip="保存（Ctrl+S）" />
+                                <Button x:Name="CancelButton" Style="{StaticResource GlassButton}" Content="取消" Click="CancelEditClick" Padding="18,7" ToolTip="取消（Esc）" />
                             </StackPanel>
                         </Grid>
                         <Border x:Name="RecoveryBanner" Margin="0,12,0,0" Padding="12,8" CornerRadius="16"
-                                Background="{DynamicResource PrimaryTint}" BorderBrush="{DynamicResource ControlLine}" BorderThickness="1"
+                                Background="{DynamicResource RecoveryAccentSurface}" BorderBrush="{DynamicResource RecoveryAccentBorder}" BorderThickness="1"
                                 Visibility="Collapsed">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -499,20 +551,20 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Style="{StaticResource Glyph}" Text="&#xE81C;" Margin="0,1,8,0"
-                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                           Foreground="{DynamicResource RecoveryAccentText}" />
                                 <TextBlock x:Name="RecoveryBannerText" Grid.Column="1" Text="已恢复自动锁定前未保存的草稿"
-                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                           Foreground="{DynamicResource RecoveryAccentText}"
                                            TextWrapping="Wrap" VerticalAlignment="Center" />
-                                <Button x:Name="DismissRecoveryButton" Grid.Column="2" Style="{StaticResource GlassButton}" Click="DismissRecoveryClick"
-                                        Background="Transparent" BorderThickness="0" MinHeight="26" MinWidth="26" Padding="6,2" Margin="8,0,0,0"
+                                <Button x:Name="DismissRecoveryButton" Grid.Column="2" Style="{StaticResource RoundButton}" Click="DismissRecoveryClick"
+                                        Background="Transparent" BorderThickness="0" Width="26" Height="26" Margin="8,0,0,0"
                                         ToolTip="关闭提示" AutomationProperties.Name="关闭恢复提示" Cursor="Hand">
                                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE711;" FontSize="11"
-                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                               Foreground="{DynamicResource RecoveryAccentText}" />
                                 </Button>
                             </Grid>
                         </Border>
                         <Border x:Name="EditErrorBanner" Margin="0,10,0,0" Padding="12,8" CornerRadius="16"
-                                Background="#14C42B1C" BorderBrush="#40C42B1C" BorderThickness="1"
+                                Background="{DynamicResource RecoverySurface}" BorderBrush="{DynamicResource RecoveryBorder}" BorderThickness="1"
                                 Visibility="Collapsed">
                             <Grid>
                                 <Grid.ColumnDefinitions>
@@ -532,14 +584,13 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <PasswordBox x:Name="KeyInput" AutomationProperties.Name="API Key" PasswordChanged="KeyInputChanged"
+                            <PasswordBox x:Name="KeyInput" AutomationProperties.Name="API Key"
                                          DataObject.Pasting="KeyPasting" FontFamily="{StaticResource MonoFont}" />
                             <TextBox x:Name="KeyPlainInput" AutomationProperties.Name="API Key（明文）" IsUndoEnabled="False"
-                                     Visibility="Collapsed" TextChanged="KeyPlainInputChanged"
+                                     Visibility="Collapsed"
                                      DataObject.Pasting="KeyPasting" FontFamily="{StaticResource MonoFont}" />
-                            <Button x:Name="EditKeyRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
-                                    Click="ToggleEditKeyRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏 API Key"
-                                    MinWidth="38" Padding="10,7" Margin="8,0,0,0">
+                            <Button x:Name="EditKeyRevealButton" Grid.Column="1" Style="{StaticResource RoundButton}"
+                                    ToolTip="显示" AutomationProperties.Name="显示或隐藏 API Key" Margin="8,0,0,0">
                                 <TextBlock x:Name="EditKeyRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                             </Button>
                         </Grid>
@@ -602,7 +653,7 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock x:Name="ToastGlyph" Style="{StaticResource Glyph}" Text="&#xE73E;" Margin="0,1,10,0"
                                    Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
-                        <TextBlock x:Name="ToastText" TextWrapping="Wrap" MaxWidth="414" />
+                        <TextBlock x:Name="ToastText" TextWrapping="Wrap" MaxWidth="414" AutomationProperties.LiveSetting="Polite" />
                     </StackPanel>
                 </Border>
             </Grid>

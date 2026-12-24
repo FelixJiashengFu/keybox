@@ -235,5 +235,97 @@ static class VaultGuardChecks
         afterClose.Close();
         check("SaveAsync after CloseAsync throws InvalidOperationException",
             await ThrowsAsync<InvalidOperationException>(() => v.SaveAsync([new ApiEntry { Name = "late", Key = "sk-late" }])));
+
+        // 6. File-based encrypted backup restore (fresh install + corrupt recovery).
+        var backupSrcDir = Path.Combine(dir, "backup-src");
+        var backupSrcVaultPath = Path.Combine(backupSrcDir, "vault.json");
+        var exportedBackupPath = Path.Combine(dir, "exported", "keybox-backup-20261223.json");
+        var srcVault = Vault.Create(backupSrcVaultPath, password, 100_000);
+        var entryA = new ApiEntry { Name = "Primary Key", Provider = "OpenAI", Key = "sk-proj-primary-0123456789" };
+        var entryB = new ApiEntry { Name = "Secondary Key", Provider = "DeepSeek", Key = "sk-ds-secondary-0123456789" };
+        await srcVault.SaveAsync([entryA, entryB]);
+        await srcVault.ExportEncryptedBackupAsync(exportedBackupPath);
+        check("ExportEncryptedBackupAsync writes identical encrypted bytes",
+            File.ReadAllBytes(backupSrcVaultPath).SequenceEqual(File.ReadAllBytes(exportedBackupPath)));
+        check("ExportEncryptedBackupAsync refuses live vault and .bak",
+            await ThrowsAsync<InvalidDataException>(() => srcVault.ExportEncryptedBackupAsync(backupSrcVaultPath))
+            && await ThrowsAsync<InvalidDataException>(() => srcVault.ExportEncryptedBackupAsync(Vault.BackupPath(backupSrcVaultPath))));
+        var destErr = Vault.DescribeExportError(new InvalidDataException("不能覆盖正在使用的密钥库或自动备份文件"));
+        var exportPermErr = Vault.DescribeExportError(new UnauthorizedAccessException("denied"));
+        var exportLockedErr = Vault.DescribeExportError(new InvalidOperationException("locked"));
+        check("DescribeExportError maps destination, permission, and locked errors to Chinese",
+            destErr.Contains("不能覆盖") && !destErr.Contains("有问题")
+            && exportPermErr.Contains("权限")
+            && exportLockedErr.Contains("锁定"));
+        await srcVault.CloseAsync();
+        check("ExportEncryptedBackupAsync after CloseAsync throws InvalidOperationException",
+            await ThrowsAsync<InvalidOperationException>(() => srcVault.ExportEncryptedBackupAsync(Path.Combine(dir, "after-close.json"))));
+
+        // Fresh install restore from exported backup file.
+        var freshTarget = Path.Combine(dir, "fresh-install", "vault.json");
+        check("RestoreFromFile rejects wrong password without creating target vault",
+            Throws<WrongPasswordException>(() => Vault.RestoreFromFile(exportedBackupPath, freshTarget, "wrong-password"))
+            && !File.Exists(freshTarget));
+        var freshRestored = Vault.RestoreFromFile(exportedBackupPath, freshTarget, password);
+        check("RestoreFromFile installs verified backup on fresh install and keeps source file",
+            freshRestored.IsOpen
+            && freshRestored.FilePath == freshTarget
+            && freshRestored.Data.Entries.Count == 2
+            && File.Exists(freshTarget)
+            && File.Exists(exportedBackupPath));
+        await freshRestored.CloseAsync();
+
+        // Corrupt-vault recovery from exported backup file when vault.json.bak is absent.
+        var damagedTarget = Path.Combine(dir, "damaged-recovery", "vault.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(damagedTarget)!);
+        const string corruptData = "{corrupted-primary";
+        File.WriteAllText(damagedTarget, corruptData);
+        var restoreStamp = new DateTime(2026, 12, 23, 10, 15, 30);
+        var expectedCorruptArchive = damagedTarget + ".corrupt.20261223-101530";
+        check("RestoreFromFile on damaged vault rejects wrong password without touching disk",
+            Throws<WrongPasswordException>(() => Vault.RestoreFromFile(exportedBackupPath, damagedTarget, "wrong-password", restoreStamp))
+            && File.ReadAllText(damagedTarget) == corruptData
+            && !File.Exists(expectedCorruptArchive));
+        var recoveredFromFile = Vault.RestoreFromFile(exportedBackupPath, damagedTarget, password, restoreStamp);
+        check("RestoreFromFile archives damaged vault and unlocks restored backup",
+            recoveredFromFile.IsOpen
+            && recoveredFromFile.Data.Entries.Count == 2
+            && File.Exists(expectedCorruptArchive)
+            && File.ReadAllText(expectedCorruptArchive) == corruptData
+            && File.ReadAllBytes(damagedTarget).SequenceEqual(File.ReadAllBytes(exportedBackupPath)));
+        await recoveredFromFile.CloseAsync();
+
+        // 7. MergeEntries deduplication and ReplaceFromFileAsync (.bak rotation + KeyChanged).
+        var livePath = Path.Combine(dir, "live-settings", "vault.json");
+        var liveVault = Vault.Create(livePath, nextPassword, 100_000);
+        var localOnly = new ApiEntry { Name = "Local Only", Provider = "Anthropic", Key = "sk-ant-local-0123456789" };
+        var sameKeyDifferentId = new ApiEntry { Name = "Dup Key", Provider = "OpenAI", Key = entryA.Key };
+        await liveVault.SaveAsync([localOnly, sameKeyDifferentId]);
+        var mergeResult = Vault.MergeEntries(liveVault.Data.Entries, [entryA, entryB]);
+        check("MergeEntries skips duplicate key and adds missing entry",
+            mergeResult.AddedCount == 1 && mergeResult.SkippedCount == 1 && mergeResult.Merged.Count == 3
+            && mergeResult.Merged.Any(e => e.Key == entryB.Key));
+        await liveVault.SaveAsync(mergeResult.Merged, rotateBackup: true);
+
+        var preReplaceMain = File.ReadAllBytes(livePath);
+        check("ReplaceFromFileAsync rejects wrong password without touching live vault",
+            await ThrowsAsync<WrongPasswordException>(() => liveVault.ReplaceFromFileAsync(exportedBackupPath, "wrong-password"))
+            && File.ReadAllBytes(livePath).SequenceEqual(preReplaceMain)
+            && liveVault.Data.Entries.Count == 3);
+
+        var replaceResult = await liveVault.ReplaceFromFileAsync(exportedBackupPath, password);
+        check("ReplaceFromFileAsync rotates .bak, swaps memory state, and reports KeyChanged",
+            replaceResult.EntryCount == 2
+            && replaceResult.KeyChanged
+            && liveVault.Data.Entries.Count == 2
+            && liveVault.CheckPassword(password)
+            && !liveVault.CheckPassword(nextPassword)
+            && File.ReadAllBytes(Vault.BackupPath(livePath)).SequenceEqual(preReplaceMain)
+            && File.ReadAllBytes(livePath).SequenceEqual(File.ReadAllBytes(exportedBackupPath)));
+
+        var sameKeyReplace = await liveVault.ReplaceFromFileAsync(exportedBackupPath, password);
+        check("ReplaceFromFileAsync reports KeyChanged=false when master key and salt match",
+            !sameKeyReplace.KeyChanged && sameKeyReplace.EntryCount == 2);
+        await liveVault.CloseAsync();
     }
 }

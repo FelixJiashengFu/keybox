@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import KeyBoxCore
 import LocalAuthentication
@@ -21,10 +22,18 @@ enum PendingEditAction {
     case quit
 }
 
+/// Ephemeral 1 Hz countdown state observed only by leaf views so ticks do not invalidate the whole window.
+@MainActor
+final class CountdownState: ObservableObject {
+    @Published fileprivate(set) var clipboardBanner: ClipboardBannerState?
+    @Published fileprivate(set) var revealSecondsRemaining = 0
+}
+
 /// Everything the window shows, and every action its buttons take. Mirrors MainWindow.xaml.cs.
 @MainActor
 final class VaultModel: ObservableObject {
     let paths: DataPaths
+    let countdown = CountdownState()
     /// Where ~/.zshrc and friends are read and written (the snapshot run points it at a temp folder).
     var homeDir = FileManager.default.homeDirectoryForCurrentUser {
         didSet {
@@ -38,7 +47,12 @@ final class VaultModel: ObservableObject {
 
     @Published private(set) var settings: AppSettings
     @Published private(set) var vault: Vault?
-    @Published private(set) var entries: [ApiEntry] = [] { didSet { rebuildFiltered() } }
+    @Published private(set) var entries: [ApiEntry] = [] {
+        didSet {
+            rebuildFiltered()
+            refreshVaultStats()
+        }
+    }
     @Published var selection: ApiEntry.ID? { didSet { if selection != oldValue { hideReveal(); cancelTest() } } }
     @Published var search = "" {
         didSet {
@@ -66,28 +80,36 @@ final class VaultModel: ObservableObject {
     @Published var lockRecovery: LockRecovery?
     @Published private(set) var busy = false
     @Published private(set) var saving = false
+    @Published private(set) var exportingBackup = false
+    @Published private(set) var restoringBackup = false
+
+    var backupBusy: Bool { exportingBackup || restoringBackup }
 
     @Published var toast: ToastMessage?
     @Published var revealed = false
-    @Published private(set) var revealSecondsRemaining = 0
     @Published var editKeyRevealed = false
     @Published var lockPasswordRevealed = false
     @Published var lockConfirmRevealed = false
-    @Published private(set) var clipboardBanner: ClipboardBannerState?
     @Published private(set) var testing = false
     @Published private(set) var testResult: TestResult?
     @Published var importRequest: ImportRequest?
+    @Published var pendingDelete: ApiEntry?
+    @Published private(set) var searchFocusToken = 0
+    @Published var importError: String?
     @Published private(set) var shellRevision = 0
+    @Published private(set) var vaultStats: VaultStats = .empty
 
     private var fill = DraftFill(ApiEntry())
     private var editBaseline: ApiEntry?
     private let draftStash = DraftStash()
     private var filterCache = EntryFilterCache()
+    private var statsCache = VaultStatsCache()
     private var shellCache = ShellProfileCache(url: ShellProfile.zshrc(home: FileManager.default.homeDirectoryForCurrentUser))
     private(set) var filtered: [ApiEntry] = []
     private var lockGeneration = UUID()
     private var failedAttempts = 0
-    private var lastActivity = Date()
+    // Keeps running through sleep and, unlike the wall clock, can't be set back to postpone the idle lock.
+    private var lastActivity = ContinuousClock.now
     private var idleTimer: Timer?
     private var toastTask: Task<Void, Never>?
     private var revealTask: Task<Void, Never>?
@@ -95,6 +117,7 @@ final class VaultModel: ObservableObject {
     private var testTask: Task<Void, Never>?
     private var closingTask: Task<Void, Never>?
     private var closingVault: Vault?
+    private var openAddAfterImportDismiss = false
 
     init(paths: DataPaths) {
         self.paths = paths
@@ -127,7 +150,24 @@ final class VaultModel: ObservableObject {
         filtered = filterCache.update(entries: entries, query: search, filter: entryFilter)
     }
 
-    var selected: ApiEntry? { entries.first { $0.id == selection } }
+    /// The app may stay open for days; ages and the 180-day filter move on at midnight.
+    func refreshAges() {
+        refreshVaultStats()
+        if entryFilter == .stale {
+            rebuildFiltered()
+            keepSelectionVisible()
+        }
+        objectWillChange.send()
+    }
+
+    func refreshVaultStats(now: Date = Date()) {
+        let next = statsCache.update(entries: entries, now: now)
+        if vaultStats != next {
+            vaultStats = next
+        }
+    }
+
+    var selected: ApiEntry? { filtered.first { $0.id == selection } }
     func entry(_ id: ApiEntry.ID) -> ApiEntry? { entries.first { $0.id == id } }
 
     var quickUnlockReady: Bool { settings.quickUnlock && !isCreating }
@@ -168,22 +208,55 @@ final class VaultModel: ObservableObject {
     }
 
     func unlock(password: String) async {
+        await performUnlock(
+            password: password,
+            emptyPasswordMessage: "请输入主密码。",
+            clearsRecoveryOnWrongPassword: true
+        ) { url, password in
+            try Vault.open(at: url, password: password)
+        }
+    }
+
+    func restoreFromBackup(password: String) async {
+        guard !isCreating else { return }
+        await performUnlock(
+            password: password,
+            emptyPasswordMessage: "请输入主密码以验证并恢复备份。",
+            clearsRecoveryOnWrongPassword: false,
+            successToast: "已从自动备份恢复密钥库"
+        ) { url, password in
+            try Vault.restoreFromBackup(at: url, password: password)
+        }
+    }
+
+    private func performUnlock(
+        password: String,
+        emptyPasswordMessage: String,
+        clearsRecoveryOnWrongPassword: Bool,
+        successToast: String? = nil,
+        open: @escaping @Sendable (URL, String) throws -> Vault
+    ) async {
         guard !busy, !isUnlocked else { return }
         let generation = lockGeneration
-        if password.isEmpty { lockError = "请输入主密码。"; return }
+        if password.isEmpty { lockError = emptyPasswordMessage; return }
         busy = true
         lockError = nil
         let url = paths.vault
         do {
             await closingTask?.value
             guard generation == lockGeneration else { busy = false; return }
-            let opened = try await Task.detached { try Vault.open(at: url, password: password) }.value
+            let opened = try await Task.detached { try open(url, password) }.value
             busy = false
             guard generation == lockGeneration else { opened.close(); return }
             failedAttempts = 0
             didUnlock(opened)
+            if let successToast {
+                showToast(successToast)
+            }
         } catch VaultError.wrongPassword {
-            lockRecovery = nil
+            if clearsRecoveryOnWrongPassword {
+                lockRecovery = nil
+            }
             failedAttempts += 1
             try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
             busy = false
@@ -195,31 +268,40 @@ final class VaultModel: ObservableObject {
         }
     }
 
-    func restoreFromBackup(password: String) async {
-        guard !busy, !isUnlocked, !isCreating else { return }
+    func restoreFromBackupFile(url: URL, password: String) async -> (message: String, ok: Bool) {
+        guard !busy, !isUnlocked, !restoringBackup else { return ("正在执行其他操作，请稍候。", false) }
+        guard !password.isEmpty else { return ("请输入该备份文件的主密码。", false) }
         let generation = lockGeneration
-        if password.isEmpty { lockError = "请输入主密码以验证并恢复备份。"; return }
         busy = true
+        restoringBackup = true
         lockError = nil
-        let url = paths.vault
+        let targetURL = paths.vault
+        defer {
+            busy = false
+            restoringBackup = false
+        }
         do {
             await closingTask?.value
-            guard generation == lockGeneration else { busy = false; return }
-            let opened = try await Task.detached { try Vault.restoreFromBackup(at: url, password: password) }.value
-            busy = false
-            guard generation == lockGeneration else { opened.close(); return }
+            guard generation == lockGeneration, !isUnlocked else { return ("操作已取消。", false) }
+            let opened = try await Task.detached(priority: .userInitiated) {
+                try Vault.restoreFromFile(at: url, to: targetURL, password: password)
+            }.value
+            guard generation == lockGeneration, !isUnlocked else {
+                // Locked meanwhile, but the backup is installed: continue on the unlock form.
+                opened.close()
+                if !isUnlocked { lockMessage = "备份已恢复，请输入它的主密码解锁" }
+                return ("备份已恢复。", true)
+            }
             failedAttempts = 0
             didUnlock(opened)
-            showToast("已从自动备份恢复密钥库")
+            showToast("已从加密备份恢复并解锁密钥库")
+            return ("已从加密备份恢复并解锁密钥库。", true)
         } catch VaultError.wrongPassword {
             failedAttempts += 1
             try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
-            busy = false
-            lockError = "主密码不对，再试一次。"
+            return ("备份主密码不对，再试一次。", false)
         } catch {
-            busy = false
-            lockError = nil
-            lockRecovery = LockRecovery(message: Vault.describeOpenError(error), canRestore: Vault.hasValidBackup(for: url))
+            return (Vault.describeOpenError(error), false)
         }
     }
 
@@ -266,7 +348,7 @@ final class VaultModel: ObservableObject {
         lockRecovery = nil
         lockPasswordRevealed = false
         lockConfirmRevealed = false
-        lastActivity = Date()
+        lastActivity = ContinuousClock.now
         refreshShellCache(force: true)
         selection = filtered.first?.id
         if let restored = draftStash.restore(using: opened) {
@@ -289,6 +371,8 @@ final class VaultModel: ObservableObject {
     func lock(_ reason: String? = nil, stashDirtyDraft: Bool = false) {
         lockGeneration = UUID()
         saving = false
+        exportingBackup = false
+        restoringBackup = false
         lockPasswordRevealed = false
         lockConfirmRevealed = false
         if case .quit = pendingEditAction {
@@ -335,6 +419,9 @@ final class VaultModel: ObservableObject {
         dismissClipboardBanner()
         cancelEdit()
         importRequest = nil
+        pendingDelete = nil
+        importError = nil
+        openAddAfterImportDismiss = false
         hideReveal()
         toastTask?.cancel()
         vault = nil
@@ -352,19 +439,19 @@ final class VaultModel: ObservableObject {
         draftStash.clear()
     }
 
-    func noteActivity() { lastActivity = Date() }
+    func noteActivity() { lastActivity = ContinuousClock.now }
 
     private func checkIdle() {
         guard isUnlocked else { return }
         let limit = idleLimitOverride ?? TimeInterval(settings.autoLockMinutes * 60)
-        guard limit > 0, Date().timeIntervalSince(lastActivity) >= limit else { return }
+        guard limit > 0, lastActivity.duration(to: .now) >= .seconds(limit) else { return }
         lock(settings.autoLockMinutes > 0 ? "空闲 \(settings.autoLockMinutes) 分钟，已自动锁定" : "已自动锁定",
              stashDirtyDraft: true)
     }
 
     // MARK: list
 
-    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, rotateBackup: Bool = true, showErrorToast: Bool = true, inlineEditError: Bool = false) async -> Bool {
+    private func persistAsync(_ next: [ApiEntry], on targetVault: Vault, generation: UUID, rotateBackup: Bool = true, showErrorToast: Bool = true, inlineEditError: Bool = false, inlineImportError: Bool = false) async -> Bool {
         do {
             try await targetVault.saveAsync(entries: next, rotateBackup: rotateBackup)
             return generation == lockGeneration && vault === targetVault
@@ -374,6 +461,8 @@ final class VaultModel: ObservableObject {
             if generation == lockGeneration && vault === targetVault {
                 if inlineEditError {
                     editError = "保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限和大小限制后重试。"
+                } else if inlineImportError {
+                    importError = "保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。"
                 } else if showErrorToast {
                     showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。", severity: .error)
                 }
@@ -386,6 +475,55 @@ final class VaultModel: ObservableObject {
         let list = filtered
         if let s = selection, list.contains(where: { $0.id == s }) { return }
         selection = list.first?.id
+    }
+
+    func resetFilters() {
+        guard isUnlocked, draft == nil, !saving else { return }
+        if !search.isEmpty { search = "" }
+        if entryFilter != .all { entryFilter = .all }
+        selection = filtered.first?.id
+    }
+
+    private func revealAndSelect(_ id: ApiEntry.ID?) {
+        guard let id else {
+            keepSelectionVisible()
+            return
+        }
+        if !filtered.contains(where: { $0.id == id }) {
+            search = ""
+            entryFilter = .all
+        }
+        selection = id
+    }
+
+    func requestFocusSearch() {
+        guard isUnlocked, draft == nil else { return }
+        searchFocusToken &+= 1
+    }
+
+    func requestDelete(_ e: ApiEntry) {
+        guard isUnlocked, draft == nil, !saving, entry(e.id) == e else { return }
+        pendingDelete = e
+    }
+
+    func applyHygieneFilter(_ filter: EntryFilter) {
+        guard isUnlocked, draft == nil, !saving else { return }
+        if !search.isEmpty { search = "" }
+        entryFilter = filter
+        rebuildFiltered()
+        selection = filtered.first?.id
+        focusMainWindow()
+    }
+
+    func focusMainWindow() {
+        let main = NSApp.windows.first { $0.title == "密钥匣" }
+            ?? NSApp.windows.first { $0.isVisible && !$0.title.contains("设置") }
+        main?.makeKeyAndOrderFront(nil)
+        if #available(macOS 14, *) {
+            NSApp.activate()
+        } else {
+            NSApp.activate(ignoringOtherApps: true)
+        }
     }
 
     func delete(_ e: ApiEntry) async {
@@ -412,7 +550,10 @@ final class VaultModel: ObservableObject {
         defer { if generation == lockGeneration { saving = false } }
         guard await persistAsync(next, on: v, generation: generation) else { return }
         entries = next
-        selection = e.id
+        if filtered.contains(where: { $0.id == e.id }) {
+            selection = e.id
+        }
+        keepSelectionVisible()
         showToast(pinned ? "已置顶「\(e.displayName)」，排在列表最前" : "已取消置顶「\(e.displayName)」")
     }
 
@@ -467,16 +608,20 @@ final class VaultModel: ObservableObject {
     func dismissClipboardBanner() {
         clipboardBannerTask?.cancel()
         clipboardBannerTask = nil
-        clipboardBanner = nil
+        if countdown.clipboardBanner != nil {
+            countdown.clipboardBanner = nil
+        }
     }
 
     private func startClipboardBanner(label: String, seconds: Int) {
         clipboardBannerTask?.cancel()
         guard seconds > 0 else {
-            clipboardBanner = nil
+            if countdown.clipboardBanner != nil {
+                countdown.clipboardBanner = nil
+            }
             return
         }
-        clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: seconds)
+        countdown.clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: seconds)
         clipboardBannerTask = Task { [weak self] in
             for remaining in stride(from: seconds - 1, through: 0, by: -1) {
                 try? await Task.sleep(for: .seconds(1))
@@ -488,7 +633,7 @@ final class VaultModel: ObservableObject {
                 if remaining == 0 {
                     self.dismissClipboardBanner()
                 } else {
-                    self.clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: remaining)
+                    self.countdown.clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: remaining)
                 }
             }
         }
@@ -497,8 +642,10 @@ final class VaultModel: ObservableObject {
     func hideReveal() {
         revealTask?.cancel()
         revealTask = nil
-        revealed = false
-        revealSecondsRemaining = 0
+        if revealed { revealed = false }
+        if countdown.revealSecondsRemaining != 0 {
+            countdown.revealSecondsRemaining = 0
+        }
     }
 
     func toggleReveal() {
@@ -508,7 +655,7 @@ final class VaultModel: ObservableObject {
         }
         revealTask?.cancel()
         revealed = true
-        revealSecondsRemaining = 30
+        countdown.revealSecondsRemaining = 30
         revealTask = Task { [weak self] in
             for remaining in stride(from: 29, through: 0, by: -1) {
                 try? await Task.sleep(for: .seconds(1))
@@ -516,7 +663,7 @@ final class VaultModel: ObservableObject {
                 if remaining == 0 {
                     self.hideReveal()
                 } else {
-                    self.revealSecondsRemaining = remaining
+                    self.countdown.revealSecondsRemaining = remaining
                 }
             }
         }
@@ -596,12 +743,15 @@ final class VaultModel: ObservableObject {
     func beginDuplicate(_ e: ApiEntry) {
         guard isUnlocked, draft == nil, !saving else { return }
         selection = e.id
-        startEdit(e.duplicateDraft(), editing: nil, baseline: ApiEntry())
+        // The copied fields are the baseline: cancelling an untouched copy has nothing to ask about.
+        let copy = e.duplicateDraft(takenNames: entries.map(\.displayName))
+        startEdit(copy, editing: nil, baseline: copy)
     }
 
     private func startEdit(_ e: ApiEntry, editing id: String?, baseline: ApiEntry? = nil, recovered: Bool = false) {
         cancelTest()
         hideReveal()
+        pendingDelete = nil
         editKeyRevealed = false
         editingID = id
         editBaseline = baseline ?? e
@@ -759,14 +909,14 @@ final class VaultModel: ObservableObject {
         if d.name.trimmed.isEmpty { d.name = d.displayName }
         let isNew = editingID == nil
         var next = entries
+        let now = Date()
         let saved: ApiEntry
         if let id = editingID, let i = next.firstIndex(where: { $0.id == id }) {
-            next[i].copyFields(from: d)
-            next[i].updated = Date()
-            saved = next[i]
+            let updated = ApiEntry.applyEdit(existing: next[i], draft: d, now: now)
+            next[i] = updated
+            saved = updated
         } else {
-            var fresh = ApiEntry()
-            fresh.copyFields(from: d)
+            let fresh = ApiEntry.applyEdit(existing: nil, draft: d, now: now)
             next.append(fresh)
             saved = fresh
         }
@@ -776,11 +926,7 @@ final class VaultModel: ObservableObject {
         guard await persistAsync(next, on: v, generation: generation, inlineEditError: true) else { return false }
         entries = next
         cancelEdit()
-        if !filtered.contains(where: { $0.id == saved.id }) {
-            search = ""
-            entryFilter = .all
-        }
-        selection = saved.id
+        revealAndSelect(saved.id)
         showToast((isNew ? "已保存「" : "已更新「") + saved.displayName + "」")
         return true
     }
@@ -798,6 +944,8 @@ final class VaultModel: ObservableObject {
 
     func openImport(environment: [String: String] = ProcessInfo.processInfo.environment) {
         guard isUnlocked, draft == nil, !saving, importRequest == nil else { return }
+        importError = nil
+        openAddAfterImportDismiss = false
         importRequest = ImportRequest(candidates: EnvScanner.scan(home: homeDir, environment: environment, stored: entries))
     }
 
@@ -810,8 +958,7 @@ final class VaultModel: ObservableObject {
             if preview.candidates.count == 1, preview.skipped == 0, preview.repeated == 0,
                let item = preview.candidates.first {
                 if let existing = entries.first(where: { $0.key.trimmed == item.value }) {
-                    search = ""
-                    selection = existing.id
+                    revealAndSelect(existing.id)
                     showToast("这个 Key 已保存，已定位到原条目。", severity: .info)
                 } else {
                     beginAdd()
@@ -820,12 +967,36 @@ final class VaultModel: ObservableObject {
                 return
             }
             let summary = "识别 \(preview.candidates.count) 项，忽略 \(preview.skipped) 项，合并 \(preview.repeated) 项重复值。请核对后勾选导入。"
+            importError = nil
+            openAddAfterImportDismiss = false
             importRequest = ImportRequest(candidates: preview.candidates, summary: summary)
         } catch { showToast(error.localizedDescription, severity: .error) }
     }
 
+    func dismissImport() {
+        guard !saving else { return }
+        importError = nil
+        openAddAfterImportDismiss = false
+        importRequest = nil
+    }
+
+    func addManuallyFromImport() {
+        guard isUnlocked, !saving else { return }
+        importError = nil
+        openAddAfterImportDismiss = true
+        importRequest = nil
+    }
+
+    func handleImportSheetDismissed() {
+        importError = nil
+        guard openAddAfterImportDismiss else { return }
+        openAddAfterImportDismiss = false
+        beginAdd()
+    }
+
     func importSelected(_ list: [EnvCandidate]) async {
         guard let v = vault, !saving, let request = importRequest, !list.isEmpty else { return }
+        importError = nil
         let available = Set(request.candidates.map(\.id))
         var seen = Set(entries.map { $0.key.trimmed })
         let added = list.filter { available.contains($0.id) && !$0.alreadyStored && seen.insert($0.value).inserted }
@@ -835,11 +1006,12 @@ final class VaultModel: ObservableObject {
         let generation = lockGeneration
         saving = true
         defer { if generation == lockGeneration { saving = false } }
-        guard await persistAsync(next, on: v, generation: generation) else { return }
+        guard await persistAsync(next, on: v, generation: generation, showErrorToast: false, inlineImportError: true) else { return }
         entries = next
+        importError = nil
+        openAddAfterImportDismiss = false
         importRequest = nil
-        search = ""
-        selection = added.first?.id
+        revealAndSelect(added.first?.id)
         showToast("已导入 \(added.count) 个 Key")
     }
 
@@ -877,7 +1049,7 @@ final class VaultModel: ObservableObject {
 
     func changePassword(current: String, new: String, again: String) async -> (message: String, ok: Bool) {
         guard let v = vault else { return ("先解锁密钥匣", false) }
-        guard !saving else { return ("正在保存，请稍候。", false) }
+        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
         if new.count < 8 { return ("新主密码至少 8 位。", false) }
         if new != again { return ("两次输入的新主密码不一样。", false) }
         if new == current { return ("新主密码和当前的一样。", false) }
@@ -903,11 +1075,121 @@ final class VaultModel: ObservableObject {
         }
     }
 
+    func exportEncryptedBackup(to destination: URL) async -> (message: String, ok: Bool) {
+        guard let v = vault else { return ("先解锁密钥匣", false) }
+        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
+        let generation = lockGeneration
+        exportingBackup = true
+        defer { if generation == lockGeneration { exportingBackup = false } }
+        do {
+            try await v.exportEncryptedBackupAsync(to: destination)
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            return ("已导出加密备份：" + destination.path, true)
+        } catch {
+            return (Vault.describeExportError(error), false)
+        }
+    }
+
+    func mergeFromBackupFile(url: URL, password: String) async -> (message: String, ok: Bool) {
+        guard let v = vault else { return ("先解锁密钥匣", false) }
+        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
+        guard draft == nil else { return ("请先保存或取消当前编辑后再导入备份。", false) }
+        guard !password.isEmpty else { return ("请输入该备份文件的主密码。", false) }
+        let generation = lockGeneration
+        restoringBackup = true
+        saving = true // the main window stays clickable: no edit may start from the list we are about to extend
+        defer { if generation == lockGeneration { restoringBackup = false; saving = false } }
+        do {
+            let incoming: [ApiEntry] = try await Task.detached(priority: .userInitiated) {
+                let opened = try Vault.open(at: url, password: password)
+                defer { opened.close() }
+                return opened.data.entries
+            }.value
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            let result = Vault.mergeEntries(existing: entries, incoming: incoming)
+            if result.addedCount == 0 {
+                failedAttempts = 0
+                let msg = incoming.isEmpty
+                    ? "备份中没有需要合并的新条目。"
+                    : "备份中的 \(result.skippedCount) 个条目均已存在，未做修改。"
+                return (msg, true)
+            }
+            do {
+                try await v.saveAsync(entries: result.merged, rotateBackup: true)
+            } catch VaultError.locked {
+                return ("密钥匣已锁定。", false)
+            } catch {
+                return ("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", false)
+            }
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            failedAttempts = 0
+            entries = result.merged
+            if selection == nil { selection = filtered.first?.id }
+            let msg = result.skippedCount > 0
+                ? "已从备份合并 \(result.addedCount) 个条目（跳过 \(result.skippedCount) 个已存在条目）。"
+                : "已从备份合并 \(result.addedCount) 个条目。"
+            showToast("已从备份合并 \(result.addedCount) 个条目")
+            return (msg, true)
+        } catch VaultError.wrongPassword {
+            failedAttempts += 1
+            try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
+            return ("备份主密码不对，再试一次。", false)
+        } catch VaultError.locked {
+            return ("密钥匣已锁定。", false)
+        } catch {
+            return (Vault.describeOpenError(error), false)
+        }
+    }
+
+    func replaceFromBackupFile(url: URL, password: String) async -> (message: String, ok: Bool) {
+        guard let v = vault else { return ("先解锁密钥匣", false) }
+        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
+        guard draft == nil else { return ("请先保存或取消当前编辑后再恢复备份。", false) }
+        guard !password.isEmpty else { return ("请输入该备份文件的主密码。", false) }
+        let generation = lockGeneration
+        restoringBackup = true
+        saving = true // an edit saved from the old list right after the swap would overwrite the restored entries
+        defer { if generation == lockGeneration { restoringBackup = false; saving = false } }
+        do {
+            let result = try await v.replaceFromFileAsync(at: url, password: password)
+            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            failedAttempts = 0
+            cancelTest()
+            hideReveal()
+            entries = v.data.entries
+            search = ""
+            entryFilter = .all
+            selection = filtered.first?.id
+            var message = "已从备份替换当前密钥库（共 \(result.entryCount) 个条目），原文件已备存为 vault.json.bak。"
+            if result.keyChanged && settings.quickUnlock {
+                do {
+                    try KeychainUnlock.store(v, paths: paths)
+                } catch {
+                    _ = updateSettings { $0.quickUnlock = false }
+                    KeychainUnlock.remove(paths)
+                    message += " 钥匙串更新失败，已关闭免密解锁。"
+                }
+            }
+            showToast("已从加密备份替换密钥库")
+            return (message, true)
+        } catch VaultError.wrongPassword {
+            failedAttempts += 1
+            try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
+            return ("备份主密码不对，再试一次。", false)
+        } catch VaultError.locked {
+            return ("密钥匣已锁定。", false)
+        } catch {
+            return (Vault.describeOpenError(error), false)
+        }
+    }
+
     func showToast(_ text: String, severity: ToastSeverity = .success) {
         toast = ToastMessage(text: text, severity: severity)
+        if #available(macOS 14, *) { AccessibilityNotification.Announcement(text).post() }
         toastTask?.cancel()
+        let visible: Duration = severity == .error ? .seconds(6) : .seconds(3.5) // errors take longer to read and act on
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3.5))
+            try? await Task.sleep(for: visible)
             if !Task.isCancelled { self?.toast = nil }
         }
     }

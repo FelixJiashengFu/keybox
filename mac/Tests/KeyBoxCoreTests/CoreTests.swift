@@ -26,6 +26,7 @@ final class ProvidersTests: XCTestCase {
 
     func testMaskAndSearch() {
         XCTAssertEqual(ApiEntry.mask("sk-0123456789abcdefWXYZ"), "sk-0" + String(repeating: "•", count: 12) + "WXYZ")
+        XCTAssertEqual(ApiEntry.mask("abcdefghijklmnop"), "ab" + String(repeating: "•", count: 12) + "op")
         XCTAssertEqual(ApiEntry.mask("short123"), String(repeating: "•", count: 10))
         let e = ApiEntry(name: "工作账号", provider: "OpenAI", envVar: "OPENAI_API_KEY", notes: "MolAstria 用")
         XCTAssertTrue(e.matches("openai molastria"))
@@ -113,6 +114,27 @@ final class ProvidersTests: XCTestCase {
             XCTAssertEqual(cache.filtered.count, expected.count)
         }
         XCTAssertEqual(cache.sortCount, 1)
+    }
+
+    func testEntryFilterCopyMentionsActiveFilterAndSearch() {
+        XCTAssertFalse(EntryFilterCopy.isFiltered(query: "", filter: .all))
+        XCTAssertFalse(EntryFilterCopy.isFiltered(query: "   ", filter: .all))
+        XCTAssertTrue(EntryFilterCopy.isFiltered(query: "deep", filter: .all))
+        XCTAssertTrue(EntryFilterCopy.isFiltered(query: "", filter: .pinned))
+        XCTAssertTrue(EntryFilterCopy.isFiltered(query: "", filter: .testable))
+
+        XCTAssertEqual(EntryFilterCopy.sidebarEmptyHint(totalEntries: 0, query: "", filter: .all), "保存的 Key 会列在这里")
+        XCTAssertEqual(EntryFilterCopy.sidebarEmptyHint(totalEntries: 3, query: "xyz", filter: .all), "没有匹配的 Key")
+        XCTAssertTrue(EntryFilterCopy.sidebarEmptyHint(totalEntries: 3, query: "", filter: .pinned).contains("置顶"))
+        XCTAssertTrue(EntryFilterCopy.sidebarEmptyHint(totalEntries: 3, query: "", filter: .testable).contains("可测"))
+        XCTAssertTrue(EntryFilterCopy.sidebarEmptyHint(totalEntries: 3, query: "xyz", filter: .pinned).contains("置顶"))
+
+        XCTAssertTrue(EntryFilterCopy.detailEmptyDescription(totalEntries: 0, visibleEntries: 0, query: "", filter: .all).contains("粘贴"))
+        XCTAssertEqual(EntryFilterCopy.detailEmptyDescription(totalEntries: 3, visibleEntries: 2, query: "", filter: .all), "在左边选一个，或者换个搜索词。")
+        XCTAssertTrue(EntryFilterCopy.detailEmptyDescription(totalEntries: 3, visibleEntries: 0, query: "xyz", filter: .all).contains("重置筛选"))
+        XCTAssertTrue(EntryFilterCopy.detailEmptyDescription(totalEntries: 3, visibleEntries: 0, query: "", filter: .pinned).contains("置顶"))
+        XCTAssertTrue(EntryFilterCopy.detailEmptyDescription(totalEntries: 3, visibleEntries: 0, query: "", filter: .testable).contains("可测"))
+        XCTAssertTrue(EntryFilterCopy.detailEmptyDescription(totalEntries: 3, visibleEntries: 0, query: "xyz", filter: .testable).contains("可测"))
     }
 }
 

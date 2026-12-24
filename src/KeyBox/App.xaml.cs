@@ -55,11 +55,16 @@ public partial class App : Application
         foreach (var p in Process.GetProcessesByName(self.ProcessName))
         {
             if (p.Id == self.Id || p.MainWindowHandle == IntPtr.Zero) continue;
-            ShowWindow(p.MainWindowHandle, 9 /* SW_RESTORE */);
+            // SW_RESTORE also shrinks a maximized window, so only use it to bring back a minimized one.
+            if (IsIconic(p.MainWindowHandle)) ShowWindow(p.MainWindowHandle, 9 /* SW_RESTORE */);
             SetForegroundWindow(p.MainWindowHandle);
             return;
         }
     }
+
+    [LibraryImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool IsIconic(IntPtr hWnd);
 
     [LibraryImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

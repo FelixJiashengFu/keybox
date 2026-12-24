@@ -14,6 +14,7 @@ public enum KeyTester {
         }
     }
 
+    private static let userAgent = "KeyBox/" + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1")
     private static let maxResponseBytes = 2 * 1024 * 1024
     private static let http = makeSession(loopback: false)
     private static let loopback = makeSession(loopback: true)
@@ -165,7 +166,7 @@ public enum KeyTester {
         guard let u = URL(string: url) else { return nil }
         var r = URLRequest(url: u)
         r.httpShouldHandleCookies = false
-        r.setValue("KeyBox/1.1", forHTTPHeaderField: "User-Agent")
+        r.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         r.setValue("no-store, no-cache", forHTTPHeaderField: "Cache-Control")
         for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
         return r

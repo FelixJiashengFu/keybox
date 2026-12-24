@@ -11,77 +11,158 @@ extension Color {
 
 let monoFont = Font.system(.body, design: .monospaced)
 
-/// Keep glass on actions and floating feedback. Key values stay on a solid, readable surface.
+/// Capsule buttons for macOS 13-15 and for reduced transparency. The system's bordered styles ignore
+/// `buttonBorderShape(.capsule)` there and draw rounded rectangles. They also drop the accent colour in
+/// inactive windows, which would hide which filter is on.
 struct CapsuleButtonStyle: ButtonStyle {
     var prominent: Bool
-    var tint: Color?
+    /// Icon-only buttons are circles, not short ovals.
+    var round = false
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = Capsule()
-        let baseFill: Color = prominent ? (tint ?? .accentColor) : Color(nsColor: .controlBackgroundColor).opacity(0.75)
-        let borderColor: Color = prominent ? Color.white.opacity(0.28) : Color(nsColor: .separatorColor).opacity(0.65)
-        return configuration.label
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .foregroundStyle(prominent ? Color.white : Color.primary)
-            .background(baseFill.opacity(configuration.isPressed ? 0.78 : 1.0), in: shape)
-            .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
-            .contentShape(shape)
+        Face(configuration: configuration, prominent: prominent, round: round)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let prominent: Bool
+        let round: Bool
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.controlSize) private var size
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        private var small: Bool { size == .small || size == .mini }
+        private var font: Font { (small ? Font.caption : Font.body).weight(prominent ? .semibold : .regular) }
+        private var height: CGFloat { small ? 24 : size == .regular ? 30 : 36 }
+
+        var body: some View {
+            let shape = Capsule()
+            configuration.label
+                .font(font)
+                .lineLimit(1)
+                .padding(.horizontal, round ? 0 : height / 2)
+                .frame(width: round ? height : nil)
+                .frame(height: height)
+                .foregroundStyle(prominent ? Color.white : Color.primary)
+                .background {
+                    if prominent {
+                        shape.fill(Color.accentColor)
+                            .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.24), .clear], startPoint: .top, endPoint: .center)))
+                            .shadow(color: Color.accentColor.opacity(enabled ? 0.32 : 0), radius: 5, y: 2)
+                    } else {
+                        shape.fill(Color(nsColor: .controlColor))
+                            .shadow(color: .black.opacity(enabled ? 0.08 : 0), radius: 3, y: 1)
+                    }
+                }
+                .overlay(shape.fill(Color.black.opacity(configuration.isPressed ? 0.08 : 0)))
+                .overlay(shape.strokeBorder(prominent ? Color.white.opacity(0.28) : Color(nsColor: .separatorColor), lineWidth: 1))
+                .contentShape(shape)
+                .contentShape(.focusEffect, shape)
+                .opacity(enabled ? 1 : 0.45)
+                // Gives a little when pressed and springs back.
+                .scaleEffect(configuration.isPressed && !reduceMotion ? (round ? 0.9 : 0.96) : 1)
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.5), value: configuration.isPressed)
+        }
     }
 }
 
+/// Keep glass on actions and floating feedback. Key values stay on a solid, readable surface.
 struct VaultAction: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    var prominent: Bool = true
+    /// For icon-only buttons.
+    var round = false
 
     @ViewBuilder func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), !opaque {
-            content.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
-        } else if #available(macOS 14.0, *) {
-            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            if prominent {
+                content.buttonStyle(.glassProminent).buttonBorderShape(round ? .circle : .capsule)
+            } else {
+                content.buttonStyle(.glass).buttonBorderShape(round ? .circle : .capsule)
+            }
         } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: true))
+            content.buttonStyle(CapsuleButtonStyle(prominent: prominent, round: round))
         }
         #else
-        if #available(macOS 14.0, *) {
-            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-        } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: true))
-        }
+        content.buttonStyle(CapsuleButtonStyle(prominent: prominent, round: round))
         #endif
     }
 }
 
-struct VaultSecondaryAction: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var opaque
+/// The tinted surface behind inline notices (errors, recovered drafts, rotation hints).
+struct NoticeSurface: ViewModifier {
+    let color: Color
 
-    @ViewBuilder func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *), !opaque {
-            content.buttonStyle(.glass).buttonBorderShape(.capsule)
-        } else if #available(macOS 14.0, *) {
-            content.buttonStyle(.bordered).buttonBorderShape(.capsule)
-        } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: false))
-        }
-        #else
-        if #available(macOS 14.0, *) {
-            content.buttonStyle(.bordered).buttonBorderShape(.capsule)
-        } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: false))
-        }
-        #endif
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        content
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(shape.fill(color.opacity(0.10)))
+            .overlay(shape.strokeBorder(color.opacity(0.28)))
     }
 }
 
-struct FilterPillAction: ViewModifier {
-    let active: Bool
+struct ErrorNotice: View {
+    let message: String
 
-    @ViewBuilder func body(content: Content) -> some View {
-        if active {
-            content.modifier(VaultAction())
-        } else {
-            content.modifier(VaultSecondaryAction())
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.red)
+        .modifier(NoticeSurface(color: .red))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct FlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 6
+    var verticalSpacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            usedWidth = max(usedWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
+        }
+        return CGSize(width: min(maxWidth, usedWidth), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
         }
     }
 }
@@ -261,13 +342,13 @@ struct ClipboardBannerView: View {
                 .truncationMode(.tail)
             Spacer(minLength: 8)
             Button("立即清除", action: onClear)
-                .modifier(VaultSecondaryAction())
+                .modifier(VaultAction(prominent: false))
                 .controlSize(.small)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.6)))
     }
 }
 

@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
+using KeyBox.Core;
 using WinClipboard = System.Windows.Forms.Clipboard;
 
 namespace KeyBox.UiSmoke;
@@ -112,6 +113,11 @@ static partial class Program
             Set(w, "KeyInput", deepseekKey);
             Invoke(w, "SaveButton");
             Check("duplicate key is refused", WaitText(w, "EditError", t => t.Contains("已经保存在")));
+            Invoke(w, "EditKeyRevealButton");
+            Set(w, "KeyPlainInput", "sk-invalid key with space");
+            Check("revealed key edit clears previous error banner", Find(w, "EditError", 300) is null);
+            Invoke(w, "SaveButton");
+            Check("revealed key edit still shows validation errors", WaitText(w, "EditError", t => t.Contains("不能含空格")));
             Invoke(w, "CancelButton");
             var discardCancel = WaitFor(() => OtherWindow(app, w), 5000);
             Check("dirty cancel asks for confirmation", discardCancel is not null);
@@ -125,6 +131,16 @@ static partial class Program
             }
             Invoke(w, "FilterPinnedButton");
             Check("pinned filter pill shows only pinned entries", WaitText(w, "CountText", t => t == $"1 / {total}"));
+            // Unpinning under the pinned filter must drop the row, the count and the selection in one step.
+            Invoke(w, "PinButton");
+            Check("unpinning under the pinned filter empties the list", WaitText(w, "CountText", t => t == $"0 / {total}")
+                && WaitText(w, "EmptyText", t => t.Contains("置顶")));
+            Shot(w, "05d-filter-empty");
+            Invoke(w, "EmptyResetFilterButton");
+            Check("reset filter restores the full list", WaitText(w, "CountText", t => t == $"{total} 个"));
+            Check("unpinned entry can be pinned again", SelectListItem(w, "DeepSeek 主账号"));
+            Invoke(w, "PinButton");
+            Check("entry is back on top", WaitFor(() => ListOrder(w).FirstOrDefault() == "DeepSeek 主账号" ? w : null, 3000) is not null);
             Invoke(w, "FilterTestableButton");
             Check("testable filter pill keeps testable entries", WaitText(w, "CountText", t => t == $"{total} 个"));
             Invoke(w, "FilterAllButton");
@@ -155,6 +171,26 @@ static partial class Program
             Check("Ctrl+Shift+I is ignored while editing", WaitFor(() => OtherWindow(app, w), 400) is null);
             Invoke(w, "CancelButton");
 
+            SendChord(w, 0x44 /* D */);
+            Check("Ctrl+D opens a numbered copy without its key", WaitValue(w, "NameInput", v => v == "DeepSeek 主账号 副本")
+                && Must(w, "KeyInput").Current.IsPassword);
+            Invoke(w, "CancelButton");
+            Check("cancelling an untouched copy asks nothing", WaitFor(() => OtherWindow(app, w), 600) is null
+                && Find(w, "KeyInput", 300) is null);
+            SendKey(w, 0x2E /* VK_DELETE */);
+            var deleteViaKey = WaitFor(() => OtherWindow(app, w), 3000);
+            Check("focus returns to the list, where Delete asks before deleting", deleteViaKey is not null);
+            if (deleteViaKey is not null) Invoke(deleteViaKey, "2"); // IDCANCEL
+
+            var transform = (TransformPattern)w.GetCurrentPattern(TransformPattern.Pattern);
+            var fullSize = w.Current.BoundingRectangle;
+            transform.Resize(1, 1); // clamps to MinWidth x MinHeight
+            Thread.Sleep(300);
+            Check("name stays readable next to the buttons at the minimum size", Must(w, "DetailNameText").Current.BoundingRectangle.Width >= 60
+                && Must(w, "DeleteButton").Current.BoundingRectangle.Right <= w.Current.BoundingRectangle.Right);
+            Shot(w, "05e-minimum-size");
+            transform.Resize(fullSize.Width, fullSize.Height);
+
             SendChord(w, 0x49 /* I */, shift: true);
             var importDlg = WaitFor(() => OtherWindow(app, w), 5000);
             Check("Ctrl+Shift+I opens environment import", importDlg is not null);
@@ -183,7 +219,8 @@ static partial class Program
                     WaitText(settings, "StatsText", t => t.Contains("密钥库概览"), 3000)
                     && Find(settings, "ExportBackupButton", 500) is not null);
                 Shot(settings, "06-settings");
-                ((WindowPattern)settings.GetCurrentPattern(WindowPattern.Pattern)).Close();
+                SendKey(settings, 0x1B /* VK_ESCAPE */);
+                Check("Escape closes settings", WaitFor(() => OtherWindow(app, w) is null ? w : null, 3000) is not null);
             }
 
             Set(w, "SearchBox", "deep");
@@ -205,7 +242,16 @@ static partial class Program
             Set(w, "MasterBox", "wrong-password");
             Invoke(w, "UnlockButton");
             Check("wrong password is refused", WaitText(w, "LockError", t => t.Contains("不对"), 8000));
-            Set(w, "MasterBox", password);
+            Invoke(w, "MasterRevealButton");
+            Set(w, "MasterPlainBox", "wrong-password-revealed");
+            Must(w, "UnlockButton").SetFocus();
+            Invoke(w, "UnlockButton");
+            Check("revealed wrong password keeps focus on MasterPlainBox",
+                WaitFor(() =>
+                    Find(w, "UnlockButton", 100) is { Current.IsEnabled: true }
+                    && Find(w, "LockError", 100) is { } err && err.Current.Name.Contains("不对")
+                    && Find(w, "MasterPlainBox", 100) is { Current.HasKeyboardFocus: true } plain ? plain : null, 8000) is not null);
+            Set(w, "MasterPlainBox", password);
             Invoke(w, "UnlockButton");
             Check("unlock restores only saved entries", WaitText(w, "CountText", t => t == $"{total} 个", 15000));
             Check("lock cleared search and discarded draft", Value(w, "SearchBox") == "" && Find(w, "KeyInput", 200) is null
@@ -258,8 +304,15 @@ static partial class Program
 
             if (!skipIdle)
             {
+                Invoke(w, "AddButton");
+                Set(w, "NameInput", "写到一半的草稿");
                 Console.WriteLine("  ..   waiting for the 1-minute idle lock");
                 Check("locks itself after 1 idle minute", WaitFor(() => Find(w, "AddButton", 200) is null ? w : null, 90_000) is not null);
+                Set(w, "MasterBox", password);
+                Invoke(w, "UnlockButton");
+                Check("unfinished draft comes back after the idle lock", WaitText(w, "RecoveryBannerText", t => t.Contains("已恢复"), 15000)
+                    && Value(w, "NameInput") == "写到一半的草稿");
+                Shot(w, "09-draft-recovered");
             }
         }
         catch (Exception ex)
@@ -273,9 +326,73 @@ static partial class Program
             Directory.Delete(data, recursive: true);
         }
 
+        try { CheckRestoreOnFirstRun(exe); }
+        catch (Exception ex)
+        {
+            Failures.Add("restore crashed: " + ex);
+            Console.WriteLine(ex);
+        }
+
         Console.WriteLine(Failures.Count == 0 ? "\nUI 冒烟测试全部通过" : $"\n{Failures.Count} 项失败：\n  " + string.Join("\n  ", Failures));
         Console.WriteLine("截图：" + shotDir);
         return Failures.Count == 0 ? 0 : 1;
+    }
+
+    /// <summary>A new PC: pick an exported backup on the create screen, unlock it with its own password.</summary>
+    static void CheckRestoreOnFirstRun(string exe)
+    {
+        const string backupPassword = "backup-password-456";
+        var dir = Path.Combine(Path.GetTempPath(), "keybox-ui-restore-" + Guid.NewGuid().ToString("N")[..8]);
+        var data = Path.Combine(dir, "data");
+        var backup = Path.Combine(dir, "keybox-backup.json");
+        Directory.CreateDirectory(data);
+        var source = Vault.Create(backup, backupPassword);
+        source.Data.Entries.Add(new ApiEntry
+        {
+            Name = "很久没换的 Key", Provider = "OpenAI", Key = "sk-proj-old-0123456789abcdef",
+            ConsoleUrl = "https://platform.openai.com/api-keys", SecretRotatedAt = DateTime.Now.AddDays(-200),
+        });
+        source.Data.Entries.Add(new ApiEntry { Name = "新 Key", Provider = "GitHub", Key = "ghp_new0123456789abcdef", EnvVar = "GITHUB_TOKEN" });
+        source.Save();
+        source.Close();
+
+        var app = Launch(exe, data);
+        try
+        {
+            var w = MainWindow(app);
+            Invoke(w, "RestoreFromFileButton");
+            var picker = WaitFor(() => OtherWindow(app, w), 8000) ?? throw new InvalidOperationException("no file picker");
+            var fileName = WaitFor(() => picker.FindFirst(TreeScope.Descendants, new AndCondition(
+                new PropertyCondition(AutomationElement.AutomationIdProperty, "1148"),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit))), 8000)
+                ?? throw new InvalidOperationException("no file name box");
+            ((ValuePattern)fileName.GetCurrentPattern(ValuePattern.Pattern)).SetValue(backup);
+            Invoke(picker, "1"); // IDOK
+            var restore = WaitFor(() => OtherWindow(app, w) is { } o && Find(o, "ConfirmButton", 200) is not null ? o : null, 8000)
+                ?? throw new InvalidOperationException("no restore window");
+            Set(restore, "PasswordBox", "wrong-password");
+            Invoke(restore, "ConfirmButton");
+            Check("restore refuses a wrong backup password", WaitText(restore, "ErrorText", t => t.Contains("不对"), 8000)
+                && !File.Exists(Path.Combine(data, "vault.json")));
+            Shot(restore, "10-restore");
+            Set(restore, "PasswordBox", backupPassword);
+            Invoke(restore, "ConfirmButton");
+            Check("restore unlocks the backup on a new PC", WaitText(w, "CountText", t => t == "2 个", 15000)
+                && File.Exists(Path.Combine(data, "vault.json")) && File.Exists(backup));
+
+            Invoke(w, "FilterStaleButton");
+            Check("rotation filter keeps only the old key", WaitText(w, "CountText", t => t == "1 / 2"));
+            Check("rotation banner names the age", WaitText(w, "RotationBannerText", t => t.Contains("200 天")));
+            var banner = Must(w, "RotationBannerText").Current.BoundingRectangle;
+            Check("rotation banner text wraps instead of running under its buttons",
+                banner.Right <= Must(w, "RotationConsoleButton").Current.BoundingRectangle.Left);
+            Shot(w, "11-rotation");
+        }
+        finally
+        {
+            if (!app.HasExited) { app.Kill(); app.WaitForExit(5000); }
+            Directory.Delete(dir, recursive: true);
+        }
     }
 
     static void CheckCustomTestPrompt(Process app, AutomationElement w, string key)
@@ -358,8 +475,14 @@ static partial class Program
             ?? throw new InvalidOperationException("expected masked batch preview");
         Check("preview reports unique, repeated and skipped lines",
             WaitText(preview, "Summary", s => s.Contains("5 个") && s.Contains("重复 1") && s.Contains("跳过 1")));
-        var rows = preview.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox))
-            .Cast<AutomationElement>().ToArray();
+        // The list is virtualized, so rows below the fold are created a moment after the window opens.
+        AutomationElement[] rows = [];
+        WaitFor(() =>
+        {
+            rows = preview.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox))
+                .Cast<AutomationElement>().ToArray();
+            return rows.Length >= 5 ? preview : null;
+        }, 3000);
         Check("only unambiguous new entries preselected", rows.Length == 5 && rows.Count(r => !r.Current.IsEnabled) == 1
             && rows.Count(r => ((TogglePattern)r.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState == ToggleState.On) == 2);
         Check("preview never exposes full keys", !preview.FindAll(TreeScope.Descendants, Condition.TrueCondition)
@@ -505,6 +628,16 @@ static partial class Program
         keybd_event(key, 0, 2 /* KEYEVENTF_KEYUP */, 0);
         if (shift) keybd_event(0x10 /* VK_SHIFT */, 0, 2, 0);
         keybd_event(0x11 /* VK_CONTROL */, 0, 2, 0);
+        Thread.Sleep(250);
+    }
+
+    static void SendKey(AutomationElement window, byte key)
+    {
+        SetForegroundWindow(new IntPtr(window.Current.NativeWindowHandle));
+        Thread.Sleep(100);
+        uint extended = key is 0x2E or (>= 0x21 and <= 0x28) ? 1u : 0u; // KEYEVENTF_EXTENDEDKEY for Delete and navigation keys
+        keybd_event(key, 0, extended, 0);
+        keybd_event(key, 0, extended | 2 /* KEYEVENTF_KEYUP */, 0);
         Thread.Sleep(250);
     }
 

@@ -1,3 +1,4 @@
+import AppKit
 import KeyBoxCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -5,7 +6,6 @@ import UniformTypeIdentifiers
 struct DetailView: View {
     @EnvironmentObject var model: VaultModel
     let entry: ApiEntry
-    @State private var confirmDelete = false
     @State private var confirmZshrc = false
     @State private var confirmTest = false
     @State private var pendingOrigin: String?
@@ -15,21 +15,40 @@ struct DetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
 
+                if entry.isStale() {
+                    HStack(spacing: 10) {
+                        Image(systemName: "clock.badge.exclamationmark")
+                            .foregroundStyle(.orange)
+                        Text("该密钥已 \(entry.secretAgeDays()) 天未轮换（超过 \(VaultStats.staleDaysThreshold) 天），建议前往控制台轮换后更新。")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if VaultModel.isWebURL(entry.consoleUrl), let url = URL(string: entry.consoleUrl.trimmed) {
+                            Button("打开控制台") { NSWorkspace.shared.open(url) }
+                                .modifier(VaultAction(prominent: false))
+                                .controlSize(.small)
+                        }
+                        Button("更新密钥") { model.beginEdit(entry) }
+                            .modifier(VaultAction(prominent: false))
+                            .controlSize(.small)
+                            .disabled(model.saving)
+                    }
+                    .modifier(NoticeSurface(color: .orange))
+                }
+
                 Card("API KEY") {
                     HStack(spacing: 10) {
                         Text(model.revealed ? entry.key : entry.maskedKey)
                             .font(.system(size: 14, design: .monospaced))
                             .privacySensitive()
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if model.revealed && model.revealSecondsRemaining > 0 {
-                            Text("\(model.revealSecondsRemaining) 秒")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                        if model.revealed {
+                            RevealCountdownLabel(countdown: model.countdown)
                         }
                         Button { model.toggleReveal() } label: {
                             Image(systemName: model.revealed ? "eye.slash" : "eye")
                         }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false, round: true))
                         .help(model.revealed ? "隐藏" : "显示 30 秒")
                         Button { model.copyKey(entry) } label: { Label("复制", systemImage: "doc.on.doc") }
                             .modifier(VaultAction())
@@ -43,7 +62,7 @@ struct DetailView: View {
                             Text(entry.baseUrl).font(monoFont).textSelection(.enabled)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             Button { model.copyPlain(entry.baseUrl, " Base URL") } label: { Label("复制", systemImage: "doc.on.doc") }
-                                .modifier(VaultSecondaryAction())
+                                .modifier(VaultAction(prominent: false))
                         }
                     }
                 }
@@ -53,11 +72,11 @@ struct DetailView: View {
                         Text(entry.envVar).font(monoFont).textSelection(.enabled)
                         HStack {
                             Button { model.copyExport(entry) } label: { Label("复制 export 行", systemImage: "terminal") }
-                                .modifier(VaultSecondaryAction())
+                                .modifier(VaultAction(prominent: false))
                             Button { model.copyDotEnv(entry) } label: { Label("复制 .env 行", systemImage: "doc.plaintext") }
-                                .modifier(VaultSecondaryAction())
+                                .modifier(VaultAction(prominent: false))
                             Button { confirmZshrc = true } label: { Label("写入 ~/.zshrc", systemImage: "square.and.pencil") }
-                                .modifier(VaultSecondaryAction())
+                                .modifier(VaultAction(prominent: false))
                         }
                         .disabled(!EnvScanner.isSecretName(entry.envVar) || !Snippets.isKey(entry.key))
                         .padding(.top, 4)
@@ -88,12 +107,12 @@ struct DetailView: View {
                                 model.test(entry)
                             }
                         } label: { Label("测试这个 Key", systemImage: "bolt") }
-                            .modifier(VaultSecondaryAction())
+                            .modifier(VaultAction(prominent: false))
                             .disabled(!testEligibility.canTest || model.testing)
                         if model.testing {
                             ProgressView().controlSize(.small)
                             Button("取消") { model.cancelTest() }
-                                .modifier(VaultSecondaryAction())
+                                .modifier(VaultAction(prominent: false))
                         }
                         testText(testEligibility)
                     }
@@ -111,11 +130,6 @@ struct DetailView: View {
             .padding(.vertical, 20)
             .frame(maxWidth: 780)
             .frame(maxWidth: .infinity)
-        }
-        .confirmationDialog("删除「\(entry.displayName)」？", isPresented: $confirmDelete) {
-            Button("删除", role: .destructive) { Task { await model.delete(entry) } }
-        } message: {
-            Text("删除后无法恢复。")
         }
         .alert("确认接收 Key 的地址", isPresented: $confirmTest) {
             Button("取消", role: .cancel) { pendingOrigin = nil }
@@ -138,25 +152,35 @@ struct DetailView: View {
         HStack(spacing: 14) {
             Avatar(entry: entry, size: 50)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.displayName).font(.system(size: 24, weight: .semibold)).lineLimit(1)
+                Text(entry.displayName).font(.system(size: 24, weight: .semibold)).lineLimit(1).help(entry.displayName)
                 if !entry.provider.isEmpty && entry.provider != entry.displayName {
                     Text(entry.provider).foregroundStyle(.secondary)
                 }
             }
             Spacer()
-            Button { Task { await model.togglePin(entry) } } label: {
-                Label(entry.pinLabel, systemImage: entry.pinSymbol)
+            HStack(spacing: 8) {
+                Button { Task { await model.togglePin(entry) } } label: {
+                    Label(entry.pinLabel, systemImage: entry.pinSymbol)
+                }
+                .modifier(VaultAction(prominent: entry.pinned))
+                .tint(entry.pinned ? Color.accentColor : nil)
+                .disabled(model.saving)
+                .help(entry.pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面")
+                Button { model.beginEdit(entry) } label: { Label("编辑", systemImage: "pencil") }
+                    .modifier(VaultAction(prominent: false))
+                    .disabled(model.saving)
+                    .help("编辑（⌘E）")
+                // Icons only: four labelled buttons squeeze the name out at the minimum window width.
+                Button { model.beginDuplicate(entry) } label: { Label("以此新建", systemImage: "plus.square.on.square").labelStyle(.iconOnly) }
+                    .modifier(VaultAction(prominent: false, round: true))
+                    .disabled(model.saving)
+                    .help("以此新建（保留配置，⌘D）")
+                Button { model.requestDelete(entry) } label: { Label("删除", systemImage: "trash").labelStyle(.iconOnly) }
+                    .modifier(VaultAction(prominent: false, round: true))
+                    .disabled(model.saving)
+                    .help("删除（列表中按 ⌫）")
             }
-            .modifier(PinAction(pinned: entry.pinned))
-            .disabled(model.saving)
-            .help(entry.pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面")
-            Button { model.beginEdit(entry) } label: { Label("编辑", systemImage: "pencil") }
-                .modifier(VaultSecondaryAction())
-                .disabled(model.saving)
-                .help("编辑（⌘E）")
-            Button { confirmDelete = true } label: { Label("删除", systemImage: "trash") }
-                .modifier(VaultSecondaryAction())
-                .disabled(model.saving)
+            .layoutPriority(1)
         }
         .padding(.bottom, 8)
     }
@@ -180,8 +204,20 @@ struct DetailView: View {
     private var meta: String {
         let f = Self.metaDateFormatter
         let copied = entry.lastCopied.map { f.string(from: $0) } ?? "从未"
-        let age = ApiEntry.relativeAge(from: entry.updated)
-        return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))（\(age)）　·　上次复制 \(copied)"
+        let age = ApiEntry.relativeAge(for: entry)
+        return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))　·　密钥轮换 \(age)　·　上次复制 \(copied)"
+    }
+}
+
+private struct RevealCountdownLabel: View {
+    @ObservedObject var countdown: CountdownState
+
+    var body: some View {
+        if countdown.revealSecondsRemaining > 0 {
+            Text("\(countdown.revealSecondsRemaining) 秒")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -205,7 +241,7 @@ struct EditView: View {
                         .lineLimit(1)
                     Spacer()
                     Button("取消") { model.requestCancelEdit() }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .keyboardShortcut(.cancelAction)
                         .disabled(model.saving)
                     Button { Task { await model.saveDraft() } } label: { Label("保存", systemImage: "checkmark") }
@@ -229,29 +265,13 @@ struct EditView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                         .help("关闭提示")
+                        .accessibilityLabel("关闭恢复提示")
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.1)))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accentColor.opacity(0.25)))
+                    .modifier(NoticeSurface(color: .accentColor))
                     .padding(.top, 12)
                 }
                 if let error = model.editError {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundStyle(.red)
-                            .padding(.top, 1)
-                        Text(error)
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.red.opacity(0.08)))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.red.opacity(0.25)))
-                    .padding(.top, 10)
+                    ErrorNotice(message: error).padding(.top, 10)
                 }
 
                 Field("API Key（必填）") {
@@ -271,11 +291,11 @@ struct EditView: View {
                         Button { model.editKeyRevealed.toggle() } label: {
                             Image(systemName: model.editKeyRevealed ? "eye.slash" : "eye")
                         }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false, round: true))
                         .help(model.editKeyRevealed ? "隐藏" : "显示")
                         .accessibilityLabel(model.editKeyRevealed ? "隐藏 API Key" : "显示 API Key")
                         Button { model.pasteKey() } label: { Label("粘贴识别", systemImage: "doc.on.clipboard") }
-                            .modifier(VaultSecondaryAction())
+                            .modifier(VaultAction(prominent: false))
                             .help("读取剪贴板里的一个 Key。多项内容请使用「智能粘贴」。")
                     }
                 }
@@ -320,20 +340,5 @@ struct EditView: View {
             .frame(maxWidth: .infinity)
         }
         .onAppear { focus = model.editingID == nil ? .key : .name }
-    }
-}
-
-private struct PinAction: ViewModifier {
-    let pinned: Bool
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if pinned {
-            content
-                .modifier(VaultAction())
-                .tint(.accentColor)
-        } else {
-            content
-                .modifier(VaultSecondaryAction())
-        }
     }
 }

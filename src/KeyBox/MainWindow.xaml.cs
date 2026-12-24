@@ -8,6 +8,8 @@ using System.Runtime.InteropServices;
 using System.Security;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -55,30 +57,30 @@ public partial class MainWindow : Window
     readonly ListCollectionView view;
     readonly ContextMenu entryMenu;
     readonly MenuItem pinMenuItem;
+    readonly RevealableSecretField masterField;
+    readonly RevealableSecretField confirmField;
+    readonly RevealableSecretField editKeyField;
 
     ApiEntry? editing;          // the stored entry being edited; null while adding a new one
     ApiEntry? editBaseline;     // initial snapshot used to detect unsaved edits
     ApiEntry? draft;            // what the edit form is bound to
     DraftFill? fill;
     readonly DraftStash draftStash = new();
-    bool settingKey;
     bool saving;
-    bool settingLockPassword;
-    bool masterRevealed;
-    bool confirmRevealed;
-    bool editKeyRevealed;
     int lockGeneration;
     bool quickUnlocking;
     bool allowClose;
     Task closingTask = Task.CompletedTask;
 
+    DateTime agesShownFor;
     bool keyRevealed;
     EntryFilter activeFilter = EntryFilter.All;
     int revealSecondsRemaining;
     int clipboardSecondsRemaining;
     string clipboardCopiedLabel = "";
     int failedAttempts;
-    DateTime lastActivity = DateTime.Now;
+    // Milliseconds since boot, sleep included. Unlike the wall clock it can't be set back, which would postpone the idle lock.
+    long lastActivity = Environment.TickCount64;
     CursorPoint lastCursor;
     CancellationTokenSource? testCts;
 
@@ -90,6 +92,15 @@ public partial class MainWindow : Window
     public MainWindow(DataPaths paths)
     {
         InitializeComponent();
+        // A 1366x768 laptop at 125% leaves about 1093x580 units. Start inside the work area, buttons included.
+        var area = SystemParameters.WorkArea;
+        MinWidth = Math.Min(MinWidth, area.Width);
+        MinHeight = Math.Min(MinHeight, area.Height);
+        Width = Math.Min(Width, area.Width);
+        Height = Math.Min(Height, area.Height);
+        masterField = new(MasterBox, MasterPlainBox, MasterRevealButton, MasterRevealGlyph, _ => UpdateCreatePasswordCues());
+        confirmField = new(ConfirmBox, ConfirmPlainBox, ConfirmRevealButton, ConfirmRevealGlyph, _ => UpdateCreatePasswordCues());
+        editKeyField = new(KeyInput, KeyPlainInput, EditKeyRevealButton, EditKeyRevealGlyph, OnEditKeyChanged);
         this.paths = paths;
         settings = AppSettings.Load(paths.Settings);
 
@@ -117,6 +128,7 @@ public partial class MainWindow : Window
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerMode;
         Deactivated += (_, _) => HideSensitiveInputs();
+        Activated += (_, _) => RefreshAges();
         idleTimer.Tick += (_, _) => CheckIdle();
         idleTimer.Start();
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); Toast.Visibility = Visibility.Collapsed; };
@@ -138,129 +150,19 @@ public partial class MainWindow : Window
 
     // ───────────────────────── lock / unlock ─────────────────────────
 
-    string CurrentMasterPassword => masterRevealed ? MasterPlainBox.Text : MasterBox.Password;
-    string CurrentConfirmPassword => confirmRevealed ? ConfirmPlainBox.Text : ConfirmBox.Password;
-
     void ClearLockInputs()
     {
-        settingLockPassword = true;
-        try
-        {
-            MasterBox.Clear();
-            MasterPlainBox.Clear();
-            ConfirmBox.Clear();
-            ConfirmPlainBox.Clear();
-        }
-        finally { settingLockPassword = false; }
-        SetMasterRevealed(false);
-        SetConfirmRevealed(false);
-        UpdateCreatePasswordCues();
-    }
-
-    void SetMasterRevealed(bool revealed)
-    {
-        settingLockPassword = true;
-        try
-        {
-            if (revealed)
-            {
-                MasterPlainBox.Text = MasterBox.Password;
-                MasterBox.Visibility = Visibility.Collapsed;
-                MasterPlainBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                if (masterRevealed) MasterBox.Password = MasterPlainBox.Text;
-                MasterPlainBox.Visibility = Visibility.Collapsed;
-                MasterBox.Visibility = Visibility.Visible;
-            }
-            masterRevealed = revealed;
-        }
-        finally { settingLockPassword = false; }
-        MasterRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
-        MasterRevealButton.ToolTip = revealed ? "隐藏" : "显示";
-    }
-
-    void SetConfirmRevealed(bool revealed)
-    {
-        settingLockPassword = true;
-        try
-        {
-            if (revealed)
-            {
-                ConfirmPlainBox.Text = ConfirmBox.Password;
-                ConfirmBox.Visibility = Visibility.Collapsed;
-                ConfirmPlainBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                if (confirmRevealed) ConfirmBox.Password = ConfirmPlainBox.Text;
-                ConfirmPlainBox.Visibility = Visibility.Collapsed;
-                ConfirmBox.Visibility = Visibility.Visible;
-            }
-            confirmRevealed = revealed;
-        }
-        finally { settingLockPassword = false; }
-        ConfirmRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
-        ConfirmRevealButton.ToolTip = revealed ? "隐藏" : "显示";
-    }
-
-    void ToggleMasterRevealClick(object sender, RoutedEventArgs e)
-    {
-        SetMasterRevealed(!masterRevealed);
-        if (masterRevealed)
-        {
-            MasterPlainBox.Focus();
-            MasterPlainBox.CaretIndex = MasterPlainBox.Text.Length;
-        }
-        else
-        {
-            MasterBox.Focus();
-        }
-    }
-
-    void ToggleConfirmRevealClick(object sender, RoutedEventArgs e)
-    {
-        SetConfirmRevealed(!confirmRevealed);
-        if (confirmRevealed)
-        {
-            ConfirmPlainBox.Focus();
-            ConfirmPlainBox.CaretIndex = ConfirmPlainBox.Text.Length;
-        }
-        else
-        {
-            ConfirmBox.Focus();
-        }
-    }
-
-    void LockPasswordChanged(object sender, RoutedEventArgs e)
-    {
-        if (settingLockPassword) return;
-        UpdateCreatePasswordCues();
-    }
-
-    void MasterPlainChanged(object sender, TextChangedEventArgs e)
-    {
-        if (settingLockPassword) return;
-        settingLockPassword = true;
-        try { MasterBox.Password = MasterPlainBox.Text; }
-        finally { settingLockPassword = false; }
-        UpdateCreatePasswordCues();
-    }
-
-    void ConfirmPlainChanged(object sender, TextChangedEventArgs e)
-    {
-        if (settingLockPassword) return;
-        settingLockPassword = true;
-        try { ConfirmBox.Password = ConfirmPlainBox.Text; }
-        finally { settingLockPassword = false; }
+        masterField.Clear();
+        confirmField.Clear();
+        masterField.SetRevealed(false);
+        confirmField.SetRevealed(false);
         UpdateCreatePasswordCues();
     }
 
     void UpdateCreatePasswordCues()
     {
-        var pw = CurrentMasterPassword;
-        var cf = CurrentConfirmPassword;
+        var pw = masterField.Value;
+        var cf = confirmField.Value;
 
         if (pw.Length >= 8)
         {
@@ -293,9 +195,9 @@ public partial class MainWindow : Window
     void HideSensitiveInputs()
     {
         HideKey();
-        if (editKeyRevealed) SetEditKeyRevealed(false);
-        if (masterRevealed) SetMasterRevealed(false);
-        if (confirmRevealed) SetConfirmRevealed(false);
+        if (editKeyField.IsRevealed) editKeyField.SetRevealed(false);
+        if (masterField.IsRevealed) masterField.SetRevealed(false);
+        if (confirmField.IsRevealed) confirmField.SetRevealed(false);
     }
 
     void ShowLockScreen(string? message = null)
@@ -304,13 +206,13 @@ public partial class MainWindow : Window
         LockView.Visibility = Visibility.Visible;
         ClearLockInputs();
         bool creating = IsCreating;
-        ConfirmPanel.Visibility = CreateHint.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
+        ConfirmPanel.Visibility = CreateHint.Visibility = RestoreFromFileButton.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
         LockSubtitle.Text = message ?? (creating ? "第一次使用：先设置一个主密码" : "输入主密码解锁");
         UnlockButton.Content = creating ? "创建密钥匣" : "解锁";
         QuickUnlockButton.Visibility = !creating && DeviceUnlock.IsEnabled(paths) ? Visibility.Visible : Visibility.Collapsed;
         HideRecoveryPanel();
         LockError.Visibility = Visibility.Collapsed;
-        Dispatcher.BeginInvoke(() => MasterBox.Focus(), DispatcherPriority.Input);
+        Dispatcher.BeginInvoke(() => masterField.Focus(), DispatcherPriority.Input);
     }
 
     void ShowLockError(string text)
@@ -325,7 +227,8 @@ public partial class MainWindow : Window
         RecoveryMessage.Text = canRestore
             ? errorText + " 自动备份（vault.json.bak）可用，可直接恢复。"
             : errorText + " 未找到可用的自动备份（vault.json.bak）。";
-        RestoreBackupButton.Visibility = RecoveryNote.Visibility = Shown(canRestore);
+        RestoreBackupButton.Visibility = Shown(canRestore);
+        RecoveryNote.Visibility = Visibility.Visible;
         RestoreColumn.Width = canRestore ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         RestoreGapColumn.Width = canRestore ? new GridLength(8) : new GridLength(0);
         RecoveryPanel.Visibility = Visibility.Visible;
@@ -340,7 +243,8 @@ public partial class MainWindow : Window
 
     void SetLockBusy(bool busy, string? buttonText = null)
     {
-        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = RestoreBackupButton.IsEnabled = !busy;
+        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = RestoreBackupButton.IsEnabled
+            = RestoreFromFileButton.IsEnabled = RecoveryRestoreFileButton.IsEnabled = !busy;
         UnlockButton.Content = buttonText ?? (IsCreating ? "创建密钥匣" : "解锁");
     }
 
@@ -348,8 +252,8 @@ public partial class MainWindow : Window
     {
         if (e.Key != Key.Enter) return;
         e.Handled = true;
-        if ((sender == MasterBox || sender == MasterPlainBox) && ConfirmPanel.Visibility == Visibility.Visible && CurrentConfirmPassword.Length == 0)
-            (confirmRevealed ? (Control)ConfirmPlainBox : ConfirmBox).Focus();
+        if (masterField.Owns(sender) && ConfirmPanel.Visibility == Visibility.Visible && confirmField.Value.Length == 0)
+            confirmField.Focus();
         else
             UnlockClick(sender, e);
     }
@@ -357,12 +261,12 @@ public partial class MainWindow : Window
     async void UnlockClick(object sender, RoutedEventArgs e)
     {
         if (!UnlockButton.IsEnabled) return;
-        var password = CurrentMasterPassword;
+        var password = masterField.Value;
         bool creating = IsCreating;
         if (creating)
         {
             if (password.Length < 8) { ShowLockError("主密码至少 8 位。可以用一句只有你知道的话。"); return; }
-            if (password != CurrentConfirmPassword) { ShowLockError("两次输入的主密码不一样。"); return; }
+            if (password != confirmField.Value) { ShowLockError("两次输入的主密码不一样。"); return; }
         }
         else if (password.Length == 0) { ShowLockError("请输入主密码。"); return; }
 
@@ -385,8 +289,7 @@ public partial class MainWindow : Window
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            MasterBox.SelectAll();
-            MasterBox.Focus();
+            masterField.SelectAllAndFocus();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -404,11 +307,11 @@ public partial class MainWindow : Window
     async void RestoreBackupClick(object sender, RoutedEventArgs e)
     {
         if (!RestoreBackupButton.IsEnabled || IsCreating) return;
-        var password = MasterBox.Password;
+        var password = masterField.Value;
         if (password.Length == 0)
         {
             ShowLockError("请输入主密码以验证并恢复备份。");
-            MasterBox.Focus();
+            masterField.Focus();
             return;
         }
 
@@ -433,8 +336,7 @@ public partial class MainWindow : Window
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            if (masterRevealed) { MasterPlainBox.SelectAll(); MasterPlainBox.Focus(); }
-            else { MasterBox.SelectAll(); MasterBox.Focus(); }
+            masterField.SelectAllAndFocus();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -443,6 +345,44 @@ public partial class MainWindow : Window
         finally
         {
             SetLockBusy(false);
+        }
+    }
+
+    async void RestoreFromFileClick(object sender, RoutedEventArgs e)
+    {
+        if (!UnlockButton.IsEnabled || vault is not null) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择加密备份文件",
+            Filter = "KeyBox 加密密钥库 (*.json)|*.json|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+
+        var generation = lockGeneration;
+        if (!closingTask.IsCompleted)
+        {
+            SetLockBusy(true, "正在准备…");
+            try { await closingTask; }
+            finally { SetLockBusy(false); }
+            if (generation != lockGeneration || vault is not null) return;
+        }
+
+        var restoreDialog = BackupRestoreWindow.ForLockedRestore(dialog.FileName, paths.Vault, replacingExisting: Vault.Exists(paths.Vault));
+        restoreDialog.Owner = this;
+        if (restoreDialog.ShowDialog() == true && restoreDialog.RestoredVault is { } opened)
+        {
+            if (generation != lockGeneration || vault is not null)
+            {
+                // The session was locked while the dialogs were open. The backup is installed by now, so
+                // show the unlock form for it; staying on the create form would look like nothing happened.
+                opened.Close();
+                if (vault is null) ShowLockScreen("备份已恢复，请输入它的主密码解锁");
+                return;
+            }
+            failedAttempts = 0;
+            OnUnlocked(opened);
+            ShowToast("已从加密备份恢复并解锁密钥库");
         }
     }
 
@@ -512,7 +452,7 @@ public partial class MainWindow : Window
         entries.ReplaceAll(opened.Data.Entries);
         LockView.Visibility = Visibility.Collapsed;
         VaultView.Visibility = Visibility.Visible;
-        lastActivity = DateTime.Now;
+        lastActivity = Environment.TickCount64;
         UpdateListStatus();
         if (view.Count > 0) EntryList.SelectedIndex = 0;
         else ShowEmpty();
@@ -538,8 +478,12 @@ public partial class MainWindow : Window
         if (vault is not { } closing) { ClearLockInputs(); return; }
         vault = null;
         CancelTest();
-        foreach (var w in OwnedWindows.Cast<Window>().ToList()) w.Close();
-        SecureClipboard.ClearIfOurs();
+        foreach (var w in OwnedWindows.Cast<Window>().ToList())
+        {
+            if (w is ImportWindow importWindow) importWindow.ForceClose();
+            else w.Close();
+        }
+        _ = SecureClipboard.ClearIfOursAsync();
         DismissClipboardBanner();
         if (stashDirtyDraft && IsDraftDirty && draft is not null && editBaseline is not null)
             draftStash.Stash(closing, editing?.Id, draft, editBaseline);
@@ -585,11 +529,11 @@ public partial class MainWindow : Window
         switch (e.StagingItem.Input)
         {
             case KeyEventArgs or MouseButtonEventArgs or MouseWheelEventArgs or TouchEventArgs or StylusDownEventArgs:
-                lastActivity = DateTime.Now;
+                lastActivity = Environment.TickCount64;
                 break;
             case MouseEventArgs when GetCursorPos(out var p) && p != lastCursor:
                 lastCursor = p;
-                lastActivity = DateTime.Now;
+                lastActivity = Environment.TickCount64;
                 break;
         }
     }
@@ -602,7 +546,7 @@ public partial class MainWindow : Window
     void CheckIdle()
     {
         if (vault is null || settings.AutoLockMinutes <= 0) return;
-        if (DateTime.Now - lastActivity >= TimeSpan.FromMinutes(settings.AutoLockMinutes))
+        if (Environment.TickCount64 - lastActivity >= settings.AutoLockMinutes * 60_000L)
             Lock($"空闲 {settings.AutoLockMinutes} 分钟，已自动锁定", stashDirtyDraft: true);
     }
 
@@ -642,7 +586,7 @@ public partial class MainWindow : Window
         revealTimer.Stop();
         toastTimer.Stop();
         clipboardBannerTimer.Stop();
-        SecureClipboard.ClearIfOurs();
+        SecureClipboard.ClearIfOursOnExit();
         var closing = vault;
         vault = null;
         closing?.Close();
@@ -655,6 +599,7 @@ public partial class MainWindow : Window
     void OnShortcut(object sender, KeyEventArgs e)
     {
         if (vault is null) return;
+        bool noMod = Keyboard.Modifiers == ModifierKeys.None;
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         bool ctrlShift = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
         if (ctrl && e.Key == Key.L) RequestLock();
@@ -662,18 +607,30 @@ public partial class MainWindow : Window
         else if (ctrlShift && e.Key == Key.V && draft is null) PasteClick(this, e);
         else if (ctrlShift && e.Key == Key.C && draft is null && Current is { } copyTarget) CopyKey(copyTarget);
         else if (ctrl && e.Key == Key.E && draft is null && Current is { } editTarget) BeginEdit(editTarget);
+        else if (ctrl && e.Key == Key.D && draft is null && Current is { } duplicateTarget) BeginDuplicate(duplicateTarget);
         else if (ctrlShift && e.Key == Key.I && draft is null) ImportClick(this, e);
         else if (ctrl && e.Key == Key.OemComma && draft is null) SettingsClick(this, e);
         else if (ctrl && e.Key == Key.F && draft is null) { SearchBox.Focus(); SearchBox.SelectAll(); }
         else if (ctrl && e.Key == Key.N && draft is null) BeginEdit(null);
         else if (ctrl && e.Key == Key.S && draft is not null) SaveEditClick(this, e);
-        else if (e.Key == Key.Escape && draft is not null) CancelEditClick(this, e);
-        else if (e.Key == Key.Escape && SearchBox.IsKeyboardFocused && SearchBox.Text.Length > 0) SearchBox.Text = "";
-        else if (e.Key == Key.Enter && SearchBox.IsKeyboardFocused && EntryList.SelectedItem is ApiEntry hit) CopyKey(hit);
-        else if (e.Key == Key.Down && SearchBox.IsKeyboardFocused && view.Count > 0)
+        else if (noMod && e.Key == Key.Escape && draft is not null) CancelEditClick(this, e);
+        else if (noMod && e.Key == Key.Escape && draft is null && SearchBox.IsKeyboardFocused && SearchBox.Text.Length > 0) SearchBox.Text = "";
+        else if (noMod && e.Key == Key.Escape && draft is null && SearchBox.IsKeyboardFocused && SearchBox.Text.Length == 0 && activeFilter != EntryFilter.All)
+        {
+            SetActiveFilter(EntryFilter.All, refresh: true);
+            EnsureSelection();
+        }
+        else if (noMod && e.Key == Key.Enter && draft is null && (SearchBox.IsKeyboardFocused || EntryList.IsKeyboardFocusWithin) && EntryList.SelectedItem is ApiEntry hit) CopyKey(hit);
+        else if (noMod && e.Key == Key.Delete && draft is null && EntryList.IsKeyboardFocusWithin && EntryList.SelectedItem is ApiEntry doomed) DeleteEntry(doomed);
+        else if (noMod && e.Key == Key.Down && draft is null && SearchBox.IsKeyboardFocused && view.Count > 0)
         {
             if (EntryList.SelectedIndex < 0) EntryList.SelectedIndex = 0;
             (EntryList.ItemContainerGenerator.ContainerFromIndex(EntryList.SelectedIndex) as ListBoxItem)?.Focus();
+        }
+        else if (noMod && e.Key == Key.Up && draft is null && EntryList.IsKeyboardFocusWithin && EntryList.SelectedIndex == 0)
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
         }
         else return;
         e.Handled = true;
@@ -683,7 +640,7 @@ public partial class MainWindow : Window
 
     // Commit the encrypted file before updating the list. A failed save must leave no
     // phantom entry that could be written by an unrelated action such as copying a key.
-    async Task<bool> TryPersistAsync(Vault targetVault, List<ApiEntry> next, int generation, bool showErrorDialog = true, bool rotateBackup = true, bool inlineEditError = false)
+    async Task<bool> TryPersistAsync(Vault targetVault, List<ApiEntry> next, int generation, Action? onError = null, bool rotateBackup = true)
     {
         try
         {
@@ -696,16 +653,36 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or SecurityException)
         {
-            if (generation == lockGeneration && vault == targetVault)
-            {
-                if (inlineEditError)
-                    ShowEditError("保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。");
-                else if (showErrorDialog)
-                    MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
-            }
+            if (generation == lockGeneration && vault == targetVault) onError?.Invoke();
             return false;
         }
     }
+
+    /// <summary>Runs a save that blocks other edits. A failure is reported once through <paramref name="onError"/>
+    /// (a dialog by default); a lock during the save is neither a success nor an error.</summary>
+    async Task<bool> RunGuardedPersistAsync(Vault targetVault, List<ApiEntry> next, Action onSaved, Action? onError = null)
+    {
+        var generation = lockGeneration;
+        saving = true;
+        UpdateInteractionState();
+        try
+        {
+            if (!await TryPersistAsync(targetVault, next, generation, onError ?? ShowSaveError)) return false;
+            onSaved();
+            return true;
+        }
+        finally
+        {
+            if (generation == lockGeneration)
+            {
+                saving = false;
+                UpdateInteractionState();
+            }
+        }
+    }
+
+    void ShowSaveError() =>
+        MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
 
     void RefreshList()
     {
@@ -713,13 +690,43 @@ public partial class MainWindow : Window
         UpdateListStatus();
     }
 
+    /// <summary>The app may stay open for days; ages and the 180-day filter move on at midnight.</summary>
+    void RefreshAges()
+    {
+        if (vault is null || draft is not null || saving || agesShownFor == DateTime.Today) return;
+        RefreshList();
+        EnsureSelection();
+        if (Current is not { } entry) return;
+        UpdateRotationBanner(entry);
+        UpdateMeta(entry);
+    }
+
     void UpdateListStatus()
     {
+        agesShownFor = DateTime.Today;
+        var stats = VaultStats.Compute(entries, DateTime.Now);
         FilterBar.Visibility = Shown(entries.Count > 0);
+        FilterStaleButton.Visibility = Shown(stats.Stale > 0 || activeFilter == EntryFilter.Stale);
+        FilterStaleButton.Content = stats.Stale > 0 ? $"待轮换 {stats.Stale}" : "待轮换";
+        FilterMissingEnvButton.Visibility = Shown(stats.MissingEnvVar > 0 || activeFilter == EntryFilter.MissingEnvVar);
+        FilterMissingEnvButton.Content = stats.MissingEnvVar > 0 ? $"缺变量名 {stats.MissingEnvVar}" : "缺变量名";
         CountText.Text = entries.Count == 0 ? "" : view.Count == entries.Count ? $"{entries.Count} 个" : $"{view.Count} / {entries.Count}";
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ListHint.Text = entries.Count == 0 ? "保存的 Key 会列在这里" : activeFilter == EntryFilter.All ? "没有匹配的 Key" : "当前筛选下没有 Key";
-        ListHint.Visibility = view.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ListHint.Text = EntryFilterInfo.SidebarEmptyHint(entries.Count, SearchBox.Text, activeFilter);
+        ListEmptyPanel.Visibility = Shown(view.Count == 0);
+        ListResetFilterButton.Visibility = Shown(entries.Count > 0 && view.Count == 0 && EntryFilterInfo.IsFiltered(SearchBox.Text, activeFilter));
+    }
+
+    void ResetFiltersClick(object sender, RoutedEventArgs e) => ResetFilters();
+
+    void ResetFilters()
+    {
+        if (vault is null || draft is not null || saving) return;
+        bool hadSearch = SearchBox.Text.Length > 0;
+        SetActiveFilter(EntryFilter.All, refresh: !hadSearch);
+        if (hadSearch) SearchBox.Text = "";
+        if (view.Count > 0) EntryList.SelectedIndex = 0;
+        else ShowEmpty();
     }
 
     void FilterClick(object sender, RoutedEventArgs e)
@@ -727,27 +734,61 @@ public partial class MainWindow : Window
         if (vault is null || draft is not null || saving) return;
         var next = sender == FilterPinnedButton ? EntryFilter.Pinned
             : sender == FilterTestableButton ? EntryFilter.Testable
+            : sender == FilterStaleButton ? EntryFilter.Stale
+            : sender == FilterMissingEnvButton ? EntryFilter.MissingEnvVar
             : EntryFilter.All;
         SetActiveFilter(next, refresh: true);
-        if (EntryList.SelectedItem is null && view.Count > 0) EntryList.SelectedIndex = 0;
-        else if (EntryList.SelectedItem is null) ShowEmpty();
+        EnsureSelection();
     }
 
     void SetActiveFilter(EntryFilter filter, bool refresh)
     {
         activeFilter = filter;
-        FilterAllButton.Tag = filter == EntryFilter.All ? "active" : null;
-        FilterPinnedButton.Tag = filter == EntryFilter.Pinned ? "active" : null;
-        FilterTestableButton.Tag = filter == EntryFilter.Testable ? "active" : null;
+        foreach (var (button, value) in new[]
+        {
+            (FilterAllButton, EntryFilter.All), (FilterPinnedButton, EntryFilter.Pinned), (FilterTestableButton, EntryFilter.Testable),
+            (FilterStaleButton, EntryFilter.Stale), (FilterMissingEnvButton, EntryFilter.MissingEnvVar),
+        })
+        {
+            button.Tag = value == filter ? "active" : null;
+            AutomationProperties.SetItemStatus(button, value == filter ? "已选中" : ""); // color alone says nothing to a screen reader
+        }
         if (refresh) RefreshList();
     }
+
+    /// <summary>Keeps a visible row selected after the list changed, or shows the empty page.</summary>
+    void EnsureSelection(int preferredIndex = 0)
+    {
+        if (EntryList.SelectedItem is not null) return;
+        if (view.Count > 0) EntryList.SelectedIndex = Math.Clamp(preferredIndex, 0, view.Count - 1);
+        else ShowEmpty();
+    }
+
+    void ApplyFilterFromSettings(EntryFilter filter)
+    {
+        if (vault is null || draft is not null || saving) return;
+        if (SearchBox.Text.Length > 0) SearchBox.Text = "";
+        SetActiveFilter(filter, refresh: true);
+        EnsureSelection();
+        if (EntryList.SelectedItem is { } selected) EntryList.ScrollIntoView(selected);
+        Activate();
+        EntryList.Focus();
+    }
+
+    /// <summary>After an edit or delete, puts the keyboard on the selected row so arrows and shortcuts keep working.</summary>
+    void FocusSelectedRow() => Dispatcher.BeginInvoke(() =>
+    {
+        if (vault is null || draft is not null || !EntryList.IsEnabled || EntryList.SelectedItem is not { } item) return;
+        EntryList.ScrollIntoView(item);
+        EntryList.UpdateLayout();
+        (EntryList.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem)?.Focus();
+    }, DispatcherPriority.Input);
 
     void SearchChanged(object sender, TextChangedEventArgs e)
     {
         if (vault is null) return;
         RefreshList();
-        if (EntryList.SelectedItem is null && view.Count > 0) EntryList.SelectedIndex = 0;
-        else if (EntryList.SelectedItem is null) ShowEmpty();
+        EnsureSelection();
     }
 
     void EntrySelected(object sender, SelectionChangedEventArgs e)
@@ -777,7 +818,7 @@ public partial class MainWindow : Window
     static ApiEntry? MenuTarget(object sender) => (sender as FrameworkElement)?.DataContext as ApiEntry;
     void MenuCopyClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) CopyKey(x); }
     void MenuEditClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginEdit(x); } }
-    void MenuDuplicateClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginEdit(null, restoredDraft: x.CreateDuplicateDraft(), restoredBaseline: new ApiEntry()); } }
+    void MenuDuplicateClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginDuplicate(x); } }
     void MenuDeleteClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) DeleteEntry(x); }
     void MenuPinClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) TogglePin(x); }
 
@@ -794,24 +835,24 @@ public partial class MainWindow : Window
             clone.Pinned = targetPinned;
             return clone;
         }).ToList();
-        var generation = lockGeneration;
-        saving = true;
-        UpdateInteractionState();
-        try
+        await RunGuardedPersistAsync(currentVault, next, () =>
         {
-            if (!await TryPersistAsync(currentVault, next, generation)) return;
+            int index = view.IndexOf(entry);
             entry.Pinned = targetPinned;
-            EntryList.ScrollIntoView(entry);
-            ShowToast(entry.Pinned ? $"已置顶「{entry.DisplayName}」，排在列表最前" : $"已取消置顶「{entry.DisplayName}」");
-        }
-        finally
-        {
-            if (generation == lockGeneration)
+            if (activeFilter == EntryFilter.Pinned)
             {
-                saving = false;
-                UpdateInteractionState();
+                // The row leaves this list. Live shaping would only notice on a later dispatcher
+                // pass, after the count and selection had already been read.
+                RefreshList();
+                EnsureSelection(index);
             }
-        }
+            else
+            {
+                // Live sorting moves the row on a later dispatcher pass; scroll once it is there.
+                Dispatcher.BeginInvoke(() => { if (view.Contains(entry)) EntryList.ScrollIntoView(entry); }, DispatcherPriority.Loaded);
+            }
+            ShowToast(entry.Pinned ? $"已置顶「{entry.DisplayName}」，排在列表最前" : $"已取消置顶「{entry.DisplayName}」");
+        });
     }
 
     // ───────────────────────── detail ─────────────────────────
@@ -823,11 +864,11 @@ public partial class MainWindow : Window
         DetailView.Visibility = EditView.Visibility = Visibility.Collapsed;
         EmptyView.Visibility = Visibility.Visible;
         bool none = entries.Count == 0;
+        bool canReset = !none && view.Count == 0 && EntryFilterInfo.IsFiltered(SearchBox.Text, activeFilter);
         EmptyTitle.Text = none ? "还没有保存任何 API Key" : "没有选中的 Key";
-        EmptyText.Text = none
-            ? "按 Ctrl+Shift+V 粘贴 Key 或整段配置。先预览，再保存到本机加密库。"
-            : "在左边选一个，或者换个搜索词。";
+        EmptyText.Text = EntryFilterInfo.DetailEmptyDescription(entries.Count, view.Count, SearchBox.Text, activeFilter);
         EmptyPasteButton.Visibility = Shown(none);
+        EmptyResetFilterButton.Visibility = Shown(canReset);
     }
 
     void ShowDetail(ApiEntry entry)
@@ -853,10 +894,21 @@ public partial class MainWindow : Window
             + (entry.BaseUrl.Length > 0 ? entry.BaseUrl : Providers.Find(entry.Provider)?.BaseUrl) : "";
         TestHint.Visibility = Shown(testable);
         TestResultText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
+        UpdateRotationBanner(entry);
         UpdateMeta(entry);
         EmptyView.Visibility = EditView.Visibility = Visibility.Collapsed;
         DetailView.Visibility = Visibility.Visible;
         DetailView.ScrollToTop();
+    }
+
+    void UpdateRotationBanner(ApiEntry entry)
+    {
+        var now = DateTime.Now;
+        bool stale = entry.IsStale(now);
+        RotationBanner.Visibility = Shown(stale);
+        if (!stale) return;
+        RotationBannerText.Text = $"该密钥已 {entry.SecretAgeDays(now)} 天未轮换（超过 {VaultStats.StaleDaysThreshold} 天），建议前往控制台轮换后更新。";
+        RotationConsoleButton.Visibility = Shown(IsWebUrl(entry.ConsoleUrl));
     }
 
     static Visibility Shown(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
@@ -910,7 +962,7 @@ public partial class MainWindow : Window
     }
 
     void UpdateMeta(ApiEntry entry) =>
-        MetaText.Text = $"创建于 {entry.Created:yyyy-MM-dd HH:mm}　·　修改于 {entry.Updated:yyyy-MM-dd HH:mm}（{ApiEntry.FormatRelativeAge(entry.Updated, DateTime.Now)}）　·　上次复制 {entry.LastCopiedText}";
+        MetaText.Text = $"创建于 {ApiEntry.FormatTime(entry.Created)}　·　修改于 {ApiEntry.FormatTime(entry.Updated)}　·　密钥轮换 {ApiEntry.FormatRelativeAge(entry, DateTime.Now)}　·　上次复制 {entry.LastCopiedText}";
 
     static string EnvStatusText(ApiEntry entry)
     {
@@ -980,7 +1032,7 @@ public partial class MainWindow : Window
 
     void ClearClipboardClick(object sender, RoutedEventArgs e)
     {
-        SecureClipboard.ClearIfOurs();
+        _ = SecureClipboard.ClearIfOursAsync();
         DismissClipboardBanner();
     }
 
@@ -996,19 +1048,27 @@ public partial class MainWindow : Window
     async void CopySecret(ApiEntry entry, string text, string what)
     {
         if (vault is not { } currentVault || draft is not null || !entries.Contains(entry)) return;
-        try { SecureClipboard.Copy(text, settings.ClipboardSeconds); }
-        catch (ExternalException) { ShowToast("无法写入剪贴板，请重试。", ToastSeverity.Error); return; }
-        StartClipboardBanner(what, settings.ClipboardSeconds);
-        ShowToast(settings.ClipboardSeconds > 0 ? $"已复制{what}，{settings.ClipboardSeconds} 秒后自动从剪贴板清除" : $"已复制{what}", ToastSeverity.Success);
-        if (saving) return;
+        var generation = lockGeneration;
+        var clearSeconds = settings.ClipboardSeconds;
+        try { await SecureClipboard.CopyAsync(text, clearSeconds); }
+        catch (OperationCanceledException) { return; }
+        catch (ExternalException)
+        {
+            if (generation == lockGeneration && vault == currentVault)
+                ShowToast("无法写入剪贴板，请重试。", ToastSeverity.Error);
+            return;
+        }
+        if (generation != lockGeneration || vault != currentVault) return;
+        StartClipboardBanner(what, clearSeconds);
+        ShowToast(clearSeconds > 0 ? $"已复制{what}，{clearSeconds} 秒后自动从剪贴板清除" : $"已复制{what}", ToastSeverity.Success);
+        if (saving || !entries.Contains(entry)) return;
 
         var previous = entry.LastCopied;
         var stampedAt = DateTime.Now;
         entry.LastCopied = stampedAt;
         if (Current == entry) UpdateMeta(entry);
 
-        var generation = lockGeneration;
-        if (!await TryPersistAsync(currentVault, entries.ToList(), generation, showErrorDialog: false, rotateBackup: false))
+        if (!await TryPersistAsync(currentVault, entries.ToList(), generation, rotateBackup: false))
         {
             if (generation != lockGeneration || vault != currentVault) return;
             if (entry.LastCopied == stampedAt)
@@ -1028,7 +1088,7 @@ public partial class MainWindow : Window
     {
         if (Current is not { } x) return;
         try { CopySecret(x, Snippets.DotEnv(x.EnvVar, x.Key), " .env 行"); }
-        catch (ArgumentException) { EnvStatus.Text = "可能触发变量展开，无法安全生成 .env 行。"; }
+        catch (ArgumentException) { ShowToast("Key 含 $ 或反引号，可能触发变量展开，无法安全生成 .env 行。", ToastSeverity.Error); }
     }
 
     void ShellClick(object sender, RoutedEventArgs e)
@@ -1042,10 +1102,20 @@ public partial class MainWindow : Window
         { EnvStatus.Text = "无法启动系统 PowerShell，请检查系统设置和密钥变量名。"; }
     }
 
-    void CopyBaseUrlClick(object sender, RoutedEventArgs e)
+    async void CopyBaseUrlClick(object sender, RoutedEventArgs e)
     {
-        if (Current is not { } x) return;
-        SecureClipboard.CopyPlain(x.BaseUrl);
+        if (vault is not { } currentVault || Current is not { } x) return;
+        var generation = lockGeneration;
+        var baseUrl = x.BaseUrl;
+        try { await SecureClipboard.CopyPlainAsync(baseUrl); }
+        catch (OperationCanceledException) { return; }
+        catch (ExternalException)
+        {
+            if (generation == lockGeneration && vault == currentVault)
+                ShowToast("无法写入剪贴板，请重试。", ToastSeverity.Error);
+            return;
+        }
+        if (generation != lockGeneration || vault != currentVault) return;
         DismissClipboardBanner();
         ShowToast("已复制 Base URL", ToastSeverity.Success);
     }
@@ -1154,32 +1224,27 @@ public partial class MainWindow : Window
             || vault is not { } currentVault || draft is not null || saving || !entries.Contains(entry)) return;
         int index = Math.Max(0, view.IndexOf(entry));
         var next = entries.Where(x => x != entry).ToList();
-        var generation = lockGeneration;
-        saving = true;
-        UpdateInteractionState();
-        try
+        await RunGuardedPersistAsync(currentVault, next, () =>
         {
-            if (!await TryPersistAsync(currentVault, next, generation)) return;
             entries.Remove(entry);
             RefreshList();
-            if (view.Count > 0) EntryList.SelectedIndex = Math.Min(index, view.Count - 1);
-            else ShowEmpty();
+            EnsureSelection(index);
+            FocusSelectedRow();
             ShowToast("已删除「" + entry.DisplayName + "」");
-        }
-        finally
-        {
-            if (generation == lockGeneration)
-            {
-                saving = false;
-                UpdateInteractionState();
-            }
-        }
+        });
     }
 
     // ───────────────────────── add / edit ─────────────────────────
 
     void AddClick(object sender, RoutedEventArgs e) => BeginEdit(null);
     void EditClick(object sender, RoutedEventArgs e) { if (Current is { } x) BeginEdit(x); }
+    void DuplicateClick(object sender, RoutedEventArgs e) { if (Current is { } x) BeginDuplicate(x); }
+    void BeginDuplicate(ApiEntry entry)
+    {
+        // The copied fields are the baseline: cancelling an untouched copy has nothing to ask about.
+        var copy = entry.CreateDuplicateDraft(entries.Select(x => x.DisplayName));
+        BeginEdit(null, restoredDraft: copy, restoredBaseline: copy);
+    }
 
     void BeginEdit(ApiEntry? entry, ApiEntry? restoredDraft = null, ApiEntry? restoredBaseline = null, bool recovered = false)
     {
@@ -1189,9 +1254,9 @@ public partial class MainWindow : Window
         editBaseline = restoredBaseline?.Clone() ?? entry?.Clone() ?? new ApiEntry();
         draft = restoredDraft ?? entry?.Clone() ?? new ApiEntry();
         HideKey();
-        SetEditKeyRevealed(false);
+        editKeyField.SetRevealed(false);
         fill = new DraftFill(draft);
-        SetPassword(draft.Key);
+        editKeyField.SetValue(draft.Key);
         draft.PropertyChanged += DraftChanged;
         EditView.DataContext = draft;
         EditTitle.Text = entry is null ? "新增 API Key" : "编辑「" + entry.DisplayName + "」";
@@ -1202,7 +1267,7 @@ public partial class MainWindow : Window
         EmptyView.Visibility = DetailView.Visibility = Visibility.Collapsed;
         EditView.Visibility = Visibility.Visible;
         EditView.ScrollToTop();
-        Dispatcher.BeginInvoke(() => (entry is null ? (Control)KeyInput : NameInput).Focus(), DispatcherPriority.Input);
+        Dispatcher.BeginInvoke(() => { if (entry is null) editKeyField.Focus(); else NameInput.Focus(); }, DispatcherPriority.Input);
     }
 
     void DismissRecoveryClick(object sender, RoutedEventArgs e) => RecoveryBanner.Visibility = Visibility.Collapsed;
@@ -1210,6 +1275,7 @@ public partial class MainWindow : Window
     void ShowEditError(string? message)
     {
         EditError.Text = message ?? "";
+        EditError.Visibility = Visibility.Visible;
         EditErrorBanner.Visibility = Shown(!string.IsNullOrEmpty(message));
     }
 
@@ -1230,78 +1296,18 @@ public partial class MainWindow : Window
             fill.Conflict ? "SystemFillColorCriticalBrush" : "AccentTextFillColorPrimaryBrush");
     }
 
-    void SetEditKeyRevealed(bool revealed)
+    void OnEditKeyChanged(string value)
     {
-        settingKey = true;
-        try
-        {
-            if (revealed)
-            {
-                KeyPlainInput.Text = KeyInput.Password;
-                KeyInput.Visibility = Visibility.Collapsed;
-                KeyPlainInput.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                if (editKeyRevealed) KeyInput.Password = KeyPlainInput.Text;
-                KeyPlainInput.Visibility = Visibility.Collapsed;
-                KeyInput.Visibility = Visibility.Visible;
-            }
-            editKeyRevealed = revealed;
-        }
-        finally { settingKey = false; }
-        EditKeyRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
-        EditKeyRevealButton.ToolTip = revealed ? "隐藏" : "显示";
-    }
-
-    void ToggleEditKeyRevealClick(object sender, RoutedEventArgs e)
-    {
-        SetEditKeyRevealed(!editKeyRevealed);
-        if (editKeyRevealed)
-        {
-            KeyPlainInput.Focus();
-            KeyPlainInput.CaretIndex = KeyPlainInput.Text.Length;
-        }
-        else
-        {
-            KeyInput.Focus();
-        }
-    }
-
-    void SetPassword(string value)
-    {
-        settingKey = true;
-        try
-        {
-            KeyInput.Password = value;
-            KeyPlainInput.Text = value;
-        }
-        finally { settingKey = false; }
-    }
-
-    void KeyInputChanged(object sender, RoutedEventArgs e)
-    {
-        if (settingKey || fill is null) return;
-        fill.SetKey(KeyInput.Password);
+        if (fill is null) return;
+        fill.SetKey(value);
         ShowEditError(null);
-        UpdateFillHint();
-    }
-
-    void KeyPlainInputChanged(object sender, TextChangedEventArgs e)
-    {
-        if (settingKey || fill is null) return;
-        settingKey = true;
-        try { KeyInput.Password = KeyPlainInput.Text; }
-        finally { settingKey = false; }
-        fill.SetKey(KeyPlainInput.Text);
-        EditError.Visibility = Visibility.Collapsed;
         UpdateFillHint();
     }
 
     void FillFrom(EnvCandidate item)
     {
         if (fill is null) return;
-        SetPassword(item.Value);
+        editKeyField.SetValue(item.Value);
         fill.SetKey(item.Value, item.Name);
         ShowEditError(null);
         UpdateFillHint();
@@ -1321,13 +1327,21 @@ public partial class MainWindow : Window
         ShowEditError(paste.Error ?? "检测到多条内容。请退出编辑后按 Ctrl+Shift+V 预览批量导入。");
     }
 
-    void PasteClick(object sender, RoutedEventArgs e)
+    async void PasteClick(object sender, RoutedEventArgs e)
     {
-        if (vault is null || draft != null || saving) return;
-        SmartPaste paste;
-        try { paste = SmartPaste.Parse(SecureClipboard.ReadPaste(), entries); }
-        catch (ExternalException) { ShowToast("剪贴板暂时不可用，请重试。", ToastSeverity.Error); return; }
-        if (vault is null) return;
+        if (vault is not { } currentVault || draft != null || saving) return;
+        var generation = lockGeneration;
+        string text;
+        try { text = await SecureClipboard.ReadPasteAsync(); }
+        catch (OperationCanceledException) { return; }
+        catch (ExternalException)
+        {
+            if (generation == lockGeneration && vault == currentVault)
+                ShowToast("剪贴板暂时不可用，请重试。", ToastSeverity.Error);
+            return;
+        }
+        if (generation != lockGeneration || vault != currentVault || draft != null || saving) return;
+        var paste = SmartPaste.Parse(text, entries);
         if (paste.Error != null) { ShowToast(paste.Error, ToastSeverity.Error); return; }
         if (paste.Candidates.Count == 1 && paste.Repeated + paste.Skipped == 0)
         {
@@ -1370,36 +1384,22 @@ public partial class MainWindow : Window
         }
 
         bool isNew = editing is null;
-        var saved = draft.Clone();
-        if (saved.Name.Trim().Length == 0) saved.Name = saved.DisplayName;
-        saved.Updated = DateTime.Now;
+        var saved = ApiEntry.ApplyEdit(editing, draft, DateTime.Now);
         var next = entries.ToList();
         var index = editing is null ? -1 : next.IndexOf(editing);
         if (index < 0) next.Add(saved);
         else next[index] = saved;
 
-        var generation = lockGeneration;
-        saving = true;
-        UpdateInteractionState();
-        try
+        return await RunGuardedPersistAsync(currentVault, next, () =>
         {
-            if (!await TryPersistAsync(currentVault, next, generation, inlineEditError: true)) return false;
             if (index < 0) entries.Add(saved);
             else entries[index] = saved;
             EndEdit();
             RefreshList();
             Select(saved);
+            FocusSelectedRow();
             ShowToast(isNew ? "已保存「" + saved.DisplayName + "」" : "已更新「" + saved.DisplayName + "」");
-            return true;
-        }
-        finally
-        {
-            if (generation == lockGeneration)
-            {
-                saving = false;
-                UpdateInteractionState();
-            }
-        }
+        }, onError: () => ShowEditError("保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。"));
     }
 
     async Task<bool> ConfirmLeaveDirtyEditAsync()
@@ -1430,6 +1430,7 @@ public partial class MainWindow : Window
             EndEdit();
             if (EntryList.SelectedItem is ApiEntry entry) ShowDetail(entry);
             else ShowEmpty();
+            FocusSelectedRow();
         }
     }
 
@@ -1439,8 +1440,8 @@ public partial class MainWindow : Window
         draft = null;
         editBaseline = null;
         fill = null;
-        SetEditKeyRevealed(false);
-        SetPassword("");
+        editKeyField.SetRevealed(false);
+        editKeyField.Clear();
         KeyGuessHint.Text = "";
         ShowEditError(null);
         RecoveryBanner.Visibility = Visibility.Collapsed;
@@ -1454,12 +1455,12 @@ public partial class MainWindow : Window
     {
         bool inEdit = draft is not null;
         SetListEnabled(!inEdit && !saving);
-        PinButton.IsEnabled = EditButton.IsEnabled = DeleteButton.IsEnabled = !saving;
+        PinButton.IsEnabled = EditButton.IsEnabled = DuplicateButton.IsEnabled = DeleteButton.IsEnabled = RotationEditButton.IsEnabled = !saving;
         SaveButton.IsEnabled = CancelButton.IsEnabled = !saving;
     }
 
     void SetListEnabled(bool enabled) =>
-        EntryList.IsEnabled = SearchBox.IsEnabled = FilterBar.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
+        EntryList.IsEnabled = SearchBox.IsEnabled = FilterBar.IsEnabled = ListResetFilterButton.IsEnabled = EmptyResetFilterButton.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
 
     // ───────────────────────── dialogs ─────────────────────────
 
@@ -1469,40 +1470,60 @@ public partial class MainWindow : Window
         ReviewImport(EnvScanner.Scan(entries));
     }
 
-    async void ReviewImport(List<EnvCandidate> candidates, SmartPaste? paste = null)
+    void ReviewImport(List<EnvCandidate> candidates, SmartPaste? paste = null)
     {
         if (vault is null || saving) return;
-        var dialog = new ImportWindow(candidates, paste) { Owner = this };
-        if (dialog.ShowDialog() != true || vault is not { } currentVault || saving || dialog.Selected.Count == 0) return;
-        var added = dialog.Selected.Select(EnvScanner.ToEntry).ToList();
+        var dialog = new ImportWindow(candidates, paste, PersistImportAsync) { Owner = this };
+        dialog.ShowDialog();
+        if (dialog.RequestedManualAdd && vault is not null && !saving)
+            BeginEdit(null);
+    }
+
+    async Task<ImportSaveResult> PersistImportAsync(List<EnvCandidate> selected)
+    {
+        if (vault is not { } currentVault || saving) return ImportSaveResult.Abort;
+        var seen = new HashSet<string>(entries.Select(e => e.Key.Trim()), StringComparer.Ordinal);
+        var added = selected
+            .Where(c => !c.AlreadyStored && seen.Add(c.Value))
+            .Select(EnvScanner.ToEntry)
+            .ToList();
+        if (added.Count == 0) return ImportSaveResult.Ok;
+
         var next = new List<ApiEntry>(entries.Count + added.Count);
         next.AddRange(entries);
         next.AddRange(added);
-        var generation = lockGeneration;
-        saving = true;
-        UpdateInteractionState();
-        try
+        bool failed = false;
+        bool saved = await RunGuardedPersistAsync(currentVault, next, () =>
         {
-            if (!await TryPersistAsync(currentVault, next, generation)) return;
             entries.AddRange(added);
             UpdateListStatus();
             Select(added[0]);
             ShowToast($"已导入 {added.Count} 个 Key");
-        }
-        finally
-        {
-            if (generation == lockGeneration)
-            {
-                saving = false;
-                UpdateInteractionState();
-            }
-        }
+        }, onError: () => failed = true);
+        return saved ? ImportSaveResult.Ok
+            : failed ? ImportSaveResult.Fail("保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。")
+            : ImportSaveResult.Abort; // locked meanwhile
     }
 
     void SettingsClick(object sender, RoutedEventArgs e)
     {
         if (vault is null || saving) return;
-        new SettingsWindow(paths, settings, vault) { Owner = this }.ShowDialog();
+        EntryFilter? requestedFilter = null;
+        new SettingsWindow(paths, settings, vault, ReloadFromVault, filter => requestedFilter = filter) { Owner = this }.ShowDialog();
+        if (requestedFilter is { } filter) ApplyFilterFromSettings(filter);
+    }
+
+    void ReloadFromVault()
+    {
+        if (vault is null) return;
+        CancelTest();
+        HideKey();
+        if (draft is not null) EndEdit();
+        SearchBox.Text = "";
+        SetActiveFilter(EntryFilter.All, refresh: false);
+        entries.ReplaceAll(vault.Data.Entries);
+        UpdateListStatus();
+        EnsureSelection();
     }
 
     void ShowToast(string text, ToastSeverity severity = ToastSeverity.Success)
@@ -1516,7 +1537,9 @@ public partial class MainWindow : Window
         };
         ToastGlyph.SetResourceReference(ForegroundProperty, brushKey);
         Toast.Visibility = Visibility.Visible;
+        UIElementAutomationPeer.CreatePeerForElement(ToastText)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
         toastTimer.Stop();
+        toastTimer.Interval = TimeSpan.FromSeconds(severity == ToastSeverity.Error ? 6 : 3.5); // errors take longer to read and act on
         toastTimer.Start();
     }
 }

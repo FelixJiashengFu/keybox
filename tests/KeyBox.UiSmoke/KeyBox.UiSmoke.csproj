@@ -10,6 +10,12 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
   </PropertyGroup>
+
+  <!-- Only to prepare vault files, such as one with an old key. The app under test is always the published exe. -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\KeyBox\KeyBox.csproj" />
+  </ItemGroup>
 
 </Project>

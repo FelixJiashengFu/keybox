@@ -96,6 +96,7 @@ try
     Check("Close forgets entries and key", !reopened.IsOpen && reopened.Data.Entries.Count == 0);
     Throws<InvalidOperationException>("Save after Close is refused", reopened.Save);
     await QuickUnlockChecks.RunAsync(Check, tmp);
+    await SecureClipboardChecks.RunAsync(Check);
 
     Console.WriteLine("Providers");
     CatalogChecks.Run(Check);
@@ -161,6 +162,18 @@ try
     KeyBox.ImportWindow.SelectRecognizedOnly(triageRows);
     Check("select recognized only restores safe defaults",
         triageRows[0].IsChecked && !triageRows[1].IsChecked && !triageRows[2].IsChecked && !triageRows[3].IsChecked);
+    Check("import save result factory semantics",
+        KeyBox.ImportSaveResult.Ok is { Succeeded: true, Aborted: false, ErrorMessage: null }
+        && KeyBox.ImportSaveResult.Abort is { Succeeded: false, Aborted: true, ErrorMessage: null }
+        && KeyBox.ImportSaveResult.Fail("保存失败") is { Succeeded: false, Aborted: false, ErrorMessage: "保存失败" });
+    var bulkRows = Enumerable.Range(0, 500)
+        .Select(i => new KeyBox.ImportWindow.Row(new EnvCandidate($"CUSTOM_KEY_{i}", $"tok_{i:D16}", null, false, Conflict: false, Pasted: true)))
+        .ToList();
+    KeyBox.ImportWindow.SelectAll(bulkRows);
+    bulkRows[0].IsChecked = false;
+    bulkRows[^1].IsChecked = false;
+    Check("selection state preserved across 500 candidates",
+        bulkRows.Count == 500 && bulkRows.Count(r => r.IsChecked) == 498 && !bulkRows[0].IsChecked && !bulkRows[^1].IsChecked);
 
     Console.WriteLine("Snippets and masking");
     Check("PowerShell quoting", Snippets.PowerShell("K", "a'b") == "$env:K = 'a''b'");
@@ -170,8 +183,10 @@ try
     Check("valid env names", Snippets.IsValidName("OPENAI_API_KEY") && Snippets.IsValidName("_X1"));
     Check("invalid env names", !Snippets.IsValidName("1ABC") && !Snippets.IsValidName("A-B") && !Snippets.IsValidName(""));
     Check("mask keeps 4+4", ApiEntry.Mask("sk-0123456789abcdefWXYZ") == "sk-0" + new string('•', 12) + "WXYZ");
+    Check("mask shows less of a shorter key", ApiEntry.Mask("abcdefghijklmnop") == "ab" + new string('•', 12) + "op");
     Check("short secrets fully masked", ApiEntry.Mask("short123") == new string('•', 10));
     var search = new ApiEntry { Name = "工作账号", Provider = "OpenAI", EnvVar = "OPENAI_API_KEY", Notes = "MolAstria 用" };
+    Check("search splits on the full-width space of a Chinese IME", search.Matches("openai\u3000molastria") && !search.Matches("openai\u3000deepseek"));
     Check("search matches all terms", search.Matches("openai molastria") && !search.Matches("openai deepseek"));
 
     Console.WriteLine("Pinning");
@@ -293,10 +308,41 @@ try
     Check("EntryFilter.All matches all", testableEntry.Matches("", EntryFilter.All) && customEntry.Matches("", EntryFilter.All));
     Check("EntryFilter.Pinned matches pinned only", testableEntry.Matches("", EntryFilter.Pinned) && !customEntry.Matches("", EntryFilter.Pinned));
     Check("EntryFilter.Testable matches testable only", testableEntry.Matches("", EntryFilter.Testable) && !customEntry.Matches("", EntryFilter.Testable));
+    Check("EntryFilterInfo detects active filters and search",
+        !EntryFilterInfo.IsFiltered("", EntryFilter.All)
+        && !EntryFilterInfo.IsFiltered("   ", EntryFilter.All)
+        && EntryFilterInfo.IsFiltered("deep", EntryFilter.All)
+        && EntryFilterInfo.IsFiltered("", EntryFilter.Pinned)
+        && EntryFilterInfo.IsFiltered("", EntryFilter.Testable));
+    Check("EntryFilterInfo sidebar empty copy mentions active filter",
+        EntryFilterInfo.SidebarEmptyHint(0, "", EntryFilter.All) == "保存的 Key 会列在这里"
+        && EntryFilterInfo.SidebarEmptyHint(3, "xyz", EntryFilter.All) == "没有匹配的 Key"
+        && EntryFilterInfo.SidebarEmptyHint(3, "", EntryFilter.Pinned).Contains("置顶")
+        && EntryFilterInfo.SidebarEmptyHint(3, "", EntryFilter.Testable).Contains("可测")
+        && EntryFilterInfo.SidebarEmptyHint(3, "xyz", EntryFilter.Pinned).Contains("置顶"));
+    Check("EntryFilterInfo detail empty copy explains active filter or search",
+        EntryFilterInfo.DetailEmptyDescription(0, 0, "", EntryFilter.All).Contains("Ctrl+Shift+V")
+        && EntryFilterInfo.DetailEmptyDescription(3, 2, "", EntryFilter.All) == "在左边选一个，或者换个搜索词。"
+        && EntryFilterInfo.DetailEmptyDescription(3, 0, "xyz", EntryFilter.All).Contains("重置筛选")
+        && EntryFilterInfo.DetailEmptyDescription(3, 0, "", EntryFilter.Pinned).Contains("置顶")
+        && EntryFilterInfo.DetailEmptyDescription(3, 0, "", EntryFilter.Testable).Contains("可测")
+        && EntryFilterInfo.DetailEmptyDescription(3, 0, "xyz", EntryFilter.Testable).Contains("可测"));
     Check("FormatRelativeAge today", ApiEntry.FormatRelativeAge(now, now) == "今天");
     Check("FormatRelativeAge days", ApiEntry.FormatRelativeAge(now.AddDays(-5), now) == "5 天前");
     Check("FormatRelativeAge months", ApiEntry.FormatRelativeAge(now.AddDays(-45), now) == "1 个月前");
     Check("FormatRelativeAge rotation hint", ApiEntry.FormatRelativeAge(now.AddDays(-200), now) == "200 天前 · 建议检查轮换");
+    var morning = new DateTime(2026, 12, 23, 8, 0, 0);
+    Check("ages count calendar days, not 24-hour periods",
+        ApiEntry.FormatRelativeAge(morning.AddHours(-9), morning) == "昨天"
+        && ApiEntry.FormatRelativeAge(morning.AddHours(-7), morning) == "今天"
+        && new ApiEntry { SecretRotatedAt = morning.Date.AddDays(-180).AddHours(23) }.IsStale(morning)
+        && !new ApiEntry { SecretRotatedAt = morning.Date.AddDays(-179) }.IsStale(morning.AddHours(15)));
+    var utcStamp = new DateTime(2026, 12, 23, 1, 0, 0, DateTimeKind.Utc);
+    Check("UTC timestamps from a Mac are shown in local time", ApiEntry.FormatTime(utcStamp) == utcStamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+    Check("copies are numbered instead of stacking suffixes",
+        testableEntry.CreateDuplicateDraft(["DeepSeek 主账号", "deepseek 主账号 副本"]).Name == "DeepSeek 主账号 副本 2"
+        && new ApiEntry { Name = "Demo 副本 2" }.CreateDuplicateDraft(["Demo", "Demo 副本", "Demo 副本 2"]).Name == "Demo 副本 3"
+        && new ApiEntry { Name = "副本" }.CreateDuplicateDraft(["副本"]).Name == "副本 副本");
     var dup = testableEntry.CreateDuplicateDraft();
     Check("CreateDuplicateDraft keeps metadata and clears key",
         dup.Id != testableEntry.Id && !dup.Pinned && dup.Key.Length == 0 && dup.Name == "DeepSeek 主账号 副本"
@@ -304,7 +350,73 @@ try
     var stats = VaultStats.Compute([testableEntry, customEntry, recentEntry], now);
     Check("VaultStats counts entries, pinned, testable, missing env and stale",
         stats.Total == 3 && stats.Pinned == 1 && stats.Testable == 1 && stats.MissingEnvVar == 1 && stats.Stale == 1
-        && stats.SummaryText.Contains("超 180 天未更新 1"));
+        && stats.SummaryText.Contains("超 180 天未轮换 1"));
+
+    // Hygiene filters, secretRotatedAt fallback, and selective timestamp updates on edit
+    Check("EntryFilter.Stale matches stale entries only",
+        !testableEntry.Matches("", EntryFilter.Stale, now)
+        && customEntry.Matches("", EntryFilter.Stale, now)
+        && !recentEntry.Matches("", EntryFilter.Stale, now));
+    Check("EntryFilter.MissingEnvVar matches entries without env var only",
+        !testableEntry.Matches("", EntryFilter.MissingEnvVar, now)
+        && customEntry.Matches("", EntryFilter.MissingEnvVar, now)
+        && !recentEntry.Matches("", EntryFilter.MissingEnvVar, now));
+
+    // Legacy JSON without secretRotatedAt falls back to updated, or created when updated is absent
+    var legacyWithUpdated = JsonSerializer.Deserialize<ApiEntry>(
+        """{"id":"leg1","name":"旧条目","key":"sk-legacy-0123456789","created":"2025-01-01T00:00:00Z","updated":"2026-01-01T00:00:00Z"}""",
+        Vault.Json)!;
+    Check("legacy entry without secretRotatedAt omits field and falls back to updated",
+        legacyWithUpdated.SecretRotatedAt is null
+        && legacyWithUpdated.EffectiveSecretRotatedAt == legacyWithUpdated.Updated
+        && legacyWithUpdated.IsStale(now)
+        && !JsonSerializer.Serialize(legacyWithUpdated, Vault.Json).Contains("secretRotatedAt"));
+
+    var legacyCreatedOnly = JsonSerializer.Deserialize<ApiEntry>(
+        """{"id":"leg2","name":"仅创建日期","key":"sk-legacy2-0123456789","created":"2025-06-01T00:00:00Z"}""",
+        Vault.Json)!;
+    Check("legacy entry without updated falls back to created",
+        legacyCreatedOnly.SecretRotatedAt is null
+        && legacyCreatedOnly.EffectiveSecretRotatedAt == legacyCreatedOnly.Created
+        && legacyCreatedOnly.IsStale(now));
+
+    // New entry sets secretRotatedAt
+    var createdNew = ApiEntry.ApplyEdit(null, new ApiEntry { Name = "新密钥", Provider = "OpenAI", Key = "sk-proj-new-0123456789" }, now);
+    Check("ApplyEdit on new entry sets SecretRotatedAt and serializes camelCase",
+        createdNew.SecretRotatedAt == now
+        && JsonSerializer.Serialize(createdNew, Vault.Json).Contains("\"secretRotatedAt\""));
+
+    // Metadata-only edit on a 200-day-old legacy entry updates Updated but preserves stale status
+    var metaDraft = customEntry.Clone();
+    metaDraft.Notes = "仅修改备注";
+    metaDraft.Name = "改名后的内部网关";
+    var afterMetaEdit = ApiEntry.ApplyEdit(customEntry, metaDraft, now);
+    Check("metadata-only edit updates Updated but preserves SecretRotatedAt and stale status",
+        afterMetaEdit.Updated == now
+        && afterMetaEdit.SecretRotatedAt == customEntry.Updated
+        && afterMetaEdit.IsStale(now)
+        && afterMetaEdit.Matches("", EntryFilter.Stale, now)
+        && ApiEntry.FormatRelativeAge(afterMetaEdit, now) == "200 天前 · 建议检查轮换");
+
+    // Whitespace-only Key change does not reset SecretRotatedAt
+    var wsDraft = afterMetaEdit.Clone();
+    wsDraft.Key = "  " + afterMetaEdit.Key + "  ";
+    var afterWsEdit = ApiEntry.ApplyEdit(afterMetaEdit, wsDraft, now.AddDays(1));
+    Check("whitespace-only Key edit preserves SecretRotatedAt",
+        afterWsEdit.SecretRotatedAt == afterMetaEdit.SecretRotatedAt
+        && afterWsEdit.IsStale(now.AddDays(1)));
+
+    // Replacing Key updates SecretRotatedAt and clears stale status
+    var rotatedDraft = afterMetaEdit.Clone();
+    rotatedDraft.Key = "sk-rotated-9876543210fedcba";
+    var afterRotation = ApiEntry.ApplyEdit(afterMetaEdit, rotatedDraft, now);
+    Check("replacing Key updates SecretRotatedAt and clears stale status",
+        afterRotation.SecretRotatedAt == now
+        && !afterRotation.IsStale(now)
+        && !afterRotation.Matches("", EntryFilter.Stale, now)
+        && ApiEntry.FormatRelativeAge(afterRotation, now) == "今天");
+    Check("VaultStats reflects effective SecretRotatedAt after metadata edit and rotation",
+        VaultStats.Compute([afterMetaEdit, afterRotation], now).Stale == 1);
     var exportSource = Path.Combine(tmp, "export-src", "vault.json");
     var exportDest = Path.Combine(tmp, "export-dst", "keybox-backup.json");
     var exportVault = Vault.Create(exportSource, "export-pass-123", iterations: 100_000);
@@ -320,8 +432,61 @@ try
         () => Vault.ExportEncryptedBackup(exportSource, Vault.BackupPath(exportSource)));
     var badSrc = Path.Combine(tmp, "bad-export.json");
     File.WriteAllText(badSrc, "not-json");
+    var badOut = Path.Combine(tmp, "never.json");
     Throws<InvalidDataException>("ExportEncryptedBackup refuses corrupt source",
-        () => Vault.ExportEncryptedBackup(badSrc, Path.Combine(tmp, "never.json")));
+        () => Vault.ExportEncryptedBackup(badSrc, badOut));
+    Check("ExportEncryptedBackup does not create destination on corrupt source", !File.Exists(badOut));
+
+    // Single-pass header validation rejects invalid format/iterations/empty/oversized without writing destination
+    var validNode = JsonNode.Parse(File.ReadAllText(exportSource))!;
+    validNode["format"] = "other-format";
+    var badFormatSrc = Path.Combine(tmp, "bad-format.json");
+    var badFormatOut = Path.Combine(tmp, "bad-format-out.json");
+    File.WriteAllText(badFormatSrc, validNode.ToJsonString());
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses unknown format header",
+        () => Vault.ExportEncryptedBackup(badFormatSrc, badFormatOut));
+    Check("ExportEncryptedBackup does not create destination on invalid format", !File.Exists(badFormatOut));
+
+    var badIterNode = JsonNode.Parse(File.ReadAllText(exportSource))!;
+    badIterNode["kdf"]!["iterations"] = 1_000;
+    var badIterSrc = Path.Combine(tmp, "bad-iter.json");
+    var badIterOut = Path.Combine(tmp, "bad-iter-out.json");
+    File.WriteAllText(badIterSrc, badIterNode.ToJsonString());
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses invalid iterations",
+        () => Vault.ExportEncryptedBackup(badIterSrc, badIterOut));
+    Check("ExportEncryptedBackup does not create destination on invalid iterations", !File.Exists(badIterOut));
+
+    var emptyExportSrc = Path.Combine(tmp, "empty-export.json");
+    var emptyExportOut = Path.Combine(tmp, "empty-export-out.json");
+    File.WriteAllBytes(emptyExportSrc, []);
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses empty source",
+        () => Vault.ExportEncryptedBackup(emptyExportSrc, emptyExportOut));
+    Check("ExportEncryptedBackup does not create destination on empty source", !File.Exists(emptyExportOut));
+
+    var hugeExportSrc = Path.Combine(tmp, "huge-export.json");
+    var hugeExportOut = Path.Combine(tmp, "huge-export-out.json");
+    File.WriteAllBytes(hugeExportSrc, new byte[16 * 1024 * 1024 + 1]);
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses >16 MiB source",
+        () => Vault.ExportEncryptedBackup(hugeExportSrc, hugeExportOut));
+    Check("ExportEncryptedBackup does not create destination on >16 MiB source", !File.Exists(hugeExportOut));
+
+    // Single-pass validation with UTF-8 BOM preserves exact source bytes
+    var bomSrc = Path.Combine(tmp, "bom-export.json");
+    var bomOut = Path.Combine(tmp, "bom-export-out.json");
+    byte[] bomBytes = [.. Encoding.UTF8.Preamble, .. File.ReadAllBytes(exportSource)];
+    File.WriteAllBytes(bomSrc, bomBytes);
+    Vault.ExportEncryptedBackup(bomSrc, bomOut);
+    Check("ExportEncryptedBackup preserves UTF-8 BOM bytes", File.ReadAllBytes(bomOut).SequenceEqual(bomBytes));
+
+    // Offloaded background export preserves byte-for-byte output and reopens cleanly
+    var asyncExportDest = Path.Combine(tmp, "export-async", "keybox-backup.json");
+    Task.Run(() => Vault.ExportEncryptedBackup(exportSource, asyncExportDest)).GetAwaiter().GetResult();
+    Check("ExportEncryptedBackup via Task.Run writes identical encrypted bytes",
+        File.ReadAllBytes(exportSource).SequenceEqual(File.ReadAllBytes(asyncExportDest)));
+    var reopenedBackup = Vault.Open(asyncExportDest, "export-pass-123");
+    Check("Exported backup reopens with original password",
+        reopenedBackup.Data.Entries.Count == 1 && reopenedBackup.Data.Entries[0].Key == testableEntry.Key);
+    reopenedBackup.Close();
 
     Console.WriteLine("Cross-platform vault files (tests/fixtures)");
     var win = Fixtures.Check("windows-vault.json", "windows-expect.json");

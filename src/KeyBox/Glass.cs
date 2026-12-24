@@ -47,7 +47,8 @@ static class Glass
             dark ? Wash(0, "BB4B576A", "98404D5F", "B3394455") : Wash(0, "F8FFFFFF", "B9FFFFFF", "DBF1F7FD");
         resources["ControlLine"] = highContrast ? SystemColors.ControlTextBrush :
             dark ? Wash(.1, "8DB4C6DC", "445C728A", "5170889C") : Wash(.1, "E6FFFFFF", "667996B8", "969FBAD1");
-        resources["PrimaryTint"] = highContrast ? SystemColors.HighlightBrush : Wash(0, "237AE8", "0966D2", "0054BB");
+        resources["PrimaryTint"] = highContrast ? SystemColors.HighlightBrush : Wash(0, "5AA9FF", "266FDE", "2269D8", "1F62CF"); // light on top only: white text needs 4.5:1
+        resources["PrimaryGlow"] = solid ? null : Solid(dark ? "664A9BFF" : "593B8BF2");
         resources["PrimaryText"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
         resources["HoverSheen"] = solid ? Brushes.Transparent :
             Wash(.4, "79FFFFFF", "0DF2FAFF", "22B4EDFF");

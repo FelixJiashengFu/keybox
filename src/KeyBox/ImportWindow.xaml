@@ -7,8 +7,8 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <Style x:Key="TriagePillButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
-            <Setter Property="Padding" Value="12,4" />
-            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="14,4" />
+            <Setter Property="MinHeight" Value="30" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Margin" Value="0,0,8,0" />
         </Style>
@@ -18,6 +18,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -37,74 +38,126 @@
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         </DockPanel>
 
-        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <ItemsControl x:Name="Rows">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Padding="14,10" Margin="0,0,0,8">
-                            <Border.Style>
-                                <Style TargetType="Border" BasedOn="{StaticResource Card}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsConflict}" Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource WarningCardBackground}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource WarningBorder}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding CanImport}" Value="False">
-                                            <Setter Property="Opacity" Value="0.6" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch">
-                                <StackPanel Margin="4,0,0,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Margin="0,0,12,0" />
-                                        <TextBlock Grid.Column="1" Text="{Binding Masked}" FontFamily="{StaticResource MonoFont}" FontSize="12"
-                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    </Grid>
-                                    <Grid Margin="0,4,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Visibility="{Binding IsConflict, Converter={StaticResource BoolToVis}}"
-                                                Background="{DynamicResource WarningBadgeBackground}"
-                                                BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1"
-                                                CornerRadius="9" Padding="7,1" Margin="0,0,6,0" VerticalAlignment="Top">
-                                            <TextBlock Text="前缀冲突" FontSize="11" FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource WarningForeground}" />
-                                        </Border>
-                                        <TextBlock Grid.Column="1" Text="{Binding Note}" VerticalAlignment="Center">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsConflict}" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource WarningForeground}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
-                                </StackPanel>
-                            </CheckBox>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
-        <TextBlock x:Name="NoneText" Grid.Row="2" Visibility="Collapsed" Style="{StaticResource Secondary}" HorizontalAlignment="Center"
-                   VerticalAlignment="Center" TextAlignment="Center"
-                   Text="没找到像 Key 的用户环境变量。&#10;可以回到主界面点「新增」手动粘贴。" />
-
-        <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
-            <Button x:Name="ImportButton" Style="{StaticResource GlassPrimary}" Content="导入所选（0）" Padding="18,6"
-                    Margin="0,0,8,0" IsDefault="True" Click="ImportClick" />
-            <Button Style="{StaticResource GlassButton}" Content="取消" Padding="18,6" IsCancel="True" />
+        <!-- Virtualized: a paste may hold 500 rows, and building them all would freeze the window. -->
+        <ItemsControl x:Name="Rows" Grid.Row="2" Focusable="False" VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <ItemsPresenter Margin="0,0,14,0" /> <!-- keeps the cards out from under the scrollbar -->
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Padding="14,10" Margin="0,0,0,8">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsConflict}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource WarningCardBackground}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource WarningBorder}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding CanImport}" Value="False">
+                                        <Setter Property="Opacity" Value="0.6" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch"
+                                  AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding Note}">
+                            <StackPanel Margin="4,0,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <!-- The mask follows the name in every row, however wide the note below makes the content. -->
+                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" MaxWidth="320" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Margin="0,0,12,0" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Masked}" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Visibility="{Binding IsConflict, Converter={StaticResource BoolToVis}}"
+                                            Background="{DynamicResource WarningBadgeBackground}"
+                                            BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1"
+                                            CornerRadius="9" Padding="7,1" Margin="0,0,6,0" VerticalAlignment="Top">
+                                        <TextBlock Text="前缀冲突" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource WarningForeground}" />
+                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="{Binding Note}" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsConflict}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource WarningForeground}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </StackPanel>
+                        </CheckBox>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+        <StackPanel x:Name="EmptyStatePanel" Grid.Row="2" Visibility="Collapsed"
+                    HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="380">
+            <TextBlock x:Name="NoneText" Style="{StaticResource Secondary}" HorizontalAlignment="Center"
+                       TextAlignment="Center" TextWrapping="Wrap"
+                       Text="没找到像 Key 的用户环境变量。&#10;可以直接手动新增并粘贴 API Key。" />
+            <Button x:Name="EmptyAddButton" Style="{StaticResource GlassPrimary}" Click="AddManualClick"
+                    HorizontalAlignment="Center" Padding="18,8" Margin="0,16,0,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock FontFamily="{StaticResource IconFont}" FontSize="13" Text="&#xE710;"
+                               Margin="0,1,6,0" VerticalAlignment="Center" />
+                    <TextBlock Text="新增 API Key" VerticalAlignment="Center" />
+                </StackPanel>
+            </Button>
         </StackPanel>
+
+        <Border x:Name="ImportErrorBanner" Grid.Row="3" Margin="0,12,0,0" Padding="12,8" CornerRadius="16"
+                Background="{DynamicResource RecoverySurface}" BorderBrush="{DynamicResource RecoveryBorder}" BorderThickness="1"
+                Visibility="Collapsed">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBlock FontFamily="{StaticResource IconFont}" FontSize="14" Text="&#xEA39;" Margin="0,1,8,0" VerticalAlignment="Top"
+                           Foreground="{DynamicResource SystemFillColorCriticalBrush}" />
+                <TextBlock x:Name="ImportErrorText" Grid.Column="1" Foreground="{DynamicResource SystemFillColorCriticalBrush}"
+                           TextWrapping="Wrap" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <Grid Grid.Row="4" Margin="0,14,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel x:Name="SavingPanel" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                <ProgressBar x:Name="SaveProgress" IsIndeterminate="True" Width="64" Height="4"
+                             VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBlock x:Name="SaveStatusText" Text="正在保存到密钥库…" Style="{StaticResource Secondary}"
+                           FontSize="12" VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button x:Name="ImportButton" Style="{StaticResource GlassPrimary}" Content="导入所选（0）" Padding="20,7"
+                        Margin="0,0,8,0" IsDefault="True" Click="ImportClick" />
+                <Button x:Name="CancelButton" Style="{StaticResource GlassButton}" Content="取消" Padding="20,7" IsCancel="True" />
+            </StackPanel>
+        </Grid>
     </Grid>
 </Window>

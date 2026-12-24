@@ -14,6 +14,9 @@ public sealed class VaultData
     [JsonRequired] public List<ApiEntry> Entries { get; set; } = [];
 }
 
+public sealed record BackupMergeResult(List<ApiEntry> Merged, int AddedCount, int SkippedCount);
+public sealed record BackupReplaceResult(int EntryCount, bool KeyChanged);
+
 /// <summary>
 /// vault.json: a small plaintext header (KDF parameters, nonce) plus one AES-256-GCM blob
 /// holding the serialized <see cref="VaultData"/>. The key comes from PBKDF2-HMAC-SHA256
@@ -117,16 +120,156 @@ public sealed class Vault
     /// </summary>
     public static void ExportEncryptedBackup(string sourcePath, string destinationPath)
     {
+        var (fullSource, fullDest) = ValidateExportDestination(sourcePath, destinationPath);
+        var (_, bytes) = ReadHeaderWithBytes(fullSource);
+        AppFile.Write(fullDest, bytes);
+    }
+
+    /// <summary>
+    /// Reads the validated encrypted vault bytes under <c>writeGate</c> on a background thread and
+    /// writes them atomically to <paramref name="destinationPath"/> without blocking the UI thread
+    /// or decrypting secrets.
+    /// </summary>
+    public Task ExportEncryptedBackupAsync(string destinationPath, CancellationToken cancellationToken = default)
+    {
+        var (fullSource, fullDest) = ValidateExportDestination(FilePath, destinationPath);
+        var acquired = writeGate.WaitAsync(cancellationToken);
+        return Task.Run(async () =>
+        {
+            byte[] bytes;
+            await acquired.ConfigureAwait(false);
+            try
+            {
+                if (!IsOpen) throw new InvalidOperationException("密钥库已锁定");
+                (_, bytes) = ReadHeaderWithBytes(fullSource);
+            }
+            finally { writeGate.Release(); }
+            cancellationToken.ThrowIfCancellationRequested();
+            AppFile.Write(fullDest, bytes);
+        }, cancellationToken);
+    }
+
+    static (string FullSource, string FullDest) ValidateExportDestination(string sourcePath, string destinationPath)
+    {
         var fullSource = Path.GetFullPath(sourcePath);
         var fullBackup = Path.GetFullPath(BackupPath(sourcePath));
         var fullDest = Path.GetFullPath(destinationPath);
         if (string.Equals(fullDest, fullSource, StringComparison.OrdinalIgnoreCase)
             || string.Equals(fullDest, fullBackup, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("不能覆盖正在使用的密钥库或自动备份文件");
+        return (fullSource, fullDest);
+    }
 
-        _ = ReadHeader(fullSource);
-        var bytes = AppFile.ReadBytes(fullSource, MaxFileSize);
-        AppFile.Write(fullDest, bytes);
+    /// <summary>
+    /// Merges entries from an imported backup into <paramref name="existing"/>, skipping entries whose
+    /// ID or non-empty trimmed API key already exists.
+    /// </summary>
+    public static BackupMergeResult MergeEntries(IReadOnlyList<ApiEntry> existing, IReadOnlyList<ApiEntry> incoming)
+    {
+        var merged = Snapshot(existing);
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+        var seenKeys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var entry in merged)
+        {
+            if (!string.IsNullOrEmpty(entry.Id)) seenIds.Add(entry.Id);
+            var trimmedKey = entry.Key.Trim();
+            if (trimmedKey.Length > 0) seenKeys.Add(trimmedKey);
+        }
+
+        int added = 0, skipped = 0;
+        foreach (var entry in incoming)
+        {
+            if (entry is null) { skipped++; continue; }
+            var trimmedKey = entry.Key.Trim();
+            bool duplicate = (!string.IsNullOrEmpty(entry.Id) && seenIds.Contains(entry.Id))
+                || (trimmedKey.Length > 0 && seenKeys.Contains(trimmedKey));
+            if (duplicate)
+            {
+                skipped++;
+                continue;
+            }
+            var copy = entry.Clone();
+            merged.Add(copy);
+            if (!string.IsNullOrEmpty(copy.Id)) seenIds.Add(copy.Id);
+            if (trimmedKey.Length > 0) seenKeys.Add(trimmedKey);
+            added++;
+        }
+        return new BackupMergeResult(merged, added, skipped);
+    }
+
+    /// <summary>
+    /// Validates <paramref name="backupFilePath"/> (size, header, and AES-256-GCM decryption with
+    /// <paramref name="password"/>) before touching disk. Archives any existing <paramref name="targetPath"/>
+    /// to <c>vault.json.corrupt.&lt;yyyyMMdd-HHmmss&gt;</c>, atomically installs the verified backup,
+    /// and returns the unlocked <see cref="Vault"/>.
+    /// </summary>
+    public static Vault RestoreFromFile(string backupFilePath, string targetPath, string password, DateTime? timestamp = null)
+    {
+        if (!File.Exists(backupFilePath)) throw new FileNotFoundException("找不到所选的加密备份文件。", backupFilePath);
+        var (header, rawBytes) = ReadHeaderWithBytes(backupFilePath);
+        var opened = Decrypt(targetPath, header, DeriveKey(password, header.Kdf.Salt, header.Kdf.Iterations));
+        try
+        {
+            if (File.Exists(targetPath))
+            {
+                var corruptPath = NextCorruptArchivePath(targetPath, timestamp ?? DateTime.Now);
+                File.Copy(targetPath, corruptPath, overwrite: false);
+            }
+            AppFile.Write(targetPath, rawBytes);
+            return opened;
+        }
+        catch
+        {
+            opened.Close();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Verifies <paramref name="backupFilePath"/> off the UI thread, then serializes through
+    /// <c>writeGate</c> to rotate the current <c>vault.json</c> into <c>vault.json.bak</c>, install
+    /// the verified backup, and swap the in-memory vault state.
+    /// </summary>
+    public Task<BackupReplaceResult> ReplaceFromFileAsync(string backupFilePath, string password, CancellationToken cancellationToken = default)
+    {
+        return Task.Run(async () =>
+        {
+            if (!File.Exists(backupFilePath)) throw new FileNotFoundException("找不到所选的加密备份文件。", backupFilePath);
+            var (header, rawBytes) = ReadHeaderWithBytes(backupFilePath);
+            var verified = Decrypt(FilePath, header, DeriveKey(password, header.Kdf.Salt, header.Kdf.Iterations));
+            try
+            {
+                await writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                try
+                {
+                    if (!IsOpen) throw new InvalidOperationException("密钥库已锁定");
+                    AppFile.Write(FilePath, rawBytes, backup: BackupPath(FilePath));
+                    bool keyChanged;
+                    int entryCount;
+                    lock (keyLock)
+                    {
+                        if (key.Length != KeySize) throw new InvalidOperationException("密钥库已锁定");
+                        keyChanged = !CryptographicOperations.FixedTimeEquals(key, verified.key)
+                            || !salt.SequenceEqual(verified.salt)
+                            || iterations != verified.iterations;
+                        CryptographicOperations.ZeroMemory(key);
+                        key = verified.key;
+                        salt = verified.salt;
+                        iterations = verified.iterations;
+                        data = verified.data;
+                        entryCount = data.Entries.Count;
+                        verified.key = [];
+                        verified.data = new VaultData();
+                    }
+                    return new BackupReplaceResult(entryCount, keyChanged);
+                }
+                finally { writeGate.Release(); }
+            }
+            finally
+            {
+                verified.Close();
+            }
+        }, cancellationToken);
     }
 
     public static bool HasValidBackup(string filePath)
@@ -187,6 +330,22 @@ public sealed class Vault
             => "密钥库文件可能已损坏，无法读取。",
         IOException => "无法读取密钥库文件，请检查文件是否损坏或被占用。",
         _ => "无法读取密钥库文件，请检查文件状态和访问权限。",
+    };
+
+    /// <summary>Maps backup export exceptions to plain-language Chinese guidance.</summary>
+    public static string DescribeExportError(Exception ex) => ex switch
+    {
+        InvalidOperationException => "密钥库已锁定，请先解锁后再导出。",
+        InvalidDataException data when data.Message.Contains("不能覆盖") => data.Message,
+        InvalidDataException data when data.Message.Contains("大小限制") || data.Message.Contains("16 MiB") || data.Message.Contains("文件为空")
+            => "当前密钥库文件为空或超过 16 MiB 大小限制，无法导出。",
+        InvalidDataException or JsonException or FormatException
+            => "当前密钥库文件格式异常，无法导出。",
+        UnauthorizedAccessException => "没有权限写入目标位置，请换一个文件夹或检查权限。",
+        FileNotFoundException or DirectoryNotFoundException => "目标路径无效或源文件不存在，请重新选择保存位置。",
+        IOException io when (io.HResult & 0xFFFF) is 0x0070 or 0x0027 => "目标磁盘空间不足，请清理空间或换一个位置后重试。",
+        IOException => "导出失败，请检查目标路径权限与磁盘空间。",
+        _ => "导出失败，请检查目标路径权限与磁盘空间。",
     };
 
     static string NextCorruptArchivePath(string filePath, DateTime timestamp)
@@ -436,15 +595,18 @@ public sealed class Vault
         }
     }
 
-    static VaultHeader ReadHeader(string filePath)
+    static VaultHeader ReadHeader(string filePath) => ReadHeaderWithBytes(filePath).Header;
+
+    static (VaultHeader Header, byte[] RawBytes) ReadHeaderWithBytes(string filePath)
     {
-        var header = AppFile.Read<VaultHeader>(filePath, MaxFileSize);
+        var bytes = AppFile.ReadBytes(filePath, MaxFileSize);
+        var header = AppFile.Parse<VaultHeader>(bytes);
         if (header.Format != VaultHeader.FormatName || header.Version != 1 || header.Kdf.Name != KdfParams.Pbkdf2 || header.Cipher != VaultHeader.CipherName)
             throw new InvalidDataException("不认识的密钥库格式");
         ValidateIterations(header.Kdf.Iterations);
         if (header.Kdf.Salt.Length != SaltSize || header.Nonce.Length != NonceSize || header.Data.Length < TagSize)
             throw new InvalidDataException("密钥库参数异常");
-        return header;
+        return (header, bytes);
     }
 
     static void ValidateIterations(int count)
@@ -495,9 +657,10 @@ internal static class AppFile
         return bytes;
     }
 
-    public static T Read<T>(string path, int limit) where T : class
+    public static T Read<T>(string path, int limit) where T : class => Parse<T>(ReadBytes(path, limit));
+
+    public static T Parse<T>(byte[] bytes) where T : class
     {
-        var bytes = ReadBytes(path, limit);
         var json = bytes.AsSpan();
         if (json.StartsWith(Encoding.UTF8.Preamble)) json = json[3..];
         try { return JsonSerializer.Deserialize<T>(json, Vault.Json) ?? throw new InvalidDataException("文件为空"); }

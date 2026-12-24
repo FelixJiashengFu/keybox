@@ -453,6 +453,50 @@ final class VaultTests: XCTestCase {
         XCTAssertTrue(permMsg.contains("权限"))
     }
 
+    func testDescribeOpenErrorMapsBridgedNSErrorsAndFallbacks() {
+        let expectedPermission = "没有权限读取密钥库文件，请检查文件访问权限。"
+        let expectedMissing = "找不到密钥库文件 vault.json。"
+        let expectedCorrupt = "密钥库文件可能已损坏，无法读取。"
+        let expectedGeneric = "无法读取密钥库文件，请检查文件是否损坏或被占用。"
+
+        let bridgedPermissionErrors: [Error] = [
+            NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.EACCES.rawValue)),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.EPERM.rawValue)),
+            POSIXError(.EACCES),
+            POSIXError(.EPERM),
+        ]
+        for error in bridgedPermissionErrors {
+            XCTAssertEqual(Vault.describeOpenError(error), expectedPermission)
+        }
+
+        let bridgedMissingErrors: [Error] = [
+            NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileNoSuchFileError),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.ENOENT.rawValue)),
+            POSIXError(.ENOENT),
+        ]
+        for error in bridgedMissingErrors {
+            XCTAssertEqual(Vault.describeOpenError(error), expectedMissing)
+        }
+
+        let decodingError = DecodingError.dataCorrupted(
+            DecodingError.Context(codingPath: [], debugDescription: "corrupt")
+        )
+        XCTAssertEqual(Vault.describeOpenError(decodingError), expectedCorrupt)
+
+        let unrecognizedErrors: [Error] = [
+            CocoaError(.fileReadUnknown),
+            POSIXError(.EIO),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.EIO.rawValue)),
+        ]
+        for error in unrecognizedErrors {
+            XCTAssertEqual(Vault.describeOpenError(error), expectedGeneric)
+        }
+    }
+
     func testRestoreFromBackupArchivesCorruptAndUnlocks() throws {
         let password = "correct horse 电池"
         let v = try makeVault(password)
@@ -526,6 +570,23 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(ApiEntry.relativeAge(from: now.addingTimeInterval(-45 * 86_400), now: now), "1 个月前")
         XCTAssertEqual(ApiEntry.relativeAge(from: now.addingTimeInterval(-200 * 86_400), now: now), "200 天前 · 建议检查轮换")
 
+        // Ages count calendar days, not 24-hour periods.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Toronto"))
+        let morning = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 8)))
+        XCTAssertEqual(ApiEntry.relativeAge(from: morning.addingTimeInterval(-9 * 3600), now: morning, calendar: calendar), "昨天")
+        XCTAssertEqual(ApiEntry.relativeAge(from: morning.addingTimeInterval(-7 * 3600), now: morning, calendar: calendar), "今天")
+        var rotated = ApiEntry()
+        rotated.secretRotatedAt = calendar.date(from: DateComponents(year: 2026, month: 6, day: 26, hour: 23)) // 180 days, across a DST change
+        XCTAssertTrue(rotated.isStale(now: morning, calendar: calendar))
+        rotated.secretRotatedAt = calendar.date(from: DateComponents(year: 2026, month: 6, day: 27, hour: 0))
+        XCTAssertFalse(rotated.isStale(now: morning.addingTimeInterval(15 * 3600), calendar: calendar))
+
+        // Copies are numbered instead of stacking suffixes.
+        XCTAssertEqual(testableEntry.duplicateDraft(takenNames: ["DeepSeek 主账号", "deepseek 主账号 副本"]).name, "DeepSeek 主账号 副本 2")
+        XCTAssertEqual(ApiEntry(name: "Demo 副本 2").duplicateDraft(takenNames: ["Demo", "Demo 副本", "Demo 副本 2"]).name, "Demo 副本 3")
+        XCTAssertEqual(ApiEntry(name: "副本").duplicateDraft(takenNames: ["副本"]).name, "副本 副本")
+
         let dup = testableEntry.duplicateDraft()
         XCTAssertNotEqual(dup.id, testableEntry.id)
         XCTAssertFalse(dup.pinned)
@@ -536,7 +597,69 @@ final class VaultTests: XCTestCase {
 
         let stats = VaultStats.compute([testableEntry, staleEntry, recentEntry], now: now)
         XCTAssertEqual(stats, VaultStats(total: 3, pinned: 1, testable: 1, missingEnvVar: 1, stale: 1))
-        XCTAssertTrue(stats.summary.contains("超 180 天未更新 1"))
+        XCTAssertTrue(stats.summary.contains("超 180 天未轮换 1"))
+
+        XCTAssertFalse(testableEntry.matches("", filter: .stale, now: now))
+        XCTAssertTrue(staleEntry.matches("", filter: .stale, now: now))
+        XCTAssertFalse(recentEntry.matches("", filter: .stale, now: now))
+        XCTAssertFalse(testableEntry.matches("", filter: .missingEnvVar, now: now))
+        XCTAssertTrue(staleEntry.matches("", filter: .missingEnvVar, now: now))
+        XCTAssertFalse(recentEntry.matches("", filter: .missingEnvVar, now: now))
+
+        XCTAssertEqual(cache.update(entries: [testableEntry, staleEntry, recentEntry], query: "", filter: .stale, now: now), [staleEntry])
+        XCTAssertEqual(cache.update(entries: [testableEntry, staleEntry, recentEntry], query: "", filter: .missingEnvVar, now: now), [staleEntry])
+
+        let legacyWithUpdated = try Vault.jsonDecoder().decode(
+            ApiEntry.self,
+            from: Data(#"{"id":"leg1","name":"旧条目","key":"sk-legacy-0123456789","created":"2025-01-01T00:00:00Z","updated":"2026-01-01T00:00:00Z"}"#.utf8)
+        )
+        XCTAssertNil(legacyWithUpdated.secretRotatedAt)
+        XCTAssertEqual(legacyWithUpdated.effectiveSecretRotatedAt, legacyWithUpdated.updated)
+        XCTAssertTrue(legacyWithUpdated.isStale(now: now))
+        let legacyEncoded = try XCTUnwrap(String(data: Vault.jsonEncoder().encode(legacyWithUpdated), encoding: .utf8))
+        XCTAssertFalse(legacyEncoded.contains("secretRotatedAt"))
+
+        let legacyCreatedOnly = try Vault.jsonDecoder().decode(
+            ApiEntry.self,
+            from: Data(#"{"id":"leg2","name":"仅创建日期","key":"sk-legacy2-0123456789","created":"2025-06-01T00:00:00Z"}"#.utf8)
+        )
+        XCTAssertNil(legacyCreatedOnly.secretRotatedAt)
+        XCTAssertEqual(legacyCreatedOnly.effectiveSecretRotatedAt, legacyCreatedOnly.created)
+        XCTAssertTrue(legacyCreatedOnly.isStale(now: now))
+
+        let createdNew = ApiEntry.applyEdit(
+            existing: nil,
+            draft: ApiEntry(name: "新密钥", provider: "OpenAI", key: "sk-proj-new-0123456789"),
+            now: now
+        )
+        XCTAssertEqual(createdNew.secretRotatedAt, now)
+        let newEncoded = try XCTUnwrap(String(data: Vault.jsonEncoder().encode(createdNew), encoding: .utf8))
+        XCTAssertTrue(newEncoded.contains("\"secretRotatedAt\""))
+
+        var metaDraft = staleEntry
+        metaDraft.notes = "仅修改备注"
+        metaDraft.name = "改名后的内部网关"
+        let afterMetaEdit = ApiEntry.applyEdit(existing: staleEntry, draft: metaDraft, now: now)
+        XCTAssertEqual(afterMetaEdit.updated, now)
+        XCTAssertEqual(afterMetaEdit.secretRotatedAt, staleEntry.updated)
+        XCTAssertTrue(afterMetaEdit.isStale(now: now))
+        XCTAssertTrue(afterMetaEdit.matches("", filter: .stale, now: now))
+        XCTAssertEqual(ApiEntry.relativeAge(for: afterMetaEdit, now: now), "200 天前 · 建议检查轮换")
+
+        var wsDraft = afterMetaEdit
+        wsDraft.key = "  " + afterMetaEdit.key + "  "
+        let afterWsEdit = ApiEntry.applyEdit(existing: afterMetaEdit, draft: wsDraft, now: now.addingTimeInterval(86_400))
+        XCTAssertEqual(afterWsEdit.secretRotatedAt, afterMetaEdit.secretRotatedAt)
+        XCTAssertTrue(afterWsEdit.isStale(now: now.addingTimeInterval(86_400)))
+
+        var rotatedDraft = afterMetaEdit
+        rotatedDraft.key = "sk-rotated-9876543210fedcba"
+        let afterRotation = ApiEntry.applyEdit(existing: afterMetaEdit, draft: rotatedDraft, now: now)
+        XCTAssertEqual(afterRotation.secretRotatedAt, now)
+        XCTAssertFalse(afterRotation.isStale(now: now))
+        XCTAssertFalse(afterRotation.matches("", filter: .stale, now: now))
+        XCTAssertEqual(ApiEntry.relativeAge(for: afterRotation, now: now), "今天")
+        XCTAssertEqual(VaultStats.compute([afterMetaEdit, afterRotation], now: now).stale, 1)
 
         let src = dir.appendingPathComponent("src/vault.json")
         let dst = dir.appendingPathComponent("dst/keybox-backup.json")
@@ -548,10 +671,289 @@ final class VaultTests: XCTestCase {
         try Vault.exportEncryptedBackup(from: src, to: dst)
         XCTAssertEqual(try Data(contentsOf: src), try Data(contentsOf: dst))
         XCTAssertEqual(try posixPermissions(of: dst), 0o600)
-        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: src))
-        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: Vault.backupURL(for: src)))
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: src)) { error in
+            guard case .invalidDestination(let msg) = error as? VaultError else {
+                return XCTFail("expected invalidDestination, got \(error)")
+            }
+            XCTAssertFalse(msg.contains("密钥库文件有问题"))
+            XCTAssertFalse(error.localizedDescription.contains("密钥库文件有问题"))
+        }
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: src, to: Vault.backupURL(for: src))) { error in
+            guard case .invalidDestination = error as? VaultError else {
+                return XCTFail("expected invalidDestination, got \(error)")
+            }
+        }
         let bad = dir.appendingPathComponent("bad.json")
         try Data("not-json".utf8).write(to: bad)
         XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: bad, to: dir.appendingPathComponent("never.json")))
+    }
+
+    func testVaultStatsCacheCachesRepeatedReadsAndInvalidatesOnChangeOrDayRollover() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let day1 = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 12, minute: 0, second: 0)))
+        let sameDayLater = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 18, minute: 30, second: 0)))
+        let nextDay = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 12, minute: 0, second: 0)))
+
+        var testableEntry = ApiEntry(name: "DeepSeek 主账号", provider: "DeepSeek", key: "sk-0123456789abcdef0123456789abcd", envVar: "DEEPSEEK_API_KEY")
+        testableEntry.updated = day1
+        testableEntry.pinned = true
+        var almostStaleEntry = ApiEntry(name: "内部网关", provider: "Custom", key: "sk-custom-0123456789abcdef", envVar: "")
+        almostStaleEntry.updated = day1.addingTimeInterval(-179.5 * 86_400)
+        var entries = [testableEntry, almostStaleEntry]
+
+        var cache = VaultStatsCache()
+        let first = cache.update(entries: entries, now: day1, calendar: calendar)
+        XCTAssertEqual(first, VaultStats(total: 2, pinned: 1, testable: 1, missingEnvVar: 1, stale: 0))
+        XCTAssertEqual(cache.computeCount, 1)
+
+        // Repeated reads on the same calendar day with unchanged entries must hit the cache.
+        for _ in 0..<20 {
+            let cached = cache.update(entries: entries, now: sameDayLater, calendar: calendar)
+            XCTAssertEqual(cached, first)
+        }
+        XCTAssertEqual(cache.computeCount, 1)
+
+        // Mutating entries invalidates the cache.
+        var added = ApiEntry(name: "OpenAI", provider: "OpenAI", key: "sk-proj-0123456789abcdef0123456789", envVar: "OPENAI_API_KEY")
+        added.updated = sameDayLater
+        entries.append(added)
+        let afterAdd = cache.update(entries: entries, now: sameDayLater, calendar: calendar)
+        XCTAssertEqual(afterAdd, VaultStats(total: 3, pinned: 1, testable: 2, missingEnvVar: 1, stale: 0))
+        XCTAssertEqual(cache.computeCount, 2)
+
+        // Advancing to the next calendar day invalidates the cache and refreshes the 180-day stale count.
+        let afterDayAdvance = cache.update(entries: entries, now: nextDay, calendar: calendar)
+        XCTAssertEqual(afterDayAdvance, VaultStats(total: 3, pinned: 1, testable: 2, missingEnvVar: 1, stale: 1))
+        XCTAssertEqual(cache.computeCount, 3)
+
+        // Further reads on the new day hit the cache again.
+        XCTAssertEqual(cache.update(entries: entries, now: nextDay.addingTimeInterval(60), calendar: calendar), afterDayAdvance)
+        XCTAssertEqual(cache.computeCount, 3)
+    }
+
+    func testVaultStatsCache500Entries60ReadsBenchmark() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        let baseNow = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 12, minute: 0, second: 0)))
+
+        let entries: [ApiEntry] = (0..<500).map { i in
+            var entry = ApiEntry(
+                name: "Entry \(String(format: "%03d", i))",
+                provider: i % 2 == 0 ? "OpenAI" : "DeepSeek",
+                key: "sk-synthetic-\(i)-0123456789abcdef",
+                baseUrl: i % 5 == 0 ? "https://api.example\(i % 10).com/v1" : "",
+                envVar: i % 4 == 0 ? "" : "SYNTHETIC_\(i)_API_KEY",
+                notes: "Synthetic note #\(i)"
+            )
+            entry.pinned = (i % 50 == 0)
+            entry.updated = baseNow.addingTimeInterval(i % 10 == 0 ? -200 * 86_400 : -10 * 86_400)
+            return entry
+        }
+
+        let expected = VaultStats.compute(entries, now: baseNow)
+        var cache = VaultStatsCache()
+        // Simulate 30 1-Hz countdown ticks + 30 password keystrokes on the same day.
+        for tick in 0..<60 {
+            let result = cache.update(entries: entries, now: baseNow.addingTimeInterval(Double(tick)), calendar: calendar)
+            XCTAssertEqual(result, expected)
+        }
+        XCTAssertEqual(cache.computeCount, 1, "60 unchanged same-day reads must compute VaultStats only once")
+        XCTAssertEqual(cache.stats, expected)
+    }
+
+    func testDescribeExportErrorLocalizesWithoutRawDomains() {
+        let destMsg = Vault.describeExportError(VaultError.invalidDestination("不能覆盖正在使用的密钥库或自动备份文件"))
+        let permMsg = Vault.describeExportError(CocoaError(.fileWriteNoPermission))
+        let spaceMsg = Vault.describeExportError(CocoaError(.fileWriteOutOfSpace))
+        let posixSpaceMsg = Vault.describeExportError(POSIXError(.ENOSPC))
+        let readOnlyMsg = Vault.describeExportError(POSIXError(.EROFS))
+        let lockedMsg = Vault.describeExportError(VaultError.locked)
+
+        XCTAssertTrue(destMsg.contains("不能覆盖"))
+        XCTAssertFalse(destMsg.contains("密钥库文件有问题"))
+        XCTAssertTrue(permMsg.contains("权限"))
+        XCTAssertTrue(spaceMsg.contains("空间"))
+        XCTAssertTrue(posixSpaceMsg.contains("空间"))
+        XCTAssertTrue(readOnlyMsg.contains("只读"))
+        XCTAssertTrue(lockedMsg.contains("锁定"))
+
+        for msg in [destMsg, permMsg, spaceMsg, posixSpaceMsg, readOnlyMsg, lockedMsg] {
+            XCTAssertFalse(msg.contains("NSCocoaErrorDomain"))
+            XCTAssertFalse(msg.contains("NSPOSIXErrorDomain"))
+        }
+    }
+
+    func testAsyncExportAndFileRestoreMergeReplace() async throws {
+        let backupPassword = "backup-pass-123"
+        let livePassword = "live-pass-456"
+        let srcURL = dir.appendingPathComponent("src-async/vault.json")
+        let exportedURL = dir.appendingPathComponent("exported/keybox-backup-20261223.json")
+
+        let srcVault = try Vault.create(at: srcURL, password: backupPassword, iterations: 100_000)
+        let entryA = ApiEntry(name: "Primary", provider: "OpenAI", key: "sk-proj-primary-0123456789")
+        let entryB = ApiEntry(name: "Secondary", provider: "DeepSeek", key: "sk-ds-secondary-0123456789")
+        try await srcVault.saveAsync(entries: [entryA, entryB])
+
+        try await srcVault.exportEncryptedBackupAsync(to: exportedURL)
+        XCTAssertEqual(try Data(contentsOf: srcURL), try Data(contentsOf: exportedURL))
+        XCTAssertEqual(try posixPermissions(of: exportedURL), 0o600)
+
+        do {
+            try await srcVault.exportEncryptedBackupAsync(to: srcURL)
+            XCTFail("expected invalidDestination")
+        } catch let error as VaultError {
+            guard case .invalidDestination = error else { return XCTFail("expected invalidDestination, got \(error)") }
+        }
+        await srcVault.closeAsync()
+
+        // 1. Fresh install restore from exported backup file.
+        let freshURL = dir.appendingPathComponent("fresh/vault.json")
+        XCTAssertThrowsError(try Vault.restoreFromFile(at: exportedURL, to: freshURL, password: "wrong")) {
+            XCTAssertEqual($0 as? VaultError, .wrongPassword)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: freshURL.path))
+
+        let freshRestored = try Vault.restoreFromFile(at: exportedURL, to: freshURL, password: backupPassword)
+        XCTAssertTrue(freshRestored.isOpen)
+        XCTAssertEqual(freshRestored.data.entries.count, 2)
+        XCTAssertEqual(try posixPermissions(of: freshURL), 0o600)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: exportedURL.path))
+        await freshRestored.closeAsync()
+
+        // 2. Corrupt vault recovery from exported backup file when .bak is absent.
+        let damagedURL = dir.appendingPathComponent("damaged/vault.json")
+        try FileManager.default.createDirectory(at: damagedURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let damagedBytes = Data("{corrupted-primary".utf8)
+        try damagedBytes.write(to: damagedURL)
+
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 23
+        components.hour = 10
+        components.minute = 15
+        components.second = 30
+        let stamp = try XCTUnwrap(Calendar.current.date(from: components))
+        let expectedArchive = damagedURL.deletingLastPathComponent().appendingPathComponent("vault.json.corrupt.20261223-101530")
+
+        XCTAssertThrowsError(try Vault.restoreFromFile(at: exportedURL, to: damagedURL, password: "wrong", timestamp: stamp)) {
+            XCTAssertEqual($0 as? VaultError, .wrongPassword)
+        }
+        XCTAssertEqual(try Data(contentsOf: damagedURL), damagedBytes)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expectedArchive.path))
+
+        let recovered = try Vault.restoreFromFile(at: exportedURL, to: damagedURL, password: backupPassword, timestamp: stamp)
+        XCTAssertTrue(recovered.isOpen)
+        XCTAssertEqual(recovered.data.entries.count, 2)
+        XCTAssertEqual(try Data(contentsOf: expectedArchive), damagedBytes)
+        XCTAssertEqual(try posixPermissions(of: damagedURL), 0o600)
+        XCTAssertEqual(try posixPermissions(of: expectedArchive), 0o600)
+        await recovered.closeAsync()
+
+        // 3. MergeEntries & replaceFromFileAsync (.bak rotation + keyChanged).
+        let liveURL = dir.appendingPathComponent("live/vault.json")
+        let liveVault = try Vault.create(at: liveURL, password: livePassword, iterations: 100_000)
+        let localOnly = ApiEntry(name: "Local Only", provider: "Anthropic", key: "sk-ant-local-0123456789")
+        let sameKeyDup = ApiEntry(name: "Dup Key", provider: "OpenAI", key: entryA.key)
+        try await liveVault.saveAsync(entries: [localOnly, sameKeyDup])
+
+        let mergeResult = Vault.mergeEntries(existing: liveVault.data.entries, incoming: [entryA, entryB])
+        XCTAssertEqual(mergeResult.addedCount, 1)
+        XCTAssertEqual(mergeResult.skippedCount, 1)
+        XCTAssertEqual(mergeResult.merged.count, 3)
+        try await liveVault.saveAsync(entries: mergeResult.merged, rotateBackup: true)
+
+        let preReplaceBytes = try Data(contentsOf: liveURL)
+        do {
+            _ = try await liveVault.replaceFromFileAsync(at: exportedURL, password: "wrong")
+            XCTFail("expected wrongPassword")
+        } catch let error as VaultError {
+            XCTAssertEqual(error, .wrongPassword)
+        }
+        XCTAssertEqual(try Data(contentsOf: liveURL), preReplaceBytes)
+        XCTAssertEqual(liveVault.data.entries.count, 3)
+
+        let replaceResult = try await liveVault.replaceFromFileAsync(at: exportedURL, password: backupPassword)
+        XCTAssertEqual(replaceResult.entryCount, 2)
+        XCTAssertTrue(replaceResult.keyChanged)
+        XCTAssertEqual(liveVault.data.entries.count, 2)
+        XCTAssertEqual(try Data(contentsOf: Vault.backupURL(for: liveURL)), preReplaceBytes)
+        XCTAssertEqual(try Data(contentsOf: liveURL), try Data(contentsOf: exportedURL))
+        XCTAssertEqual(try posixPermissions(of: liveURL), 0o600)
+        XCTAssertEqual(try posixPermissions(of: Vault.backupURL(for: liveURL)), 0o600)
+
+        let sameKeyResult = try await liveVault.replaceFromFileAsync(at: exportedURL, password: backupPassword)
+        XCTAssertFalse(sameKeyResult.keyChanged)
+        XCTAssertEqual(sameKeyResult.entryCount, 2)
+        await liveVault.closeAsync()
+    }
+
+    func testEncryptedBackupExportSinglePassValidationAndOffMainThread() async throws {
+        let src = dir.appendingPathComponent("single-pass/vault.json")
+        let vault = try Vault.create(at: src, password: "single-pass-secret", iterations: 100_000)
+        vault.data.entries = [
+            ApiEntry(name: "Test Key", provider: "OpenAI", key: "sk-single-pass-0123456789abcdef", envVar: "OPENAI_API_KEY")
+        ]
+        try vault.save()
+        vault.close()
+
+        let validBytes = try Data(contentsOf: src)
+        _ = try Vault.parseHeader(from: validBytes)
+
+        XCTAssertThrowsError(try Vault.parseHeader(from: Data("not-json".utf8))) {
+            XCTAssertEqual($0 as? VaultError, .corrupt("文件头解析失败"))
+        }
+
+        // Wrong format field in otherwise valid header JSON
+        var badFormatObj = try XCTUnwrap(JSONSerialization.jsonObject(with: validBytes) as? [String: Any])
+        badFormatObj["format"] = "other-format"
+        let badFormatData = try JSONSerialization.data(withJSONObject: badFormatObj)
+        XCTAssertThrowsError(try Vault.parseHeader(from: badFormatData)) {
+            XCTAssertEqual($0 as? VaultError, .corrupt("不认识的密钥库格式"))
+        }
+        let badFormatFile = dir.appendingPathComponent("bad-format.json")
+        let badFormatDest = dir.appendingPathComponent("bad-format-out.json")
+        try badFormatData.write(to: badFormatFile)
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: badFormatFile, to: badFormatDest)) {
+            XCTAssertEqual($0 as? VaultError, .corrupt("不认识的密钥库格式"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: badFormatDest.path))
+
+        // Invalid KDF iterations
+        var badIterObj = try XCTUnwrap(JSONSerialization.jsonObject(with: validBytes) as? [String: Any])
+        var badKdf = try XCTUnwrap(badIterObj["kdf"] as? [String: Any])
+        badKdf["iterations"] = 1_000
+        badIterObj["kdf"] = badKdf
+        let badIterData = try JSONSerialization.data(withJSONObject: badIterObj)
+        XCTAssertThrowsError(try Vault.parseHeader(from: badIterData)) {
+            XCTAssertEqual($0 as? VaultError, .corrupt("参数异常"))
+        }
+
+        // Empty and oversized (> 16 MiB) files must be rejected before creating destination
+        let emptySrc = dir.appendingPathComponent("empty.json")
+        let emptyDest = dir.appendingPathComponent("empty-out.json")
+        try Data().write(to: emptySrc)
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: emptySrc, to: emptyDest))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: emptyDest.path))
+
+        let hugeSrc = dir.appendingPathComponent("huge.json")
+        let hugeDest = dir.appendingPathComponent("huge-out.json")
+        try Data(count: Vault.maxFileSize + 1).write(to: hugeSrc)
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: hugeSrc, to: hugeDest))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hugeDest.path))
+
+        // Off-main-thread export via Task.detached preserves byte-for-byte output and 0o600 permissions
+        let asyncDest = dir.appendingPathComponent("detached/keybox-backup.json")
+        try await Task.detached(priority: .userInitiated) {
+            try Vault.exportEncryptedBackup(from: src, to: asyncDest)
+        }.value
+
+        XCTAssertEqual(try Data(contentsOf: asyncDest), validBytes)
+        XCTAssertEqual(try posixPermissions(of: asyncDest), 0o600)
+        let reopened = try Vault.open(at: asyncDest, password: "single-pass-secret")
+        defer { reopened.close() }
+        XCTAssertEqual(reopened.data.entries.count, 1)
+        XCTAssertEqual(reopened.data.entries[0].key, "sk-single-pass-0123456789abcdef")
     }
 }

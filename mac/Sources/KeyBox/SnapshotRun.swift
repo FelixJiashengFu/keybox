@@ -68,6 +68,24 @@ private final class Runner {
         #endif
     }
 
+    private func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    /// Checks what can really be clicked. The model may say "ready" while SwiftUI still shows old, disabled controls.
+    func checkControlsUsable(_ moment: String) async {
+        await pause(0.7)
+        guard let window = mainWindow, let root = window.contentView?.superview else { return check("window \(moment)", false) }
+        let list = descendants(of: root).compactMap { $0 as? NSTableView }.first
+        check("sidebar list is usable \(moment)", list?.isEnabled == true)
+        let buttons = (window.toolbar?.items ?? []).compactMap(\.view).flatMap { descendants(of: $0) }.compactMap { $0 as? NSButton }
+        if buttons.isEmpty {
+            print("  --   no AppKit buttons in the toolbar on this macOS, skipped \(moment)") // macOS 26
+        } else {
+            check("toolbar buttons are usable \(moment)", buttons.allSatisfy(\.isEnabled))
+        }
+    }
+
     func run() async -> Int32 {
         let fm = FileManager.default
         guard DataPaths.argument("--data", in: CommandLine.arguments) != nil,
@@ -92,6 +110,7 @@ private final class Runner {
         await model.create(password: password, confirm: password)
         check("vault is created and opened", model.isUnlocked && Vault.exists(at: model.paths.vault))
         await shot("02-empty")
+        await checkControlsUsable("in an empty vault")
 
         model.beginAdd()
         model.draftChanged(.key, value: "Authorization: Bearer " + claudeKey, paste: true)
@@ -102,6 +121,7 @@ private final class Runner {
         check("saved and selected", model.selected?.key == claudeKey)
         check("detail shows the key masked", model.selected?.maskedKey == "sk-a" + String(repeating: "•", count: 12) + "abcd")
         await shot("04-detail")
+        await checkControlsUsable("after saving")
 
         model.beginAdd()
         model.draftChanged(.key, value: "export DEEPSEEK_API_KEY='\(deepseekKey)'", paste: true)
@@ -134,6 +154,24 @@ private final class Runner {
         await model.saveDraft()
         check("duplicate key is refused", model.editError?.contains("已经保存在") == true)
         model.cancelEdit()
+
+        if let e = model.selected {
+            model.beginDuplicate(e)
+            check("a copy keeps the settings, drops the key and gets its own name",
+                  model.draft?.name == e.displayName + " 副本" && model.draft?.key == "" && model.draft?.baseUrl == e.baseUrl)
+            check("an untouched copy can be cancelled without a prompt", !model.hasUnsavedDraft)
+            model.requestCancelEdit()
+            check("copy cancelled", model.draft == nil && model.pendingEditAction == nil)
+
+            await model.togglePin(e)
+            model.entryFilter = .pinned
+            check("pinned filter shows only the pinned entry", model.filtered.map(\.id) == [e.id])
+            if let pinned = model.selected { await model.togglePin(pinned) }
+            check("unpinning under the pinned filter empties list and selection", model.filtered.isEmpty && model.selected == nil)
+            await shot("06b-filter-empty")
+            model.resetFilters()
+            check("reset filter restores the full list", model.filtered.count == 2 && model.selected != nil)
+        }
 
         model.search = "deep"
         check("search filters the list", model.filtered.count == 1)
@@ -183,6 +221,41 @@ private final class Runner {
         check("wrong password is refused", model.lockError?.contains("不对") == true)
         await model.unlock(password: password)
         check("unlock brings all entries back", model.entries.count == 3)
+
+        // Export, then bring entries back by merging and by replacing.
+        let exported = model.paths.dir.appendingPathComponent("exported.json")
+        let export = await model.exportEncryptedBackup(to: exported)
+        check("backup exported", export.ok)
+        if let e = model.selected { await model.delete(e) }
+        let refused = await model.mergeFromBackupFile(url: exported, password: "wrong-password")
+        check("merge refuses a wrong backup password", !refused.ok && model.entries.count == 2 && !model.saving)
+        let merged = await model.mergeFromBackupFile(url: exported, password: password)
+        check("merge brings the deleted entry back", merged.ok && model.entries.count == 3 && !model.saving)
+        if let e = model.selected { await model.delete(e) }
+        let replaced = await model.replaceFromBackupFile(url: exported, password: password)
+        check("replace restores every entry and leaves the vault editable",
+              replaced.ok && model.entries.count == 3 && !model.saving && !model.backupBusy)
+        await shot("10-restored")
+
+        // An unfinished draft survives an automatic lock.
+        model.beginAdd()
+        model.draftChanged(.name, value: "写到一半的草稿")
+        model.lock("空闲后自动锁定", stashDirtyDraft: true)
+        // Meanwhile, age one key past the rotation threshold.
+        if let v = try? Vault.open(at: model.paths.vault, password: password) {
+            var aged = v.data.entries
+            aged[0].secretRotatedAt = Date().addingTimeInterval(-200 * 86_400)
+            try? await v.saveAsync(entries: aged)
+            v.close()
+        }
+        await model.unlock(password: password)
+        check("unfinished draft comes back after an automatic lock", model.draftRecovered && model.draft?.name == "写到一半的草稿")
+        await shot("11-draft-recovered")
+        model.cancelEdit()
+        model.applyHygieneFilter(.stale)
+        check("rotation filter keeps only the old key", model.filtered.count == 1 && model.selected?.isStale() == true)
+        await shot("12-rotation")
+        model.resetFilters()
 
         if let e = model.selected { await model.delete(e) }
         check("entry deleted", model.entries.count == 2)

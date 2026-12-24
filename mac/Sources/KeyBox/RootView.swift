@@ -1,6 +1,7 @@
 import AppKit
 import KeyBoxCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct RootView: View {
     @EnvironmentObject var model: VaultModel
@@ -12,13 +13,18 @@ struct RootView: View {
         }
         .frame(minWidth: 820, minHeight: 540)
         .overlay(alignment: .bottom) {
-            if let toast = model.toast {
-                ToastView(toast: toast)
-                    .padding(.bottom, 22)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            // The animation belongs to the toast alone. On the whole window it also animated the list,
+            // buttons and page that change in the same moment.
+            ZStack(alignment: .bottom) {
+                if let toast = model.toast {
+                    ToastView(toast: toast)
+                        .padding(.bottom, 22)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(reduceMotion || !model.isUnlocked ? nil : .easeOut(duration: 0.2), value: model.toast)
+            .allowsHitTesting(false) // never block a button underneath
         }
-        .animation(reduceMotion || !model.isUnlocked ? nil : .easeOut(duration: 0.2), value: model.toast)
         .background {
             WindowCloseGuard(model: model)
             if #available(macOS 14, *) { SettingsOpener() }
@@ -139,6 +145,7 @@ struct LockView: View {
     @EnvironmentObject var model: VaultModel
     @State private var password = ""
     @State private var confirm = ""
+    @State private var backupRestoreURL: URL?
     @FocusState private var focused: Focus?
 
     private enum Focus { case password, confirm }
@@ -191,7 +198,7 @@ struct LockView: View {
                         Image(systemName: model.lockPasswordRevealed ? "eye.slash" : "eye")
                     }
                     .controlSize(.large)
-                    .modifier(VaultSecondaryAction())
+                    .modifier(VaultAction(prominent: false, round: true))
                     .help(model.lockPasswordRevealed ? "隐藏" : "显示")
                     .accessibilityLabel(model.lockPasswordRevealed ? "隐藏主密码" : "显示主密码")
                 }
@@ -214,7 +221,7 @@ struct LockView: View {
                             Image(systemName: model.lockConfirmRevealed ? "eye.slash" : "eye")
                         }
                         .controlSize(.large)
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false, round: true))
                         .help(model.lockConfirmRevealed ? "隐藏" : "显示")
                         .accessibilityLabel(model.lockConfirmRevealed ? "隐藏确认主密码" : "显示确认主密码")
                     }
@@ -264,7 +271,7 @@ struct LockView: View {
                                         .font(.caption.weight(.semibold))
                                         .frame(maxWidth: .infinity)
                                 }
-                                .modifier(VaultSecondaryAction())
+                                .modifier(VaultAction(prominent: false))
                                 .tint(.accentColor)
                                 .controlSize(.regular)
                                 .disabled(model.busy)
@@ -276,26 +283,25 @@ struct LockView: View {
                                     .font(.caption.weight(.medium))
                                     .frame(maxWidth: .infinity)
                             }
-                            .modifier(VaultSecondaryAction())
+                            .modifier(VaultAction(prominent: false))
                             .controlSize(.regular)
                         }
 
-                        if recovery.canRestore {
-                            Text("恢复前会将损坏的文件另存为备份副本。")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, alignment: .center)
+                        Button(action: pickBackupFile) {
+                            Label("从加密备份恢复…", systemImage: "doc.badge.arrow.up")
+                                .font(.caption.weight(.medium))
+                                .frame(maxWidth: .infinity)
                         }
+                        .modifier(VaultAction(prominent: false))
+                        .controlSize(.regular)
+                        .disabled(model.busy)
+
+                        Text("恢复前会将损坏的文件另存为备份副本。")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .center)
                     }
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.red.opacity(0.08))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.red.opacity(0.22))
-                    )
+                    .modifier(NoticeSurface(color: .red))
                     .padding(.top, 8)
                 }
 
@@ -319,10 +325,20 @@ struct LockView: View {
                     } label: {
                         Label("用 \(model.biometryName) 解锁", systemImage: "touchid").frame(maxWidth: .infinity)
                     }
+                    .modifier(VaultAction(prominent: false))
                     .controlSize(.large)
                     .disabled(model.busy)
                 }
                 if creating {
+                    Button(action: pickBackupFile) {
+                        Text("从加密备份恢复…")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .modifier(VaultAction(prominent: false))
+                    .controlSize(.large)
+                    .disabled(model.busy)
+                    .padding(.top, 8)
+
                     Text("主密码只用来在这台 Mac 上加密你的 Key（AES-256-GCM），不会保存在任何地方。忘记它就再也打不开密钥匣，请记牢。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -352,6 +368,27 @@ struct LockView: View {
             model.lockPasswordRevealed = false
             model.lockConfirmRevealed = false
         }
+        .sheet(isPresented: Binding(
+            get: { backupRestoreURL != nil },
+            set: { if !$0 { backupRestoreURL = nil } }
+        )) {
+            if let url = backupRestoreURL {
+                BackupRestoreSheet(url: url, mode: .locked(replacingExisting: !creating)) { backupPassword, _ in
+                    await model.restoreFromBackupFile(url: url, password: backupPassword)
+                }
+            }
+        }
+    }
+
+    private func pickBackupFile() {
+        guard !model.busy else { return }
+        let panel = NSOpenPanel()
+        panel.title = "选择加密备份文件"
+        panel.allowedContentTypes = BackupRestoreSheet.fileTypes
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        backupRestoreURL = url
     }
 
     private func submit() {
@@ -378,6 +415,7 @@ struct LockView: View {
 
 struct MainView: View {
     @EnvironmentObject var model: VaultModel
+    @State private var searchPresented = false
 
     var body: some View {
         NavigationSplitView {
@@ -397,15 +435,17 @@ struct MainView: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let banner = model.clipboardBanner {
-                    ClipboardBannerView(banner: banner) { model.clearClipboardNow() }
-                        .padding(.horizontal, 28)
-                        .padding(.top, 12)
-                        .padding(.bottom, 4)
-                }
+                ClipboardBannerOverlay(countdown: model.countdown) { model.clearClipboardNow() }
             }
         }
-        .searchable(text: $model.search, placement: .sidebar, prompt: "搜索名称、服务商、变量名")
+        .modifier(SearchableSidebarModifier(text: $model.search, isPresented: $searchPresented, prompt: "搜索名称、服务商、变量名"))
+        .onChangeCompat(of: model.searchFocusToken) { _ in
+            guard model.isUnlocked, model.draft == nil else { return }
+            searchPresented = true
+            Task { @MainActor in
+                focusSidebarSearchField()
+            }
+        }
         .onSubmit(of: .search) {
             if let e = model.selected { model.copyKey(e) }
         }
@@ -425,15 +465,84 @@ struct MainView: View {
                     .help("立即锁定（⌘L）")
             }
         }
-        .sheet(item: $model.importRequest) { request in
+        .sheet(item: $model.importRequest, onDismiss: { model.handleImportSheetDismissed() }) { request in
             ImportSheet(request: request)
+        }
+        .confirmationDialog("删除「\(model.pendingDelete?.displayName ?? "")」？", isPresented: Binding(
+            get: { model.pendingDelete != nil }, set: { if !$0 { model.pendingDelete = nil } }), presenting: model.pendingDelete) { item in
+            Button("删除", role: .destructive) { Task { await model.delete(item) } }
+        } message: { _ in Text("删除后无法恢复。") }
+    }
+}
+
+private struct ClipboardBannerOverlay: View {
+    @ObservedObject var countdown: CountdownState
+    let onClear: () -> Void
+
+    var body: some View {
+        if let banner = countdown.clipboardBanner {
+            ClipboardBannerView(banner: banner, onClear: onClear)
+                .padding(.horizontal, 28)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
         }
     }
 }
 
+private struct SearchableSidebarModifier: ViewModifier {
+    @Binding var text: String
+    @Binding var isPresented: Bool
+    let prompt: String
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content.searchable(text: $text, isPresented: $isPresented, placement: .sidebar, prompt: prompt)
+        } else {
+            content.searchable(text: $text, placement: .sidebar, prompt: prompt)
+        }
+    }
+}
+
+@MainActor
+private func focusSidebarSearchField() {
+    guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+    if let items = window.toolbar?.items {
+        for item in items {
+            if let searchItem = item as? NSSearchToolbarItem {
+                searchItem.beginSearchInteraction()
+                window.makeFirstResponder(searchItem.searchField)
+                searchItem.searchField.selectText(nil)
+                return
+            }
+            if let view = item.view, let field = findSearchField(in: view) {
+                window.makeFirstResponder(field)
+                field.selectText(nil)
+                return
+            }
+        }
+    }
+    let root = window.contentView?.superview ?? window.contentView
+    if let root, let field = findSearchField(in: root) {
+        window.makeFirstResponder(field)
+        field.selectText(nil)
+    }
+}
+
+@MainActor
+private func findSearchField(in view: NSView) -> NSSearchField? {
+    if let field = view as? NSSearchField, !field.isHiddenOrHasHiddenAncestor, field.isEnabled {
+        return field
+    }
+    for subview in view.subviews {
+        if let found = findSearchField(in: subview) {
+            return found
+        }
+    }
+    return nil
+}
+
 struct SidebarView: View {
     @EnvironmentObject var model: VaultModel
-    @State private var deletion: ApiEntry?
 
     var body: some View {
         let items = model.filtered
@@ -448,26 +557,26 @@ struct SidebarView: View {
                 Button("编辑") { model.beginEdit(e) }
                 Button("以此新建（保留配置）") { model.beginDuplicate(e) }
                 Divider()
-                Button("删除", role: .destructive) { deletion = e }
+                Button("删除", role: .destructive) { model.requestDelete(e) }
             }
         } primaryAction: { ids in
             if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
         }
-        .confirmationDialog("删除「\(deletion?.displayName ?? "")」？", isPresented: Binding(
-            get: { deletion != nil }, set: { if !$0 { deletion = nil } }), presenting: deletion) { item in
-            Button("删除", role: .destructive) { Task { await model.delete(item) } }
-        } message: { _ in Text("删除后无法恢复。") }
+        .onDeleteCommand { if let e = model.selected { model.requestDelete(e) } }
         .disabled(model.draft != nil || model.saving)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !model.entries.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(EntryFilter.allCases) { f in
-                        Button(f.label) { model.entryFilter = f }
-                            .modifier(FilterPillAction(active: model.entryFilter == f))
+                let stats = model.vaultStats
+                let filters = visibleFilters(for: stats)
+                FlowLayout(horizontalSpacing: 6, verticalSpacing: 6) {
+                    ForEach(filters) { f in
+                        Button(filterLabel(for: f, stats: stats)) { model.entryFilter = f }
+                            .modifier(VaultAction(prominent: model.entryFilter == f))
                             .controlSize(.small)
+                            .accessibilityAddTraits(model.entryFilter == f ? .isSelected : [])
                     }
-                    Spacer()
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
                 .disabled(model.draft != nil || model.saving)
@@ -475,8 +584,22 @@ struct SidebarView: View {
         }
         .overlay {
             if items.isEmpty {
-                Text(model.entries.isEmpty ? "保存的 Key 会列在这里" : model.entryFilter == .all ? "没有匹配的 Key" : "当前筛选下没有 Key")
-                    .foregroundStyle(.secondary)
+                VStack(spacing: 10) {
+                    Text(EntryFilterCopy.sidebarEmptyHint(
+                        totalEntries: model.entries.count,
+                        query: model.search,
+                        filter: model.entryFilter
+                    ))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    if !model.entries.isEmpty && EntryFilterCopy.isFiltered(query: model.search, filter: model.entryFilter) {
+                        Button("重置筛选") { model.resetFilters() }
+                            .modifier(VaultAction(prominent: false))
+                            .controlSize(.small)
+                            .disabled(model.draft != nil || model.saving)
+                    }
+                }
+                .padding(.horizontal, 16)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -485,6 +608,21 @@ struct SidebarView: View {
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 8)
+        }
+    }
+
+    private func visibleFilters(for stats: VaultStats) -> [EntryFilter] {
+        var filters: [EntryFilter] = [.all, .pinned, .testable]
+        if stats.stale > 0 || model.entryFilter == .stale { filters.append(.stale) }
+        if stats.missingEnvVar > 0 || model.entryFilter == .missingEnvVar { filters.append(.missingEnvVar) }
+        return filters
+    }
+
+    private func filterLabel(for filter: EntryFilter, stats: VaultStats) -> String {
+        switch filter {
+        case .stale: return stats.stale > 0 ? "\(filter.label) \(stats.stale)" : filter.label
+        case .missingEnvVar: return stats.missingEnvVar > 0 ? "\(filter.label) \(stats.missingEnvVar)" : filter.label
+        default: return filter.label
         }
     }
 
@@ -509,6 +647,12 @@ struct EntryRow: View {
                 }
             }
             Spacer(minLength: 4)
+            if entry.isStale() {
+                Image(systemName: "clock.badge.exclamationmark")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .help("密钥已 \(entry.secretAgeDays()) 天未轮换，建议检查轮换")
+            }
             if entry.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
@@ -524,15 +668,21 @@ struct EmptyStateView: View {
     @EnvironmentObject var model: VaultModel
 
     var body: some View {
+        let canReset = !model.entries.isEmpty
+            && model.filtered.isEmpty
+            && EntryFilterCopy.isFiltered(query: model.search, filter: model.entryFilter)
         VStack(spacing: 10) {
             Image(systemName: "key")
                 .font(.system(size: 42))
                 .foregroundStyle(.tertiary)
             Text(model.entries.isEmpty ? "还没有保存任何 API Key" : "没有选中的 Key")
                 .font(.title3).fontWeight(.semibold)
-            Text(model.entries.isEmpty
-                 ? "粘贴单个 Key、请求头、.env 或 JSON。先在本机识别，再由你确认保存。"
-                 : "在左边选一个，或者换个搜索词。")
+            Text(EntryFilterCopy.detailEmptyDescription(
+                totalEntries: model.entries.count,
+                visibleEntries: model.filtered.count,
+                query: model.search,
+                filter: model.entryFilter
+            ))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
@@ -541,12 +691,18 @@ struct EmptyStateView: View {
                     Button { model.beginAdd() } label: { Label("新增", systemImage: "plus") }
                         .modifier(VaultAction())
                     Button { model.openPaste() } label: { Label("智能粘贴", systemImage: "doc.on.clipboard") }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                     Button { model.openImport() } label: { Label("环境变量", systemImage: "square.and.arrow.down") }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                 }
                 .controlSize(.large)
                 .padding(.top, 6)
+            } else if canReset {
+                Button("重置筛选") { model.resetFilters() }
+                    .modifier(VaultAction(prominent: false))
+                    .controlSize(.large)
+                    .disabled(model.draft != nil || model.saving)
+                    .padding(.top, 6)
             }
         }
         .padding(40)

@@ -188,19 +188,18 @@ public enum ShellProfile {
             if !text.isEmpty && !text.hasSuffix("\n") { text += "\n" }
             text += "\n# added by KeyBox\n" + line + "\n"
         }
-        if exists { try writePrivate(old, to: target.appendingPathExtension("keybox.bak")) }
-        try writePrivate(text, to: target)
+        if exists { try writeProfile(old, to: target.appendingPathExtension("keybox.bak")) }
+        try writeProfile(text, to: target)
     }
 
-    private static func writePrivate(_ text: String, to url: URL) throws {
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".keybox-\(UUID().uuidString).tmp")
-        let fd = Darwin.open(temp.path, O_CREAT | O_EXCL | O_WRONLY, mode_t(0o600))
-        guard fd >= 0 else { throw CocoaError(.fileWriteNoPermission) }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close(); Darwin.unlink(temp.path) }
-        try file.write(contentsOf: Data(text.utf8))
-        try file.synchronize()
-        guard Darwin.rename(temp.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+    private static func writeProfile(_ text: String, to url: URL) throws {
+        do {
+            try AtomicPrivateFile.write(Data(text.utf8), to: url)
+        } catch AtomicPrivateFile.Failure.openFailed {
+            throw CocoaError(.fileWriteNoPermission)
+        } catch AtomicPrivateFile.Failure.renameFailed {
+            throw CocoaError(.fileWriteUnknown)
+        }
     }
 
     static func isAssignment(_ line: String, of name: String) -> Bool {
