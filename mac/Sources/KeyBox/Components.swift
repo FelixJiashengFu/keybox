@@ -14,11 +14,10 @@ let monoFont = Font.system(.body, design: .monospaced)
 /// Keep glass on actions and floating feedback. Key values stay on a solid, readable surface.
 struct CapsuleButtonStyle: ButtonStyle {
     var prominent: Bool
-    var tint: Color?
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = Capsule()
-        let baseFill: Color = prominent ? (tint ?? .accentColor) : Color(nsColor: .controlBackgroundColor).opacity(0.75)
+        let baseFill: Color = prominent ? .accentColor : Color(nsColor: .controlBackgroundColor).opacity(0.75)
         let borderColor: Color = prominent ? Color.white.opacity(0.28) : Color(nsColor: .separatorColor).opacity(0.65)
         return configuration.label
             .padding(.horizontal, 14)
