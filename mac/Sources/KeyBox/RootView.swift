@@ -661,26 +661,41 @@ struct SidebarView: View {
     }
 }
 
-/// A selected row turns accent-coloured while the list has the keyboard focus. There a blue icon disappears
-/// and an orange one is hard to see, so both take the colour of the selected text.
-private struct RowIconColor: ViewModifier {
-    let color: Color
+/// A selected row turns accent-coloured while the list has the keyboard focus. There a blue icon disappears and an
+/// orange one is hard to see. macOS 27 also dims the text in dark mode with increased contrast, until it can barely
+/// be read. So the icons and the text take the colour of selected text themselves.
+@available(macOS 14, *)
+private struct SelectedRowColor: ViewModifier {
+    let normal: AnyShapeStyle
+    /// For the smaller text below the title: a little softer, but still readable on the accent colour.
+    var soft = false
+    @Environment(\.backgroundProminence) private var prominence
+    @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
+        content.foregroundStyle(prominence == .increased ? selected : normal)
+    }
+
+    private var selected: AnyShapeStyle {
+        AnyShapeStyle(Color(nsColor: .alternateSelectedControlTextColor).opacity(soft && contrast != .increased ? 0.9 : 1))
+    }
+}
+
+/// macOS 13 cannot tell whether a row is accent-coloured. There the system's own colours adapt by themselves.
+private extension View {
+    @ViewBuilder func rowText(_ normal: HierarchicalShapeStyle, soft: Bool = false) -> some View {
         if #available(macOS 14, *) {
-            content.modifier(ProminenceAware(color: color))
+            modifier(SelectedRowColor(normal: AnyShapeStyle(normal), soft: soft))
         } else {
-            content.foregroundStyle(.secondary) // adapts to the selection by itself, but has no colour
+            foregroundStyle(normal)
         }
     }
 
-    @available(macOS 14, *)
-    private struct ProminenceAware: ViewModifier {
-        let color: Color
-        @Environment(\.backgroundProminence) private var prominence
-
-        func body(content: Content) -> some View {
-            content.foregroundStyle(prominence == .increased ? Color(nsColor: .alternateSelectedControlTextColor) : color)
+    @ViewBuilder func rowIcon(_ color: Color) -> some View {
+        if #available(macOS 14, *) {
+            modifier(SelectedRowColor(normal: AnyShapeStyle(color)))
+        } else {
+            foregroundStyle(.secondary)
         }
     }
 }
@@ -692,22 +707,22 @@ struct EntryRow: View {
         HStack(spacing: 10) {
             Avatar(entry: entry, size: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(entry.displayName).fontWeight(.semibold).lineLimit(1)
+                Text(entry.displayName).fontWeight(.semibold).rowText(.primary).lineLimit(1)
                 if !entry.subtitle.isEmpty {
-                    Text(entry.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(entry.subtitle).font(.caption).rowText(.secondary, soft: true).lineLimit(1)
                 }
             }
             Spacer(minLength: 4)
             if entry.isStale() {
                 Image(systemName: "clock.badge.exclamationmark")
                     .font(.caption)
-                    .modifier(RowIconColor(color: .orange))
+                    .rowIcon(.orange)
                     .help("密钥已 \(entry.secretAgeDays()) 天未轮换，建议检查轮换")
             }
             if entry.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .modifier(RowIconColor(color: .accentColor))
+                    .rowIcon(.accentColor)
                     .help("已置顶")
             }
         }

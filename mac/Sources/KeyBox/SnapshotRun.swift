@@ -144,6 +144,68 @@ private final class Runner {
         mainWindow?.makeFirstResponder(nil) // the screenshots that follow show the list without the focus
     }
 
+    /// WCAG contrast between the most common colour in part of a saved window picture and the colour furthest from it.
+    /// `rect` is in window coordinates. Nil without a picture, because `screencapture` needs a permission.
+    private func contrast(in name: String, _ rect: NSRect, of window: NSWindow) -> Double? {
+        guard let data = try? Data(contentsOf: dir.appendingPathComponent(name + "-sc.png")),
+              let image = NSBitmapImageRep(data: data), image.samplesPerPixel >= 3 else { return nil }
+        let scale = CGFloat(image.pixelsWide) / window.frame.width
+        let full = Double((1 << image.bitsPerSample) - 1)
+        var counts: [[Int]: Int] = [:]
+        var pixel = [Int](repeating: 0, count: image.samplesPerPixel)
+        for y in Int((window.frame.height - rect.maxY) * scale)..<Int((window.frame.height - rect.minY) * scale) {
+            for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
+                image.getPixel(&pixel, atX: x, y: y)
+                counts[Array(pixel.prefix(3)), default: 0] += 1
+            }
+        }
+        func luminance(_ colour: [Int]) -> Double {
+            let linear = colour.map { sample -> Double in
+                let value = Double(sample) / full
+                return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        guard let background = counts.max(by: { $0.value < $1.value }).map({ luminance($0.key) }) else { return nil }
+        return counts.filter { $0.value > 1 }.map { colour, _ in
+            let text = luminance(colour)
+            return (max(text, background) + 0.05) / (min(text, background) + 0.05)
+        }.max()
+    }
+
+    /// While the list has the focus, the text of the selected row must stand out from the accent colour.
+    /// The system's "Increase contrast" cannot be switched on from here: asking for the high-contrast appearances
+    /// by name gives the standard colours. That case needs a run on a Mac that has the setting on.
+    func checkSelectedRowText() async {
+        print("  --   increase contrast: \(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)")
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
+            await pause(0.3)
+            guard let table = sidebarTable, let window = table.window, table.selectedRow >= 0 else {
+                check("a row is selected (\(name))", false)
+                continue
+            }
+            window.makeFirstResponder(table)
+            await shot("26-selected-\(name)", clean: true)
+            // Otherwise the row is grey instead of accent-coloured, and its text would pass without being tested.
+            guard NSApp.isActive, window.isKeyWindow, window.firstResponder === table else {
+                check("the list has the focus in the active window (\(name))", false)
+                continue
+            }
+            let row = table.convert(table.rect(ofRow: table.selectedRow), to: nil)
+            // Between the avatar and the icons; the row is 48 points high.
+            for (part, top, bottom) in [("title", 8.0, 26.0), ("subtitle", 28.0, 43.0)] {
+                let rect = NSRect(x: row.minX + 52, y: row.maxY - bottom, width: row.width - 102, height: bottom - top)
+                guard let value = contrast(in: "26-selected-\(name)", rect, of: window) else {
+                    print("  --   no window picture, skipped the \(part) contrast (\(name))")
+                    continue
+                }
+                check("selected \(part) is readable (\(name), contrast \(String(format: "%.1f", value)))", value >= 4.5)
+            }
+        }
+        NSApp.appearance = nil
+    }
+
     private var typingInSearch: Bool { (mainWindow?.firstResponder as? NSTextView)?.delegate is NSSearchField }
 
     private func focusSearch() async {
@@ -250,7 +312,7 @@ private final class Runner {
             await shot("25-rotation-focused-\(suffix)", clean: true)
             model.resetFilters()
         }
-        NSApp.appearance = nil
+        await checkSelectedRowText()
         await checkSearchTyping()
     }
 
