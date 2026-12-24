@@ -541,15 +541,25 @@ private func findSearchField(in view: NSView) -> NSSearchField? {
     return nil
 }
 
+/// See `VaultModel.rowGeneration`. The selection still uses the entry's own id, through the row's tag.
+private struct SidebarRow: Identifiable {
+    struct ID: Hashable {
+        let generation: Int
+        let entry: ApiEntry.ID
+    }
+    let id: ID
+    let entry: ApiEntry
+}
+
 struct SidebarView: View {
     @EnvironmentObject var model: VaultModel
-    @FocusState private var listFocused: Bool
 
     var body: some View {
         let items = model.filtered
+        let rows = items.map { SidebarRow(id: .init(generation: model.rowGeneration, entry: $0.id), entry: $0) }
         ScrollViewReader { proxy in
-            List(items, selection: $model.selection) { entry in
-                EntryRow(entry: entry).tag(entry.id)
+            List(rows, selection: $model.selection) { row in
+                EntryRow(entry: row.entry).tag(row.entry.id)
             }
             .contextMenu(forSelectionType: String.self) { ids in
                 if let id = ids.first, let e = model.entry(id) {
@@ -565,9 +575,11 @@ struct SidebarView: View {
                 if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
             }
             .onDeleteCommand { if let e = model.selected { model.requestDelete(e) } }
-            .focused($listFocused)
-            .onAppear { restoreList(proxy) }
-            .id(model.listRevision)
+            .onChangeCompat(of: model.rowGeneration) { generation in
+                // Not under someone typing a search: on macOS 15 the search field would scroll away with the list.
+                guard let id = model.selection, !isEditingSearch else { return }
+                proxy.scrollTo(SidebarRow.ID(generation: generation, entry: id), anchor: .center)
+            }
         }
         .disabled(model.draft != nil || model.saving)
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -617,13 +629,8 @@ struct SidebarView: View {
         }
     }
 
-    /// A rebuilt list starts at the top and without focus: show the selected row and hand the focus back.
-    private func restoreList(_ proxy: ScrollViewProxy) {
-        let refocus = model.takeListFocus()
-        Task { @MainActor in
-            if let id = model.selection { proxy.scrollTo(id) }
-            if refocus { listFocused = true }
-        }
+    private var isEditingSearch: Bool {
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.delegate is NSSearchField
     }
 
     private func visibleFilters(for stats: VaultStats) -> [EntryFilter] {

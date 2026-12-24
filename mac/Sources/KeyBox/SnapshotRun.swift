@@ -41,6 +41,17 @@ private final class Runner {
         try? await Task.sleep(for: .seconds(seconds))
     }
 
+    /// For what the window does in its own time: a fixed pause is too short on a busy CI runner.
+    @discardableResult
+    func wait(upTo seconds: Double = 5, for condition: () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while !condition() {
+            if ContinuousClock.now >= end { return false }
+            await pause(0.05)
+        }
+        return true
+    }
+
     var mainWindow: NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.title == "密钥匣" } ?? NSApp.windows.first { $0.isVisible }
     }
@@ -94,9 +105,13 @@ private final class Runner {
         (mainWindow?.contentView?.superview).flatMap { root in descendants(of: root).compactMap { $0 as? NSTableView }.first }
     }
 
-    /// Rows that come back must not leave the list scrolled under the filters, or without the keyboard focus.
+    /// Rows that come back must not leave the list scrolled under the filters, or take the keyboard focus away.
     func checkListAfterFilters() async {
+        let start = ContinuousClock.now
+        await wait { (sidebarTable?.selectedRow ?? -1) >= 0 }
         guard let before = sidebarTable else { return check("sidebar list exists", false) }
+        print("  --   list shown after \(start.duration(to: .now))")
+        await pause(0.5)
         let top = before.visibleRect.minY
         before.window?.makeFirstResponder(before)
         for (name, narrow, widen) in [
@@ -107,13 +122,40 @@ private final class Runner {
             await pause(0.4)
             widen()
             await pause(0.4)
+            check("list is back at the top after a \(name)", await wait { sidebarTable?.visibleRect.minY == top })
+            check("selected row stays visible after a \(name)", await wait {
+                guard let table = sidebarTable, table.selectedRow >= 0 else { return false }
+                return table.visibleRect.contains(table.rect(ofRow: table.selectedRow))
+            })
             let table = sidebarTable
-            let row = table?.selectedRow ?? -1
-            check("list is back at the top after a \(name)", table?.visibleRect.minY == top)
-            check("selected row stays visible after a \(name)", row >= 0 && table.map { $0.visibleRect.contains($0.rect(ofRow: row)) } == true)
             check("keyboard focus stays in the list after a \(name)", table != nil && table?.window?.firstResponder === table)
         }
+        // Real edits in the search field: on macOS 15 it is a row of the list itself.
+        model.requestFocusSearch()
+        await wait { mainWindow?.firstResponder is NSTextView }
+        await pause(0.3)
+        var typing = true
+        for step in ["g", "i", "t", "h", nil, nil, nil, nil] as [String?] {
+            let editor = mainWindow?.firstResponder as? NSTextView
+            if editor == nil { typing = false }
+            if let step {
+                editor?.insertText(step, replacementRange: NSRange(location: NSNotFound, length: 0))
+            } else {
+                editor?.deleteBackward(nil)
+            }
+            await pause(0.15)
+        }
+        check("search field can be typed in and cleared again", typing && model.search.isEmpty && model.filtered.count == model.entries.count)
+
+        if let table = sidebarTable { table.window?.makeFirstResponder(table) }
+        model.entryFilter = .stale
+        await pause(0.4)
         model.resetFilters()
+        model.beginAdd()
+        await wait { mainWindow?.firstResponder is NSTextView }
+        await pause(0.3)
+        check("a new key can be typed right after a filter is reset", mainWindow?.firstResponder is NSTextView)
+        model.cancelEdit()
         await pause(0.4)
     }
 
@@ -159,10 +201,7 @@ private final class Runner {
             await shot("20-lock-\(suffix)")
             await model.unlock(password: password)
             check("demo vault opens in the \(suffix) appearance", model.entries.count == entries.count)
-            if name == .aqua {
-                await pause(0.5)
-                await checkListAfterFilters()
-            }
+            if name == .aqua { await checkListAfterFilters() }
             await shot("21-list-\(suffix)", clean: true)
             model.applyHygieneFilter(.stale)
             await shot("22-rotation-\(suffix)", clean: true)

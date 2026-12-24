@@ -21,7 +21,7 @@ kill "$GUARD" 2>/dev/null
 cat "$LOG"
 # AppKit says this warning will become an assert, which would crash the app.
 if grep -q "reentrant operation in its NSTableView" "$LOG"; then
-  echo "FAIL: the list was changed while it was updating (see VaultModel.listRevision)"
+  echo "FAIL: the list was changed while it was updating (see VaultModel.rowGeneration)"
   [ "$CODE" -ne 0 ] || CODE=1
 fi
 # Only upload the app's own synthetic test windows, never the desktop or crash dumps.

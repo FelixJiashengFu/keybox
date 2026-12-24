@@ -146,25 +146,17 @@ final class VaultModel: ObservableObject {
         return "离开编辑前，是否保存当前未保存的新建密钥？"
     }
 
-    /// Changes when rows come back into the list, for example after a filter is cleared, and makes `SidebarView`
-    /// build a new one. Inserting rows above existing ones into the old list re-enters AppKit's own row height
-    /// calculation: it logs a "reentrant operation" warning that is to become a crash, and on macOS 26 the list
-    /// ends up scrolled under the filter buttons. SwiftUI offers no way to set the estimated height.
-    private(set) var listRevision = 0
-    private var listHadFocus = false
+    /// Changes when rows come back into the list, for example after a filter is cleared, and gives every row of
+    /// `SidebarView` a new identity. If a row stayed while others came in above it, AppKit would hold it still and
+    /// re-enter its own row height calculation: it logs a "reentrant operation" warning that is to become an
+    /// assert, and on macOS 26 the list ends up scrolled under the filter buttons.
+    /// Only the rows change, not the list: it holds the keyboard focus and, on macOS 15, the search field.
+    private(set) var rowGeneration = 0
 
     private func rebuildFiltered() {
         let shown = Set(filtered.map(\.id))
         filtered = filterCache.update(entries: entries, query: search, filter: entryFilter)
-        guard filtered.contains(where: { !shown.contains($0.id) }) else { return }
-        listRevision &+= 1
-        if mainWindow?.firstResponder is NSTableView { listHadFocus = true }
-    }
-
-    /// Whether the list that was just replaced had the keyboard focus. Answers once.
-    func takeListFocus() -> Bool {
-        defer { listHadFocus = false }
-        return listHadFocus
+        if filtered.contains(where: { !shown.contains($0.id) }) { rowGeneration &+= 1 }
     }
 
     /// The app may stay open for days; ages and the 180-day filter move on at midnight.
@@ -532,13 +524,10 @@ final class VaultModel: ObservableObject {
         focusMainWindow()
     }
 
-    private var mainWindow: NSWindow? {
-        NSApp.windows.first { $0.title == "密钥匣" }
-            ?? NSApp.windows.first { $0.isVisible && !$0.title.contains("设置") }
-    }
-
     func focusMainWindow() {
-        mainWindow?.makeKeyAndOrderFront(nil)
+        let main = NSApp.windows.first { $0.title == "密钥匣" }
+            ?? NSApp.windows.first { $0.isVisible && !$0.title.contains("设置") }
+        main?.makeKeyAndOrderFront(nil)
         if #available(macOS 14, *) {
             NSApp.activate()
         } else {
