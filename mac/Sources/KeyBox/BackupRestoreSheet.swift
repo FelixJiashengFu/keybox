@@ -1,12 +1,16 @@
 import AppKit
 import KeyBoxCore
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct BackupRestoreSheet: View {
     enum Mode {
         case locked(replacingExisting: Bool)
         case unlocked
     }
+
+    /// Exported backups are .json. The automatic vault.json.bak has its own extension and must be selectable too.
+    static let fileTypes: [UTType] = [.json] + [UTType(filenameExtension: "bak")].compactMap { $0 }
 
     let url: URL
     let mode: Mode
@@ -91,7 +95,7 @@ struct BackupRestoreSheet: View {
                     .disabled(working)
 
                     Text(replaceVault
-                         ? "将用备份中的全部条目替换当前密钥库，并切换到备份文件的主密码。替换前会把当前 vault.json 备存为 vault.json.bak。"
+                         ? "将用备份中的全部条目替换当前密钥库，并切换到备份文件的主密码。替换前会把当前 vault.json 备存为 vault.json.bak，那份仍用现在的主密码打开。"
                          : "仅导入当前密钥库中尚未存在的条目；保留现有条目与当前主密码。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -128,10 +132,7 @@ struct BackupRestoreSheet: View {
             }
 
             if let errorMessage {
-                Text(errorMessage)
-                    .font(.callout)
-                    .foregroundStyle(.red)
-                    .fixedSize(horizontal: false, vertical: true)
+                ErrorNotice(message: errorMessage)
             }
 
             HStack {
@@ -140,6 +141,7 @@ struct BackupRestoreSheet: View {
                 }
                 Spacer()
                 Button("取消") { dismiss() }
+                    .modifier(VaultAction(prominent: false))
                     .keyboardShortcut(.cancelAction)
                     .disabled(working)
                 Button(confirmTitle, action: submit)
@@ -152,6 +154,8 @@ struct BackupRestoreSheet: View {
         .padding(22)
         .frame(width: 440)
         .onAppear { passwordFocused = true }
+        .interactiveDismissDisabled(working)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in revealed = false }
         .onDisappear { password = "" }
     }
 

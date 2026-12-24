@@ -64,6 +64,39 @@ struct VaultAction: ViewModifier {
     }
 }
 
+/// The tinted surface behind inline notices (errors, recovered drafts, rotation hints).
+struct NoticeSurface: ViewModifier {
+    let color: Color
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        content
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(shape.fill(color.opacity(0.10)))
+            .overlay(shape.strokeBorder(color.opacity(0.28)))
+    }
+}
+
+struct ErrorNotice: View {
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            Text(message)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.red)
+        .modifier(NoticeSurface(color: .red))
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct FlowLayout: Layout {
     var horizontalSpacing: CGFloat = 6
     var verticalSpacing: CGFloat = 6
@@ -288,8 +321,8 @@ struct ClipboardBannerView: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.6)))
+        .background(RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(nsColor: .controlBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color(nsColor: .separatorColor).opacity(0.6)))
     }
 }
 

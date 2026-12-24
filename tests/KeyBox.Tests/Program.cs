@@ -183,8 +183,10 @@ try
     Check("valid env names", Snippets.IsValidName("OPENAI_API_KEY") && Snippets.IsValidName("_X1"));
     Check("invalid env names", !Snippets.IsValidName("1ABC") && !Snippets.IsValidName("A-B") && !Snippets.IsValidName(""));
     Check("mask keeps 4+4", ApiEntry.Mask("sk-0123456789abcdefWXYZ") == "sk-0" + new string('•', 12) + "WXYZ");
+    Check("mask shows less of a shorter key", ApiEntry.Mask("abcdefghijklmnop") == "ab" + new string('•', 12) + "op");
     Check("short secrets fully masked", ApiEntry.Mask("short123") == new string('•', 10));
     var search = new ApiEntry { Name = "工作账号", Provider = "OpenAI", EnvVar = "OPENAI_API_KEY", Notes = "MolAstria 用" };
+    Check("search splits on the full-width space of a Chinese IME", search.Matches("openai\u3000molastria") && !search.Matches("openai\u3000deepseek"));
     Check("search matches all terms", search.Matches("openai molastria") && !search.Matches("openai deepseek"));
 
     Console.WriteLine("Pinning");
@@ -329,6 +331,18 @@ try
     Check("FormatRelativeAge days", ApiEntry.FormatRelativeAge(now.AddDays(-5), now) == "5 天前");
     Check("FormatRelativeAge months", ApiEntry.FormatRelativeAge(now.AddDays(-45), now) == "1 个月前");
     Check("FormatRelativeAge rotation hint", ApiEntry.FormatRelativeAge(now.AddDays(-200), now) == "200 天前 · 建议检查轮换");
+    var morning = new DateTime(2026, 12, 23, 8, 0, 0);
+    Check("ages count calendar days, not 24-hour periods",
+        ApiEntry.FormatRelativeAge(morning.AddHours(-9), morning) == "昨天"
+        && ApiEntry.FormatRelativeAge(morning.AddHours(-7), morning) == "今天"
+        && new ApiEntry { SecretRotatedAt = morning.Date.AddDays(-180).AddHours(23) }.IsStale(morning)
+        && !new ApiEntry { SecretRotatedAt = morning.Date.AddDays(-179) }.IsStale(morning.AddHours(15)));
+    var utcStamp = new DateTime(2026, 12, 23, 1, 0, 0, DateTimeKind.Utc);
+    Check("UTC timestamps from a Mac are shown in local time", ApiEntry.FormatTime(utcStamp) == utcStamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
+    Check("copies are numbered instead of stacking suffixes",
+        testableEntry.CreateDuplicateDraft(["DeepSeek 主账号", "deepseek 主账号 副本"]).Name == "DeepSeek 主账号 副本 2"
+        && new ApiEntry { Name = "Demo 副本 2" }.CreateDuplicateDraft(["Demo", "Demo 副本", "Demo 副本 2"]).Name == "Demo 副本 3"
+        && new ApiEntry { Name = "副本" }.CreateDuplicateDraft(["副本"]).Name == "副本 副本");
     var dup = testableEntry.CreateDuplicateDraft();
     Check("CreateDuplicateDraft keeps metadata and clears key",
         dup.Id != testableEntry.Id && !dup.Pinned && dup.Key.Length == 0 && dup.Name == "DeepSeek 主账号 副本"
@@ -336,7 +350,7 @@ try
     var stats = VaultStats.Compute([testableEntry, customEntry, recentEntry], now);
     Check("VaultStats counts entries, pinned, testable, missing env and stale",
         stats.Total == 3 && stats.Pinned == 1 && stats.Testable == 1 && stats.MissingEnvVar == 1 && stats.Stale == 1
-        && stats.SummaryText.Contains("超 180 天未更新 1"));
+        && stats.SummaryText.Contains("超 180 天未轮换 1"));
 
     // Hygiene filters, secretRotatedAt fallback, and selective timestamp updates on edit
     Check("EntryFilter.Stale matches stale entries only",

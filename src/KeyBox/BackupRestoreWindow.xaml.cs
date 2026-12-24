@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -16,8 +17,7 @@ public partial class BackupRestoreWindow : Window
     readonly string? targetVaultPath;
     readonly Vault? liveVault;
     readonly bool unlockedMode;
-    bool passwordRevealed;
-    bool syncingPassword;
+    readonly RevealableSecretField passwordField;
     bool busy;
     int failedAttempts;
 
@@ -27,6 +27,7 @@ public partial class BackupRestoreWindow : Window
     BackupRestoreWindow(string backupFilePath, string? targetVaultPath, Vault? liveVault, bool replacingExisting)
     {
         InitializeComponent();
+        passwordField = new(PasswordBox, PasswordPlainBox, RevealButton, RevealGlyph);
         this.backupFilePath = backupFilePath;
         this.targetVaultPath = targetVaultPath;
         this.liveVault = liveVault;
@@ -53,8 +54,9 @@ public partial class BackupRestoreWindow : Window
             ConfirmButton.Content = "恢复并解锁";
         }
 
-        Closed += (_, _) => ClearPasswordInputs();
-        Loaded += (_, _) => Dispatcher.BeginInvoke(() => FocusPasswordInput(selectAll: false), DispatcherPriority.Input);
+        Closed += (_, _) => passwordField.Clear();
+        Deactivated += (_, _) => { if (passwordField.IsRevealed) passwordField.SetRevealed(false); };
+        Loaded += (_, _) => Dispatcher.BeginInvoke(passwordField.Focus, DispatcherPriority.Input);
     }
 
     public static BackupRestoreWindow ForLockedRestore(string backupFilePath, string targetVaultPath, bool replacingExisting) =>
@@ -63,67 +65,11 @@ public partial class BackupRestoreWindow : Window
     public static BackupRestoreWindow ForUnlockedImport(string backupFilePath, Vault liveVault) =>
         new(backupFilePath, targetVaultPath: null, liveVault, replacingExisting: false);
 
-    string CurrentPassword => passwordRevealed ? PasswordPlainBox.Text : PasswordBox.Password;
-
-    void ClearPasswordInputs()
+    // Installing the backup can't be interrupted halfway. Closing the owner (a lock) still closes this window.
+    protected override void OnClosing(CancelEventArgs e)
     {
-        syncingPassword = true;
-        try
-        {
-            PasswordBox.Clear();
-            PasswordPlainBox.Clear();
-        }
-        finally { syncingPassword = false; }
-    }
-
-    void FocusPasswordInput(bool selectAll)
-    {
-        if (!IsVisible) return;
-        if (passwordRevealed)
-        {
-            if (selectAll) PasswordPlainBox.SelectAll();
-            PasswordPlainBox.Focus();
-        }
-        else
-        {
-            if (selectAll) PasswordBox.SelectAll();
-            PasswordBox.Focus();
-        }
-    }
-
-    void ToggleRevealClick(object sender, RoutedEventArgs e)
-    {
-        syncingPassword = true;
-        try
-        {
-            if (!passwordRevealed)
-            {
-                PasswordPlainBox.Text = PasswordBox.Password;
-                PasswordBox.Visibility = Visibility.Collapsed;
-                PasswordPlainBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                PasswordBox.Password = PasswordPlainBox.Text;
-                PasswordPlainBox.Clear();
-                PasswordPlainBox.Visibility = Visibility.Collapsed;
-                PasswordBox.Visibility = Visibility.Visible;
-            }
-            passwordRevealed = !passwordRevealed;
-        }
-        finally { syncingPassword = false; }
-        RevealGlyph.Text = passwordRevealed ? "\uED1A" : "\uE890";
-        RevealButton.ToolTip = passwordRevealed ? "隐藏" : "显示";
-        FocusPasswordInput(selectAll: false);
-        if (passwordRevealed) PasswordPlainBox.CaretIndex = PasswordPlainBox.Text.Length;
-    }
-
-    void PasswordPlainChanged(object sender, TextChangedEventArgs e)
-    {
-        if (syncingPassword) return;
-        syncingPassword = true;
-        try { PasswordBox.Password = PasswordPlainBox.Text; }
-        finally { syncingPassword = false; }
+        if (busy && DialogResult is null) e.Cancel = true;
+        base.OnClosing(e);
     }
 
     void ModeRadioChanged(object sender, RoutedEventArgs e)
@@ -136,7 +82,7 @@ public partial class BackupRestoreWindow : Window
     {
         if (ReplaceRadio.IsChecked == true)
         {
-            ModeNoteText.Text = "将用备份中的全部条目替换当前密钥库，并切换到备份文件的主密码。替换前会把当前 vault.json 备存为 vault.json.bak。";
+            ModeNoteText.Text = "将用备份中的全部条目替换当前密钥库，并切换到备份文件的主密码。替换前会把当前 vault.json 备存为 vault.json.bak，那份仍用现在的主密码打开。";
             ConfirmButton.Content = "替换密钥库";
         }
         else
@@ -177,11 +123,11 @@ public partial class BackupRestoreWindow : Window
     async void ConfirmClick(object sender, RoutedEventArgs e)
     {
         if (busy) return;
-        var password = CurrentPassword;
+        var password = passwordField.Value;
         if (password.Length == 0)
         {
             ShowError("请输入该备份文件的主密码。");
-            FocusPasswordInput(selectAll: false);
+            passwordField.Focus();
             return;
         }
 
@@ -239,7 +185,12 @@ public partial class BackupRestoreWindow : Window
                 return;
             }
 
-            await liveVault.SaveAsync(merged.Merged, rotateBackup: true);
+            try { await liveVault.SaveAsync(merged.Merged, rotateBackup: true); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                if (IsVisible) ShowError("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。");
+                return;
+            }
             if (!IsVisible || !liveVault.IsOpen) return;
             var summary = merged.SkippedCount > 0
                 ? $"已从备份合并 {merged.AddedCount} 个条目（跳过 {merged.SkippedCount} 个已存在条目）。"
@@ -253,7 +204,7 @@ public partial class BackupRestoreWindow : Window
             await Task.Delay(Math.Min(failedAttempts, 6) * 300);
             if (!IsVisible) return;
             ShowError("备份主密码不对，再试一次。");
-            FocusPasswordInput(selectAll: true);
+            passwordField.SelectAllAndFocus();
         }
         catch (InvalidOperationException)
         {

@@ -52,8 +52,8 @@ public static partial class SecureClipboard
     public static Task ClearIfOursAsync(CancellationToken cancellationToken = default) =>
         controller.ClearIfOursAsync(cancellationToken);
 
-    /// <summary>Fast single-attempt synchronous clear for window shutdown when the WPF Dispatcher is stopping.</summary>
-    public static void ClearIfOursImmediate() => controller.ClearIfOursImmediate();
+    /// <summary>Synchronous clear with brief retries for window shutdown, when the WPF Dispatcher is stopping.</summary>
+    public static void ClearIfOursOnExit() => controller.ClearIfOursOnExit();
 
     sealed class Win32ClipboardBackend : ISecureClipboardBackend
     {

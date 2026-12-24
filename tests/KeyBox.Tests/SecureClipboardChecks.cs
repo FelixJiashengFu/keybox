@@ -171,30 +171,41 @@ static class SecureClipboardChecks
                 secondAutoClear.IsCompletedSuccessfully && backend.Text == "https://api.deepseek.com" && backend.EmptyCalls == 0 && !controller.StillOwnsClipboard());
         }
 
-        // 6. Fast single-attempt synchronous clear for OnClosed (no retries, no delays).
+        // 6. Synchronous clear for OnClosed: brief blocking retries, because nothing can retry after exit.
         {
             var backend = new FakeClipboardBackend { PermanentlyLocked = true };
             int delayCount = 0;
+            var exitDelays = new List<TimeSpan>();
             var controller = new SecureClipboardController(
                 backend,
                 delayAsync: (_, ct) =>
                 {
                     delayCount++;
                     return Task.Delay(Timeout.InfiniteTimeSpan, ct);
-                });
+                },
+                exitDelay: exitDelays.Add);
 
             await controller.CopyAsync("sk-shutdown", clearAfterSeconds: 30);
             var pending = controller.PendingAutoClearTask!;
-            bool immediateLocked = controller.ClearIfOursImmediate();
+            bool lockedResult = controller.ClearIfOursOnExit();
             await pending;
-            check("ClearIfOursImmediate cancels pending auto-clear and makes a single non-blocking attempt",
-                !immediateLocked && backend.OpenAttempts == 1 && delayCount == 1 && pending.IsCompletedSuccessfully);
+            check("ClearIfOursOnExit cancels the pending auto-clear and stops after a bounded number of retries",
+                !lockedResult && backend.OpenAttempts == SecureClipboardController.InitialClearAttempts
+                && exitDelays.Count == SecureClipboardController.InitialClearAttempts - 1
+                && exitDelays.Aggregate(TimeSpan.Zero, (sum, d) => sum + d) < TimeSpan.FromMilliseconds(250)
+                && delayCount == 1 && pending.IsCompletedSuccessfully);
 
             backend.PermanentlyLocked = false;
+            exitDelays.Clear();
+            await controller.CopyAsync("sk-shutdown-busy", clearAfterSeconds: 0);
+            backend.FailNextOpen = 2;
+            check("ClearIfOursOnExit still clears when another program releases the clipboard a moment later",
+                controller.ClearIfOursOnExit() && exitDelays.Count == 2 && backend.EmptyCalls == 1 && !controller.StillOwnsClipboard());
+
+            exitDelays.Clear();
             await controller.CopyAsync("sk-shutdown-ok", clearAfterSeconds: 0);
-            bool immediateOk = controller.ClearIfOursImmediate();
-            check("ClearIfOursImmediate clears clipboard in one attempt when unlocked",
-                immediateOk && backend.EmptyCalls == 1 && !controller.StillOwnsClipboard());
+            check("ClearIfOursOnExit clears a free clipboard without waiting",
+                controller.ClearIfOursOnExit() && exitDelays.Count == 0 && backend.EmptyCalls == 2);
         }
 
         // 7. Real Task.Delay frame-delay check under 12-attempt copy and 6-attempt clear contention.
@@ -214,8 +225,10 @@ static class SecureClipboardChecks
             bool cleared = await controller.ClearIfOursAsync();
             return (cleared, maxFrameMs: pump.MaxFrameDurationMs);
         });
-        check($"async Task.Delay keeps UI frame delay under 5 ms during 12-attempt copy & 6-attempt clear ({framePerf.maxFrameMs:F2} ms)",
-            framePerf.cleared && framePerf.maxFrameMs < 5.0);
+        // One blocking retry would hold the thread for a whole 35-40 ms delay. Anything well below that is
+        // scheduler noise on a busy CI machine, not a blocked UI thread.
+        check($"async clipboard retries never block the UI thread for a retry delay ({framePerf.maxFrameMs:F2} ms)",
+            framePerf.cleared && framePerf.maxFrameMs < 25.0);
     }
 
     static Task<T> RunOnSingleThreadPumpAsync<T>(Func<SingleThreadPump, Task<T>> work)

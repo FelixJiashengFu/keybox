@@ -66,7 +66,7 @@ public partial class ImportWindow : Window
         foreach (var row in rows)
             row.PropertyChanged += RowPropertyChanged;
         Rows.ItemsSource = rows;
-        RowsScroll.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Rows.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         EmptyStatePanel.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         UpdateSelectionState();
     }

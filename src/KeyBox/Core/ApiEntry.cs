@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace KeyBox.Core;
 
@@ -63,10 +65,10 @@ public sealed record VaultStats(int Total, int Pinned, int Testable, int Missing
 
     public string SummaryText => Total == 0
         ? "暂无条目"
-        : $"共 {Total} 个 · 置顶 {Pinned} · 可测 {Testable} · 未填变量名 {MissingEnvVar} · 超 {StaleDaysThreshold} 天未更新 {Stale}";
+        : $"共 {Total} 个 · 置顶 {Pinned} · 可测 {Testable} · 未填变量名 {MissingEnvVar} · 超 {StaleDaysThreshold} 天未轮换 {Stale}";
 }
 
-public sealed class ApiEntry : INotifyPropertyChanged, IJsonOnDeserialized
+public sealed partial class ApiEntry : INotifyPropertyChanged, IJsonOnDeserialized
 {
     string name = "", provider = "", key = "", baseUrl = "", envVar = "", consoleUrl = "", notes = "";
     DateTime updated = DateTime.Now;
@@ -109,25 +111,34 @@ public sealed class ApiEntry : INotifyPropertyChanged, IJsonOnDeserialized
     [JsonIgnore] public string StaleTooltip => $"密钥已 {SecretAgeDays(DateTime.Now)} 天未轮换，建议检查轮换";
     [JsonIgnore] public bool IsMissingEnvVar => string.IsNullOrWhiteSpace(EnvVar);
 
-    public int SecretAgeDays(DateTime now) => Math.Max(0, (int)(now - EffectiveSecretRotatedAt).TotalDays);
-    public bool IsStale(DateTime now) => (now - EffectiveSecretRotatedAt).TotalDays >= VaultStats.StaleDaysThreshold;
+    public int SecretAgeDays(DateTime now) => CalendarDays(EffectiveSecretRotatedAt, now);
+    public bool IsStale(DateTime now) => SecretAgeDays(now) >= VaultStats.StaleDaysThreshold;
+
+    /// <summary>A vault written on a Mac set to UTC stores "Z" times, which .NET reads as UTC instead of local.</summary>
+    public static DateTime LocalTime(DateTime time) => time.Kind == DateTimeKind.Utc ? time.ToLocalTime() : time;
+
+    /// <summary>Counts days the way people do: last night is one day ago this morning, even if only hours passed.</summary>
+    static int CalendarDays(DateTime from, DateTime now) => Math.Max(0, (LocalTime(now).Date - LocalTime(from).Date).Days);
 
     [JsonIgnore] public string DisplayName => Name.Trim().Length > 0 ? Name.Trim() : Provider.Trim().Length > 0 ? Provider.Trim() : "未命名";
     [JsonIgnore] public string Initial => DisplayName.Substring(0, char.IsSurrogate(DisplayName[0]) ? 2 : 1).ToUpperInvariant();
     [JsonIgnore] public string Subtitle => string.Join(" · ", new[] { Provider.Trim(), EnvVar.Trim() }.Where(s => s.Length > 0));
     [JsonIgnore] public string Color => Providers.ColorFor(Provider, DisplayName);
     [JsonIgnore] public string MaskedKey => Mask(Key);
-    [JsonIgnore] public string LastCopiedText => LastCopied is { } t ? t.ToString("yyyy-MM-dd HH:mm") : "从未";
+    [JsonIgnore] public string LastCopiedText => LastCopied is { } t ? FormatTime(t) : "从未";
     [JsonIgnore] public string PinLabel => Pinned ? "取消置顶" : "置顶";
     [JsonIgnore] public string PinGlyph => Pinned ? "\uE77A" : "\uE718";
     [JsonIgnore] public string PinTip => Pinned ? "取消置顶，回到普通排序" : "置顶，排在列表最前面";
+
+    public static string FormatTime(DateTime time) => LocalTime(time).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
 
     public static string Mask(string secret)
     {
         secret = secret.Trim();
         if (secret.Length == 0) return "（空）";
         if (secret.Length <= 12) return new string('•', 10);
-        return secret[..4] + new string('•', 12) + secret[^4..];
+        int shown = secret.Length < 20 ? 2 : 4; // never give away half of a shorter key
+        return secret[..shown] + new string('•', 12) + secret[^shown..];
     }
 
     public ApiEntry Clone()
@@ -192,10 +203,23 @@ public sealed class ApiEntry : INotifyPropertyChanged, IJsonOnDeserialized
         && string.Equals(ConsoleUrl.Trim(), other.ConsoleUrl.Trim(), StringComparison.Ordinal)
         && string.Equals(Notes.TrimEnd(), other.Notes.TrimEnd(), StringComparison.Ordinal);
 
-    /// <summary>Creates a fresh unsaved draft carrying this entry's non-secret configuration (key cleared).</summary>
-    public ApiEntry CreateDuplicateDraft() => new()
+    [GeneratedRegex(@" 副本(?: [0-9]+)?$", RegexOptions.CultureInvariant)]
+    private static partial Regex CopySuffix();
+
+    /// <summary>"X" → "X 副本" → "X 副本 2", instead of stacking suffixes when a copy is copied.</summary>
+    static string NextCopyName(string name, IEnumerable<string> takenNames)
     {
-        Name = DisplayName + " 副本",
+        var stem = CopySuffix().Replace(name, "");
+        var taken = takenNames.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var candidate = stem + " 副本";
+        for (int n = 2; taken.Contains(candidate); n++) candidate = $"{stem} 副本 {n}";
+        return candidate;
+    }
+
+    /// <summary>Creates a fresh unsaved draft carrying this entry's non-secret configuration (key cleared).</summary>
+    public ApiEntry CreateDuplicateDraft(IEnumerable<string>? takenNames = null) => new()
+    {
+        Name = NextCopyName(DisplayName, takenNames ?? []),
         Provider = Provider,
         Key = "",
         BaseUrl = BaseUrl,
@@ -207,8 +231,9 @@ public sealed class ApiEntry : INotifyPropertyChanged, IJsonOnDeserialized
     /// <summary>Formats a concise Chinese relative age with a rotation reminder past 180 days.</summary>
     public static string FormatRelativeAge(DateTime updated, DateTime now)
     {
-        int days = Math.Max(0, (int)(now - updated).TotalDays);
+        int days = CalendarDays(updated, now);
         if (days == 0) return "今天";
+        if (days == 1) return "昨天";
         if (days < 30) return $"{days} 天前";
         if (days < VaultStats.StaleDaysThreshold) return $"{days / 30} 个月前";
         return $"{days} 天前 · 建议检查轮换";
@@ -229,7 +254,8 @@ public sealed class ApiEntry : INotifyPropertyChanged, IJsonOnDeserialized
     public bool Matches(string query)
     {
         if (string.IsNullOrWhiteSpace(query)) return true;
-        foreach (var term in query.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        // Any whitespace separates terms, including the full-width space a Chinese IME types.
+        foreach (var term in query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
         {
             bool hit = Name.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || Provider.Contains(term, StringComparison.OrdinalIgnoreCase)

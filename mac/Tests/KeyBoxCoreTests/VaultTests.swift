@@ -570,6 +570,23 @@ final class VaultTests: XCTestCase {
         XCTAssertEqual(ApiEntry.relativeAge(from: now.addingTimeInterval(-45 * 86_400), now: now), "1 个月前")
         XCTAssertEqual(ApiEntry.relativeAge(from: now.addingTimeInterval(-200 * 86_400), now: now), "200 天前 · 建议检查轮换")
 
+        // Ages count calendar days, not 24-hour periods.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try XCTUnwrap(TimeZone(identifier: "America/Toronto"))
+        let morning = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 8)))
+        XCTAssertEqual(ApiEntry.relativeAge(from: morning.addingTimeInterval(-9 * 3600), now: morning, calendar: calendar), "昨天")
+        XCTAssertEqual(ApiEntry.relativeAge(from: morning.addingTimeInterval(-7 * 3600), now: morning, calendar: calendar), "今天")
+        var rotated = ApiEntry()
+        rotated.secretRotatedAt = calendar.date(from: DateComponents(year: 2026, month: 6, day: 26, hour: 23)) // 180 days, across a DST change
+        XCTAssertTrue(rotated.isStale(now: morning, calendar: calendar))
+        rotated.secretRotatedAt = calendar.date(from: DateComponents(year: 2026, month: 6, day: 27, hour: 0))
+        XCTAssertFalse(rotated.isStale(now: morning.addingTimeInterval(15 * 3600), calendar: calendar))
+
+        // Copies are numbered instead of stacking suffixes.
+        XCTAssertEqual(testableEntry.duplicateDraft(takenNames: ["DeepSeek 主账号", "deepseek 主账号 副本"]).name, "DeepSeek 主账号 副本 2")
+        XCTAssertEqual(ApiEntry(name: "Demo 副本 2").duplicateDraft(takenNames: ["Demo", "Demo 副本", "Demo 副本 2"]).name, "Demo 副本 3")
+        XCTAssertEqual(ApiEntry(name: "副本").duplicateDraft(takenNames: ["副本"]).name, "副本 副本")
+
         let dup = testableEntry.duplicateDraft()
         XCTAssertNotEqual(dup.id, testableEntry.id)
         XCTAssertFalse(dup.pinned)
@@ -580,7 +597,7 @@ final class VaultTests: XCTestCase {
 
         let stats = VaultStats.compute([testableEntry, staleEntry, recentEntry], now: now)
         XCTAssertEqual(stats, VaultStats(total: 3, pinned: 1, testable: 1, missingEnvVar: 1, stale: 1))
-        XCTAssertTrue(stats.summary.contains("超 180 天未更新 1"))
+        XCTAssertTrue(stats.summary.contains("超 180 天未轮换 1"))
 
         XCTAssertFalse(testableEntry.matches("", filter: .stale, now: now))
         XCTAssertTrue(staleEntry.matches("", filter: .stale, now: now))

@@ -26,6 +26,7 @@ final class ProvidersTests: XCTestCase {
 
     func testMaskAndSearch() {
         XCTAssertEqual(ApiEntry.mask("sk-0123456789abcdefWXYZ"), "sk-0" + String(repeating: "•", count: 12) + "WXYZ")
+        XCTAssertEqual(ApiEntry.mask("abcdefghijklmnop"), "ab" + String(repeating: "•", count: 12) + "op")
         XCTAssertEqual(ApiEntry.mask("short123"), String(repeating: "•", count: 10))
         let e = ApiEntry(name: "工作账号", provider: "OpenAI", envVar: "OPENAI_API_KEY", notes: "MolAstria 用")
         XCTAssertTrue(e.matches("openai molastria"))

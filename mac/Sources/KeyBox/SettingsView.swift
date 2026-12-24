@@ -167,6 +167,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .onExitCommand { if !working { NSApp.keyWindow?.performClose(nil) } }
         .frame(width: 560, height: 650)
     }
 
@@ -236,7 +237,7 @@ struct SettingsView: View {
         }
         let panel = NSOpenPanel()
         panel.title = "选择加密备份文件"
-        panel.allowedContentTypes = [.json]
+        panel.allowedContentTypes = BackupRestoreSheet.fileTypes
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }

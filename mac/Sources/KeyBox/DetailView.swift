@@ -33,10 +33,7 @@ struct DetailView: View {
                             .controlSize(.small)
                             .disabled(model.saving)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.orange.opacity(0.10)))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Color.orange.opacity(0.32)))
+                    .modifier(NoticeSurface(color: .orange))
                 }
 
                 Card("API KEY") {
@@ -155,7 +152,7 @@ struct DetailView: View {
         HStack(spacing: 14) {
             Avatar(entry: entry, size: 50)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.displayName).font(.system(size: 24, weight: .semibold)).lineLimit(1)
+                Text(entry.displayName).font(.system(size: 24, weight: .semibold)).lineLimit(1).help(entry.displayName)
                 if !entry.provider.isEmpty && entry.provider != entry.displayName {
                     Text(entry.provider).foregroundStyle(.secondary)
                 }
@@ -173,13 +170,15 @@ struct DetailView: View {
                     .modifier(VaultAction(prominent: false))
                     .disabled(model.saving)
                     .help("编辑（⌘E）")
-                Button { model.beginDuplicate(entry) } label: { Label("以此新建", systemImage: "plus.square.on.square") }
+                // Icons only: four labelled buttons squeeze the name out at the minimum window width.
+                Button { model.beginDuplicate(entry) } label: { Label("以此新建", systemImage: "plus.square.on.square").labelStyle(.iconOnly) }
                     .modifier(VaultAction(prominent: false))
                     .disabled(model.saving)
                     .help("以此新建（保留配置，⌘D）")
-                Button { model.requestDelete(entry) } label: { Label("删除", systemImage: "trash") }
+                Button { model.requestDelete(entry) } label: { Label("删除", systemImage: "trash").labelStyle(.iconOnly) }
                     .modifier(VaultAction(prominent: false))
                     .disabled(model.saving)
+                    .help("删除（列表中按 ⌫）")
             }
             .layoutPriority(1)
         }
@@ -266,29 +265,13 @@ struct EditView: View {
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
                         .help("关闭提示")
+                        .accessibilityLabel("关闭恢复提示")
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.accentColor.opacity(0.1)))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.accentColor.opacity(0.25)))
+                    .modifier(NoticeSurface(color: .accentColor))
                     .padding(.top, 12)
                 }
                 if let error = model.editError {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.circle.fill")
-                            .foregroundStyle(.red)
-                            .padding(.top, 1)
-                        Text(error)
-                            .font(.callout)
-                            .foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.red.opacity(0.08)))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.red.opacity(0.25)))
-                    .padding(.top, 10)
+                    ErrorNotice(message: error).padding(.top, 10)
                 }
 
                 Field("API Key（必填）") {

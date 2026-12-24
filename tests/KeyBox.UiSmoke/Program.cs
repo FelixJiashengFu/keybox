@@ -130,6 +130,16 @@ static partial class Program
             }
             Invoke(w, "FilterPinnedButton");
             Check("pinned filter pill shows only pinned entries", WaitText(w, "CountText", t => t == $"1 / {total}"));
+            // Unpinning under the pinned filter must drop the row, the count and the selection in one step.
+            Invoke(w, "PinButton");
+            Check("unpinning under the pinned filter empties the list", WaitText(w, "CountText", t => t == $"0 / {total}")
+                && WaitText(w, "EmptyText", t => t.Contains("置顶")));
+            Shot(w, "05d-filter-empty");
+            Invoke(w, "EmptyResetFilterButton");
+            Check("reset filter restores the full list", WaitText(w, "CountText", t => t == $"{total} 个"));
+            Check("unpinned entry can be pinned again", SelectListItem(w, "DeepSeek 主账号"));
+            Invoke(w, "PinButton");
+            Check("entry is back on top", WaitFor(() => ListOrder(w).FirstOrDefault() == "DeepSeek 主账号" ? w : null, 3000) is not null);
             Invoke(w, "FilterTestableButton");
             Check("testable filter pill keeps testable entries", WaitText(w, "CountText", t => t == $"{total} 个"));
             Invoke(w, "FilterAllButton");
@@ -160,6 +170,26 @@ static partial class Program
             Check("Ctrl+Shift+I is ignored while editing", WaitFor(() => OtherWindow(app, w), 400) is null);
             Invoke(w, "CancelButton");
 
+            SendChord(w, 0x44 /* D */);
+            Check("Ctrl+D opens a numbered copy without its key", WaitValue(w, "NameInput", v => v == "DeepSeek 主账号 副本")
+                && Must(w, "KeyInput").Current.IsPassword);
+            Invoke(w, "CancelButton");
+            Check("cancelling an untouched copy asks nothing", WaitFor(() => OtherWindow(app, w), 600) is null
+                && Find(w, "KeyInput", 300) is null);
+            SendKey(w, 0x2E /* VK_DELETE */);
+            var deleteViaKey = WaitFor(() => OtherWindow(app, w), 3000);
+            Check("focus returns to the list, where Delete asks before deleting", deleteViaKey is not null);
+            if (deleteViaKey is not null) Invoke(deleteViaKey, "2"); // IDCANCEL
+
+            var transform = (TransformPattern)w.GetCurrentPattern(TransformPattern.Pattern);
+            var fullSize = w.Current.BoundingRectangle;
+            transform.Resize(1, 1); // clamps to MinWidth x MinHeight
+            Thread.Sleep(300);
+            Check("name stays readable next to the buttons at the minimum size", Must(w, "DetailNameText").Current.BoundingRectangle.Width >= 60
+                && Must(w, "DeleteButton").Current.BoundingRectangle.Right <= w.Current.BoundingRectangle.Right);
+            Shot(w, "05e-minimum-size");
+            transform.Resize(fullSize.Width, fullSize.Height);
+
             SendChord(w, 0x49 /* I */, shift: true);
             var importDlg = WaitFor(() => OtherWindow(app, w), 5000);
             Check("Ctrl+Shift+I opens environment import", importDlg is not null);
@@ -188,7 +218,8 @@ static partial class Program
                     WaitText(settings, "StatsText", t => t.Contains("密钥库概览"), 3000)
                     && Find(settings, "ExportBackupButton", 500) is not null);
                 Shot(settings, "06-settings");
-                ((WindowPattern)settings.GetCurrentPattern(WindowPattern.Pattern)).Close();
+                SendKey(settings, 0x1B /* VK_ESCAPE */);
+                Check("Escape closes settings", WaitFor(() => OtherWindow(app, w) is null ? w : null, 3000) is not null);
             }
 
             Set(w, "SearchBox", "deep");
@@ -372,8 +403,14 @@ static partial class Program
             ?? throw new InvalidOperationException("expected masked batch preview");
         Check("preview reports unique, repeated and skipped lines",
             WaitText(preview, "Summary", s => s.Contains("5 个") && s.Contains("重复 1") && s.Contains("跳过 1")));
-        var rows = preview.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox))
-            .Cast<AutomationElement>().ToArray();
+        // The list is virtualized, so rows below the fold are created a moment after the window opens.
+        AutomationElement[] rows = [];
+        WaitFor(() =>
+        {
+            rows = preview.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.CheckBox))
+                .Cast<AutomationElement>().ToArray();
+            return rows.Length >= 5 ? preview : null;
+        }, 3000);
         Check("only unambiguous new entries preselected", rows.Length == 5 && rows.Count(r => !r.Current.IsEnabled) == 1
             && rows.Count(r => ((TogglePattern)r.GetCurrentPattern(TogglePattern.Pattern)).Current.ToggleState == ToggleState.On) == 2);
         Check("preview never exposes full keys", !preview.FindAll(TreeScope.Descendants, Condition.TrueCondition)
@@ -519,6 +556,16 @@ static partial class Program
         keybd_event(key, 0, 2 /* KEYEVENTF_KEYUP */, 0);
         if (shift) keybd_event(0x10 /* VK_SHIFT */, 0, 2, 0);
         keybd_event(0x11 /* VK_CONTROL */, 0, 2, 0);
+        Thread.Sleep(250);
+    }
+
+    static void SendKey(AutomationElement window, byte key)
+    {
+        SetForegroundWindow(new IntPtr(window.Current.NativeWindowHandle));
+        Thread.Sleep(100);
+        uint extended = key is 0x2E or (>= 0x21 and <= 0x28) ? 1u : 0u; // KEYEVENTF_EXTENDEDKEY for Delete and navigation keys
+        keybd_event(key, 0, extended, 0);
+        keybd_event(key, 0, extended | 2 /* KEYEVENTF_KEYUP */, 0);
         Thread.Sleep(250);
     }
 

@@ -45,6 +45,7 @@ public sealed class SecureClipboardController
 
     readonly ISecureClipboardBackend backend;
     readonly Func<TimeSpan, CancellationToken, Task> delayAsync;
+    readonly Action<TimeSpan> exitDelay;
     readonly TimeSpan retryDelay;
     readonly TimeSpan clearRetryDelay;
     readonly IReadOnlyList<TimeSpan> clearBackoffDelays;
@@ -58,10 +59,12 @@ public sealed class SecureClipboardController
         Func<TimeSpan, CancellationToken, Task>? delayAsync = null,
         TimeSpan? retryDelay = null,
         TimeSpan? clearRetryDelay = null,
-        IReadOnlyList<TimeSpan>? clearBackoffDelays = null)
+        IReadOnlyList<TimeSpan>? clearBackoffDelays = null,
+        Action<TimeSpan>? exitDelay = null)
     {
         this.backend = backend;
         this.delayAsync = delayAsync ?? ((delay, ct) => Task.Delay(delay, ct));
+        this.exitDelay = exitDelay ?? Thread.Sleep;
         this.retryDelay = retryDelay ?? DefaultRetryDelay;
         this.clearRetryDelay = clearRetryDelay ?? DefaultClearRetryDelay;
         this.clearBackoffDelays = clearBackoffDelays ?? DefaultClearBackoffDelays;
@@ -129,11 +132,20 @@ public sealed class SecureClipboardController
         return await ClearIfOursCoreAsync(generation, ct);
     }
 
-    /// <summary>Fast, single-attempt synchronous clear for window shutdown when the Dispatcher is stopping.</summary>
-    public bool ClearIfOursImmediate()
+    /// <summary>
+    /// Synchronous clear for window shutdown, when no Dispatcher is left to run a later retry. Another
+    /// program may hold the clipboard for a moment, and giving up here would leave the secret behind for
+    /// good, so retry for a fraction of a second. Nothing is on screen any more to freeze.
+    /// </summary>
+    public bool ClearIfOursOnExit()
     {
         BeginOperation();
-        return TryClearIfStillOurs();
+        for (int attempt = 1; ; attempt++)
+        {
+            if (TryClearIfStillOurs()) return true;
+            if (attempt == InitialClearAttempts) return false;
+            exitDelay(clearRetryDelay);
+        }
     }
 
     (long Generation, CancellationToken Token) BeginOperation()

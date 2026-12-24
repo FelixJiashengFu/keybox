@@ -296,15 +296,7 @@ struct LockView: View {
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .center)
                     }
-                    .padding(12)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.red.opacity(0.08))
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .strokeBorder(Color.red.opacity(0.22))
-                    )
+                    .modifier(NoticeSurface(color: .red))
                     .padding(.top, 8)
                 }
 
@@ -328,6 +320,7 @@ struct LockView: View {
                     } label: {
                         Label("用 \(model.biometryName) 解锁", systemImage: "touchid").frame(maxWidth: .infinity)
                     }
+                    .modifier(VaultAction(prominent: false))
                     .controlSize(.large)
                     .disabled(model.busy)
                 }
@@ -386,7 +379,7 @@ struct LockView: View {
         guard !model.busy else { return }
         let panel = NSOpenPanel()
         panel.title = "选择加密备份文件"
-        panel.allowedContentTypes = [.json]
+        panel.allowedContentTypes = BackupRestoreSheet.fileTypes
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         guard panel.runModal() == .OK, let url = panel.url else { return }
@@ -564,6 +557,7 @@ struct SidebarView: View {
         } primaryAction: { ids in
             if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
         }
+        .onDeleteCommand { if let e = model.selected { model.requestDelete(e) } }
         .disabled(model.draft != nil || model.saving)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !model.entries.isEmpty {
@@ -574,6 +568,7 @@ struct SidebarView: View {
                         Button(filterLabel(for: f, stats: stats)) { model.entryFilter = f }
                             .modifier(VaultAction(prominent: model.entryFilter == f))
                             .controlSize(.small)
+                            .accessibilityAddTraits(model.entryFilter == f ? .isSelected : [])
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

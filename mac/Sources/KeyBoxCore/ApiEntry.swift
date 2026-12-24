@@ -69,12 +69,18 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
     /// Effective timestamp of the last secret rotation, falling back to `updated` (which itself falls back to `created`).
     public var effectiveSecretRotatedAt: Date { secretRotatedAt ?? updated }
 
-    public func secretAgeDays(now: Date = Date()) -> Int {
-        max(0, Int(now.timeIntervalSince(effectiveSecretRotatedAt) / 86_400))
+    public func secretAgeDays(now: Date = Date(), calendar: Calendar = .current) -> Int {
+        Self.calendarDays(from: effectiveSecretRotatedAt, to: now, calendar: calendar)
     }
 
-    public func isStale(now: Date = Date()) -> Bool {
-        now.timeIntervalSince(effectiveSecretRotatedAt) >= TimeInterval(VaultStats.staleDaysThreshold * 86_400)
+    public func isStale(now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        secretAgeDays(now: now, calendar: calendar) >= VaultStats.staleDaysThreshold
+    }
+
+    /// Counts days the way people do: last night is one day ago this morning, even if only hours passed.
+    static func calendarDays(from: Date, to now: Date, calendar: Calendar) -> Int {
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: from), to: calendar.startOfDay(for: now)).day
+        return max(0, days ?? 0)
     }
 
     public var isMissingEnvVar: Bool { envVar.trimmed.isEmpty }
@@ -122,7 +128,8 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
         let s = secret.trimmed
         if s.isEmpty { return "（空）" }
         if s.count <= 12 { return String(repeating: "•", count: 10) }
-        return String(s.prefix(4)) + String(repeating: "•", count: 12) + String(s.suffix(4))
+        let shown = s.count < 20 ? 2 : 4 // never give away half of a shorter key
+        return String(s.prefix(shown)) + String(repeating: "•", count: 12) + String(s.suffix(shown))
     }
 
     /// Copies the user-editable fields, trimmed the same way the Windows version does.
@@ -137,7 +144,8 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
     }
 
     public static func searchTerms(for query: String) -> [Substring] {
-        query.split(separator: " ")
+        // Any whitespace separates terms, including the full-width space a Chinese IME types.
+        query.split(whereSeparator: \.isWhitespace)
     }
 
     public func matches<S: StringProtocol>(terms: [S]) -> Bool {
@@ -163,10 +171,23 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
                 == other.notes.replacing(#/\s+$/#, with: "")
     }
 
+    /// "X" → "X 副本" → "X 副本 2", instead of stacking suffixes when a copy is copied.
+    static func nextCopyName(_ name: String, takenNames: [String]) -> String {
+        let stem = name.replacing(#/ 副本(?: [0-9]+)?$/#, with: "")
+        let taken = Set(takenNames.map { $0.lowercased() })
+        var candidate = stem + " 副本"
+        var n = 2
+        while taken.contains(candidate.lowercased()) {
+            candidate = "\(stem) 副本 \(n)"
+            n += 1
+        }
+        return candidate
+    }
+
     /// Creates a fresh unsaved draft carrying this entry's non-secret configuration (key cleared).
-    public func duplicateDraft() -> ApiEntry {
+    public func duplicateDraft(takenNames: [String] = []) -> ApiEntry {
         ApiEntry(
-            name: displayName + " 副本",
+            name: Self.nextCopyName(displayName, takenNames: takenNames),
             provider: provider,
             key: "",
             baseUrl: baseUrl,
@@ -177,9 +198,10 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
     }
 
     /// Formats a concise Chinese relative age with a rotation reminder past 180 days.
-    public static func relativeAge(from updated: Date, now: Date = Date()) -> String {
-        let days = max(0, Int(now.timeIntervalSince(updated) / 86_400))
+    public static func relativeAge(from updated: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let days = calendarDays(from: updated, to: now, calendar: calendar)
         if days == 0 { return "今天" }
+        if days == 1 { return "昨天" }
         if days < 30 { return "\(days) 天前" }
         if days < VaultStats.staleDaysThreshold { return "\(days / 30) 个月前" }
         return "\(days) 天前 · 建议检查轮换"
@@ -264,7 +286,7 @@ public struct VaultStats: Equatable, Sendable {
     public let missingEnvVar: Int
     public let stale: Int
 
-    public static func compute(_ entries: [ApiEntry], now: Date = Date()) -> VaultStats {
+    public static func compute(_ entries: [ApiEntry], now: Date = Date(), calendar: Calendar = .current) -> VaultStats {
         var pinned = 0
         var testable = 0
         var missingEnv = 0
@@ -273,14 +295,14 @@ public struct VaultStats: Equatable, Sendable {
             if entry.pinned { pinned += 1 }
             if KeyTester.canTest(entry) { testable += 1 }
             if entry.isMissingEnvVar { missingEnv += 1 }
-            if entry.isStale(now: now) { stale += 1 }
+            if entry.isStale(now: now, calendar: calendar) { stale += 1 }
         }
         return VaultStats(total: entries.count, pinned: pinned, testable: testable, missingEnvVar: missingEnv, stale: stale)
     }
 
     public var summary: String {
         guard total > 0 else { return "暂无条目" }
-        return "共 \(total) 个 · 置顶 \(pinned) · 可测 \(testable) · 未填变量名 \(missingEnvVar) · 超 \(Self.staleDaysThreshold) 天未更新 \(stale)"
+        return "共 \(total) 个 · 置顶 \(pinned) · 可测 \(testable) · 未填变量名 \(missingEnvVar) · 超 \(Self.staleDaysThreshold) 天未轮换 \(stale)"
     }
 }
 
@@ -305,7 +327,7 @@ public struct VaultStatsCache {
         cachedDay = day
         hasComputed = true
         computeCount += 1
-        stats = VaultStats.compute(entries, now: now)
+        stats = VaultStats.compute(entries, now: now, calendar: calendar)
         return stats
     }
 }
@@ -320,7 +342,7 @@ public struct EntryFilterCache {
     private var cachedEntries: [ApiEntry] = []
     private var cachedQuery = ""
     private var cachedFilter: EntryFilter = .all
-    private var cachedStaleDay: Int?
+    private var cachedStaleDay: Date?
     private var hasComputed = false
 
     public init() {}
@@ -345,7 +367,7 @@ public struct EntryFilterCache {
 
     @discardableResult
     public mutating func update(entries: [ApiEntry], query: String, filter: EntryFilter = .all, now: Date = Date()) -> [ApiEntry] {
-        let staleDay: Int? = filter == .stale ? Int(now.timeIntervalSince1970 / 86_400) : nil
+        let staleDay = filter == .stale ? Calendar.current.startOfDay(for: now) : nil
         if hasComputed && cachedQuery == query && cachedFilter == filter && cachedStaleDay == staleDay && cachedEntries == entries {
             return filtered
         }

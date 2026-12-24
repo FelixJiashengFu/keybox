@@ -245,7 +245,7 @@ public final class Vault {
                 try fm.copyItem(at: targetURL, to: corruptURL)
                 try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: corruptURL.path)
             }
-            try writePrivate(rawBytes, to: targetURL)
+            try writeAtomic(rawBytes, to: targetURL)
             return opened
         } catch {
             opened.close()

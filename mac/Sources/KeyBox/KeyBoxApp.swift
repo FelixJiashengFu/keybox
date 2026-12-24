@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidBecomeActive(_ notification: Notification) {
         guard let model, model.isUnlocked else { return }
         model.refreshShellCache()
+        model.refreshAges()
     }
 
     func applicationDidResignActive(_ notification: Notification) {

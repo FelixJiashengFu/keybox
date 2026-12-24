@@ -38,66 +38,78 @@
                        Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
         </DockPanel>
 
-        <ScrollViewer x:Name="RowsScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto">
-            <ItemsControl x:Name="Rows">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <Border Padding="14,10" Margin="0,0,0,8">
-                            <Border.Style>
-                                <Style TargetType="Border" BasedOn="{StaticResource Card}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding IsConflict}" Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource WarningCardBackground}" />
-                                            <Setter Property="BorderBrush" Value="{DynamicResource WarningBorder}" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding CanImport}" Value="False">
-                                            <Setter Property="Opacity" Value="0.6" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Border.Style>
-                            <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch">
-                                <StackPanel Margin="4,0,0,0">
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Margin="0,0,12,0" />
-                                        <TextBlock Grid.Column="1" Text="{Binding Masked}" FontFamily="{StaticResource MonoFont}" FontSize="12"
-                                                   VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                                    </Grid>
-                                    <Grid Margin="0,4,0,0">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="Auto" />
-                                            <ColumnDefinition Width="*" />
-                                        </Grid.ColumnDefinitions>
-                                        <Border Visibility="{Binding IsConflict, Converter={StaticResource BoolToVis}}"
-                                                Background="{DynamicResource WarningBadgeBackground}"
-                                                BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1"
-                                                CornerRadius="9" Padding="7,1" Margin="0,0,6,0" VerticalAlignment="Top">
-                                            <TextBlock Text="前缀冲突" FontSize="11" FontWeight="SemiBold"
-                                                       Foreground="{DynamicResource WarningForeground}" />
-                                        </Border>
-                                        <TextBlock Grid.Column="1" Text="{Binding Note}" VerticalAlignment="Center">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding IsConflict}" Value="True">
-                                                            <Setter Property="Foreground" Value="{DynamicResource WarningForeground}" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                    </Grid>
-                                </StackPanel>
-                            </CheckBox>
-                        </Border>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+        <!-- Virtualized: a paste may hold 500 rows, and building them all would freeze the window. -->
+        <ItemsControl x:Name="Rows" Grid.Row="2" Focusable="False" VirtualizingPanel.IsVirtualizing="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+            <ItemsControl.Template>
+                <ControlTemplate TargetType="ItemsControl">
+                    <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" Focusable="False">
+                        <ItemsPresenter />
+                    </ScrollViewer>
+                </ControlTemplate>
+            </ItemsControl.Template>
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                    <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                    <Border Padding="14,10" Margin="0,0,0,8">
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource Card}">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsConflict}" Value="True">
+                                        <Setter Property="Background" Value="{DynamicResource WarningCardBackground}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource WarningBorder}" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding CanImport}" Value="False">
+                                        <Setter Property="Opacity" Value="0.6" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <CheckBox IsChecked="{Binding IsChecked, Mode=TwoWay}" IsEnabled="{Binding CanImport}" VerticalContentAlignment="Center" HorizontalContentAlignment="Stretch">
+                            <StackPanel Margin="4,0,0,0">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Margin="0,0,12,0" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Masked}" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                               VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                </Grid>
+                                <Grid Margin="0,4,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Visibility="{Binding IsConflict, Converter={StaticResource BoolToVis}}"
+                                            Background="{DynamicResource WarningBadgeBackground}"
+                                            BorderBrush="{DynamicResource WarningBorder}" BorderThickness="1"
+                                            CornerRadius="9" Padding="7,1" Margin="0,0,6,0" VerticalAlignment="Top">
+                                        <TextBlock Text="前缀冲突" FontSize="11" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource WarningForeground}" />
+                                    </Border>
+                                    <TextBlock Grid.Column="1" Text="{Binding Note}" VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Note}">
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsConflict}" Value="True">
+                                                        <Setter Property="Foreground" Value="{DynamicResource WarningForeground}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </StackPanel>
+                        </CheckBox>
+                    </Border>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
         <StackPanel x:Name="EmptyStatePanel" Grid.Row="2" Visibility="Collapsed"
                     HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="380">
             <TextBlock x:Name="NoneText" Style="{StaticResource Secondary}" HorizontalAlignment="Center"
@@ -114,7 +126,7 @@
         </StackPanel>
 
         <Border x:Name="ImportErrorBanner" Grid.Row="3" Margin="0,12,0,0" Padding="12,8" CornerRadius="16"
-                Background="#14C42B1C" BorderBrush="#40C42B1C" BorderThickness="1"
+                Background="{DynamicResource RecoverySurface}" BorderBrush="{DynamicResource RecoveryBorder}" BorderThickness="1"
                 Visibility="Collapsed">
             <Grid>
                 <Grid.ColumnDefinitions>

@@ -135,6 +135,24 @@ private final class Runner {
         check("duplicate key is refused", model.editError?.contains("已经保存在") == true)
         model.cancelEdit()
 
+        if let e = model.selected {
+            model.beginDuplicate(e)
+            check("a copy keeps the settings, drops the key and gets its own name",
+                  model.draft?.name == e.displayName + " 副本" && model.draft?.key == "" && model.draft?.baseUrl == e.baseUrl)
+            check("an untouched copy can be cancelled without a prompt", !model.hasUnsavedDraft)
+            model.requestCancelEdit()
+            check("copy cancelled", model.draft == nil && model.pendingEditAction == nil)
+
+            await model.togglePin(e)
+            model.entryFilter = .pinned
+            check("pinned filter shows only the pinned entry", model.filtered.map(\.id) == [e.id])
+            if let pinned = model.selected { await model.togglePin(pinned) }
+            check("unpinning under the pinned filter empties list and selection", model.filtered.isEmpty && model.selected == nil)
+            await shot("06b-filter-empty")
+            model.resetFilters()
+            check("reset filter restores the full list", model.filtered.count == 2 && model.selected != nil)
+        }
+
         model.search = "deep"
         check("search filters the list", model.filtered.count == 1)
         model.search = ""

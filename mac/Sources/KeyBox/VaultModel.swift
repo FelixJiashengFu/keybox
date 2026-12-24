@@ -1,3 +1,4 @@
+import Accessibility
 import AppKit
 import KeyBoxCore
 import LocalAuthentication
@@ -107,7 +108,8 @@ final class VaultModel: ObservableObject {
     private(set) var filtered: [ApiEntry] = []
     private var lockGeneration = UUID()
     private var failedAttempts = 0
-    private var lastActivity = Date()
+    // Keeps running through sleep and, unlike the wall clock, can't be set back to postpone the idle lock.
+    private var lastActivity = ContinuousClock.now
     private var idleTimer: Timer?
     private var toastTask: Task<Void, Never>?
     private var revealTask: Task<Void, Never>?
@@ -146,6 +148,16 @@ final class VaultModel: ObservableObject {
 
     private func rebuildFiltered() {
         filtered = filterCache.update(entries: entries, query: search, filter: entryFilter)
+    }
+
+    /// The app may stay open for days; ages and the 180-day filter move on at midnight.
+    func refreshAges() {
+        refreshVaultStats()
+        if entryFilter == .stale {
+            rebuildFiltered()
+            keepSelectionVisible()
+        }
+        objectWillChange.send()
     }
 
     func refreshVaultStats(now: Date = Date()) {
@@ -334,7 +346,7 @@ final class VaultModel: ObservableObject {
         lockRecovery = nil
         lockPasswordRevealed = false
         lockConfirmRevealed = false
-        lastActivity = Date()
+        lastActivity = ContinuousClock.now
         refreshShellCache(force: true)
         selection = filtered.first?.id
         if let restored = draftStash.restore(using: opened) {
@@ -425,12 +437,12 @@ final class VaultModel: ObservableObject {
         draftStash.clear()
     }
 
-    func noteActivity() { lastActivity = Date() }
+    func noteActivity() { lastActivity = ContinuousClock.now }
 
     private func checkIdle() {
         guard isUnlocked else { return }
         let limit = idleLimitOverride ?? TimeInterval(settings.autoLockMinutes * 60)
-        guard limit > 0, Date().timeIntervalSince(lastActivity) >= limit else { return }
+        guard limit > 0, lastActivity.duration(to: .now) >= .seconds(limit) else { return }
         lock(settings.autoLockMinutes > 0 ? "空闲 \(settings.autoLockMinutes) 分钟，已自动锁定" : "已自动锁定",
              stashDirtyDraft: true)
     }
@@ -729,7 +741,9 @@ final class VaultModel: ObservableObject {
     func beginDuplicate(_ e: ApiEntry) {
         guard isUnlocked, draft == nil, !saving else { return }
         selection = e.id
-        startEdit(e.duplicateDraft(), editing: nil, baseline: ApiEntry())
+        // The copied fields are the baseline: cancelling an untouched copy has nothing to ask about.
+        let copy = e.duplicateDraft(takenNames: entries.map(\.displayName))
+        startEdit(copy, editing: nil, baseline: copy)
     }
 
     private func startEdit(_ e: ApiEntry, editing id: String?, baseline: ApiEntry? = nil, recovered: Bool = false) {
@@ -1064,7 +1078,7 @@ final class VaultModel: ObservableObject {
         guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
         let generation = lockGeneration
         exportingBackup = true
-        defer { exportingBackup = false }
+        defer { if generation == lockGeneration { exportingBackup = false } }
         do {
             try await v.exportEncryptedBackupAsync(to: destination)
             guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
@@ -1081,7 +1095,8 @@ final class VaultModel: ObservableObject {
         guard !password.isEmpty else { return ("请输入该备份文件的主密码。", false) }
         let generation = lockGeneration
         restoringBackup = true
-        defer { restoringBackup = false }
+        saving = true // the main window stays clickable: no edit may start from the list we are about to extend
+        defer { if generation == lockGeneration { restoringBackup = false; saving = false } }
         do {
             let incoming: [ApiEntry] = try await Task.detached(priority: .userInitiated) {
                 let opened = try Vault.open(at: url, password: password)
@@ -1097,9 +1112,13 @@ final class VaultModel: ObservableObject {
                     : "备份中的 \(result.skippedCount) 个条目均已存在，未做修改。"
                 return (msg, true)
             }
-            saving = true
-            defer { saving = false }
-            try await v.saveAsync(entries: result.merged, rotateBackup: true)
+            do {
+                try await v.saveAsync(entries: result.merged, rotateBackup: true)
+            } catch VaultError.locked {
+                return ("密钥匣已锁定。", false)
+            } catch {
+                return ("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", false)
+            }
             guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
             failedAttempts = 0
             entries = result.merged
@@ -1127,7 +1146,8 @@ final class VaultModel: ObservableObject {
         guard !password.isEmpty else { return ("请输入该备份文件的主密码。", false) }
         let generation = lockGeneration
         restoringBackup = true
-        defer { restoringBackup = false }
+        saving = true // an edit saved from the old list right after the swap would overwrite the restored entries
+        defer { if generation == lockGeneration { restoringBackup = false; saving = false } }
         do {
             let result = try await v.replaceFromFileAsync(at: url, password: password)
             guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
@@ -1163,9 +1183,11 @@ final class VaultModel: ObservableObject {
 
     func showToast(_ text: String, severity: ToastSeverity = .success) {
         toast = ToastMessage(text: text, severity: severity)
+        if #available(macOS 14, *) { AccessibilityNotification.Announcement(text).post() }
         toastTask?.cancel()
+        let visible: Duration = severity == .error ? .seconds(6) : .seconds(3.5) // errors take longer to read and act on
         toastTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3.5))
+            try? await Task.sleep(for: visible)
             if !Task.isCancelled { self?.toast = nil }
         }
     }
