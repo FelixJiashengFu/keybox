@@ -15,27 +15,28 @@ public partial class SettingsWindow : Window
     readonly DataPaths paths;
     readonly AppSettings settings;
     readonly Vault vault;
+    readonly Action? onVaultChanged;
     readonly Action<EntryFilter>? onSelectFilter;
     bool loading = true;
+    bool changingPassword;
+    bool exportingBackup;
+    bool restoringBackup;
 
-    public SettingsWindow(DataPaths paths, AppSettings settings, Vault vault, Action<EntryFilter>? onSelectFilter = null)
+    bool IsBusy => changingPassword || exportingBackup || restoringBackup;
+
+    public SettingsWindow(DataPaths paths, AppSettings settings, Vault vault, Action? onVaultChanged = null, Action<EntryFilter>? onSelectFilter = null)
     {
         InitializeComponent();
         this.paths = paths;
         this.settings = settings;
         this.vault = vault;
+        this.onVaultChanged = onVaultChanged;
         this.onSelectFilter = onSelectFilter;
 
         SelectByTag(AutoLockBox, settings.AutoLockMinutes, " 分钟");
         SelectByTag(ClipboardBox, settings.ClipboardSeconds, " 秒");
         QuickUnlockCheck.IsChecked = DeviceUnlock.IsEnabled(paths);
-        var stats = VaultStats.Compute(vault.Data.Entries, DateTime.Now);
-        StatsText.Text = "密钥库概览：" + stats.SummaryText;
-        MissingEnvFilterButton.Content = $"未填变量名 {stats.MissingEnvVar}";
-        MissingEnvFilterButton.IsEnabled = stats.MissingEnvVar > 0 && onSelectFilter is not null;
-        StaleFilterButton.Content = $"超 {VaultStats.StaleDaysThreshold} 天未轮换 {stats.Stale}";
-        StaleFilterButton.IsEnabled = stats.Stale > 0 && onSelectFilter is not null;
-        HygieneFilterPanel.Visibility = stats.Total > 0 ? Visibility.Visible : Visibility.Collapsed;
+        RefreshStats();
         DataPathText.Text = paths.Dir;
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
         AboutText.Text = $"密钥匣 KeyBox {version}\n"
@@ -49,9 +50,31 @@ public partial class SettingsWindow : Window
     void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape || Keyboard.Modifiers != ModifierKeys.None) return;
-        if (AutoLockBox.IsDropDownOpen || ClipboardBox.IsDropDownOpen || !ChangeButton.IsEnabled) return;
+        if (AutoLockBox.IsDropDownOpen || ClipboardBox.IsDropDownOpen || IsBusy) return;
         e.Handled = true;
         Close();
+    }
+
+    void RefreshStats()
+    {
+        var stats = VaultStats.Compute(vault.Data.Entries, DateTime.Now);
+        StatsText.Text = "密钥库概览：" + stats.SummaryText;
+        MissingEnvFilterButton.Content = $"未填变量名 {stats.MissingEnvVar}";
+        MissingEnvFilterButton.IsEnabled = stats.MissingEnvVar > 0 && onSelectFilter is not null;
+        StaleFilterButton.Content = $"超 {VaultStats.StaleDaysThreshold} 天未轮换 {stats.Stale}";
+        StaleFilterButton.IsEnabled = stats.Stale > 0 && onSelectFilter is not null;
+        HygieneFilterPanel.Visibility = stats.Total > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void UpdateActionStates()
+    {
+        bool enabled = !IsBusy && vault.IsOpen;
+        ChangeButton.IsEnabled = enabled;
+        QuickUnlockCheck.IsEnabled = enabled;
+        ExportBackupButton.IsEnabled = enabled;
+        ImportBackupButton.IsEnabled = enabled;
+        ExportBackupButton.Content = exportingBackup ? "正在导出…" : "导出加密备份…";
+        DataProgress.Visibility = exportingBackup || restoringBackup ? Visibility.Visible : Visibility.Collapsed;
     }
 
     // A value edited by hand in settings.json that is not in the list gets its own item.
@@ -132,7 +155,7 @@ public partial class SettingsWindow : Window
 
     async void ChangePasswordClick(object sender, RoutedEventArgs e)
     {
-        if (!ChangeButton.IsEnabled) return;
+        if (IsBusy || !ChangeButton.IsEnabled) return;
         if (!vault.IsOpen) { ClearPasswordFields(); return; }
         var current = CurrentBox.Password;
         var next = NewBox.Password;
@@ -140,7 +163,8 @@ public partial class SettingsWindow : Window
         if (next != RepeatBox.Password) { Status("两次输入的新主密码不一样。", false); return; }
         if (next.Normalize() == current.Normalize()) { Status("新主密码和当前的一样。", false); return; }
 
-        ChangeButton.IsEnabled = QuickUnlockCheck.IsEnabled = false;
+        changingPassword = true;
+        UpdateActionStates();
         ChangeProgress.Visibility = Visibility.Visible;
         Status("正在修改…", null);
         bool changed = false;
@@ -172,7 +196,8 @@ public partial class SettingsWindow : Window
         {
             ApplyFieldAction(PasswordChangePolicy.DecideFieldAction(outcome));
             ChangeProgress.Visibility = Visibility.Collapsed;
-            ChangeButton.IsEnabled = QuickUnlockCheck.IsEnabled = true;
+            changingPassword = false;
+            UpdateActionStates();
         }
     }
 
@@ -214,8 +239,21 @@ public partial class SettingsWindow : Window
         Close();
     }
 
-    void ExportBackupClick(object sender, RoutedEventArgs e)
+    void SetDataStatus(string text, bool? ok)
     {
+        ExportStatus.Text = text;
+        ExportStatus.SetResourceReference(ForegroundProperty, ok switch
+        {
+            true => "SystemFillColorSuccessBrush",
+            false => "SystemFillColorCriticalBrush",
+            null => "TextFillColorSecondaryBrush",
+        });
+        ExportStatus.Visibility = Visibility.Visible;
+    }
+
+    async void ExportBackupClick(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || !vault.IsOpen) return;
         var dialog = new SaveFileDialog
         {
             Title = "导出加密备份",
@@ -225,18 +263,79 @@ public partial class SettingsWindow : Window
             OverwritePrompt = true,
         };
         if (dialog.ShowDialog(this) != true) return;
+        if (IsBusy || !IsVisible || !vault.IsOpen) return;
+
+        exportingBackup = true;
+        UpdateActionStates();
+        SetDataStatus("正在导出加密备份…", null);
         try
         {
-            Vault.ExportEncryptedBackup(paths.Vault, dialog.FileName);
-            ExportStatus.Text = "已导出加密备份：" + dialog.FileName;
-            ExportStatus.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
+            await vault.ExportEncryptedBackupAsync(dialog.FileName);
+            if (!IsVisible || !vault.IsOpen) return;
+            SetDataStatus("已导出加密备份：" + dialog.FileName, true);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
+            or InvalidOperationException or System.Text.Json.JsonException)
         {
-            ExportStatus.Text = ex is InvalidDataException ? ex.Message : "导出失败，请检查目标路径权限与磁盘空间。";
-            ExportStatus.SetResourceReference(ForegroundProperty, "SystemFillColorCriticalBrush");
+            if (!IsVisible) return;
+            SetDataStatus(Vault.DescribeExportError(ex), false);
         }
-        ExportStatus.Visibility = Visibility.Visible;
+        finally
+        {
+            exportingBackup = false;
+            if (IsVisible) UpdateActionStates();
+        }
+    }
+
+    void ImportRestoreBackupClick(object sender, RoutedEventArgs e)
+    {
+        if (IsBusy || !vault.IsOpen) return;
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择加密备份文件",
+            Filter = "KeyBox 加密密钥库 (*.json)|*.json|所有文件 (*.*)|*.*",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        if (IsBusy || !IsVisible || !vault.IsOpen) return;
+
+        restoringBackup = true;
+        UpdateActionStates();
+        try
+        {
+            var restoreDialog = BackupRestoreWindow.ForUnlockedImport(dialog.FileName, vault);
+            restoreDialog.Owner = this;
+            if (restoreDialog.ShowDialog() != true || restoreDialog.ImportOutcome is not { } outcome) return;
+            if (!IsVisible || !vault.IsOpen) return;
+
+            var statusMessage = outcome.SummaryMessage;
+            if (outcome.Replaced && outcome.KeyChanged && DeviceUnlock.IsEnabled(paths))
+            {
+                try
+                {
+                    DeviceUnlock.Enable(paths, vault);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CryptographicException)
+                {
+                    try { DeviceUnlock.Disable(paths); }
+                    catch (Exception disableEx) when (disableEx is IOException or UnauthorizedAccessException) { }
+                    loading = true;
+                    QuickUnlockCheck.IsChecked = false;
+                    loading = false;
+                    statusMessage += " 免密解锁更新失败，已自动关闭。";
+                }
+            }
+
+            RefreshStats();
+            if (outcome.Replaced || outcome.AddedCount > 0)
+                onVaultChanged?.Invoke();
+            SetDataStatus(statusMessage, true);
+        }
+        finally
+        {
+            restoringBackup = false;
+            if (IsVisible) UpdateActionStates();
+        }
     }
 
     void OpenFolderClick(object sender, RoutedEventArgs e) =>

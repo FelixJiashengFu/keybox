@@ -98,10 +98,13 @@
                     <TextBlock Style="{StaticResource Note}" Margin="0,8,0,12"
                                Text="备份时只需复制加密文件 vault.json。自动备份 vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改密成功后会更新为新密码加密的当前快照。" />
                     <WrapPanel>
-                        <Button x:Name="ExportBackupButton" Style="{StaticResource GlassButton}" Content="导出加密备份…" Click="ExportBackupClick" Padding="18,7" Margin="0,0,8,0" />
-                        <Button Style="{StaticResource GlassButton}" Content="打开数据文件夹" Click="OpenFolderClick" Padding="18,7" />
+                        <Button x:Name="ExportBackupButton" Style="{StaticResource GlassButton}" Content="导出加密备份…" Click="ExportBackupClick" Padding="18,7" Margin="0,0,8,6" />
+                        <Button x:Name="ImportBackupButton" Style="{StaticResource GlassButton}" Content="从加密备份导入/恢复…" Click="ImportRestoreBackupClick" Padding="18,7" Margin="0,0,8,6" />
+                        <Button Style="{StaticResource GlassButton}" Content="打开数据文件夹" Click="OpenFolderClick" Padding="18,7" Margin="0,0,0,6" />
                     </WrapPanel>
-                    <TextBlock x:Name="ExportStatus" Style="{StaticResource Note}" Margin="0,8,0,0" Visibility="Collapsed" />
+                    <ProgressBar x:Name="DataProgress" IsIndeterminate="True" Width="96" Height="4"
+                                 HorizontalAlignment="Left" Margin="0,4,0,0" Visibility="Collapsed" />
+                    <TextBlock x:Name="ExportStatus" Style="{StaticResource Note}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed" />
                 </StackPanel>
             </Border>
 
