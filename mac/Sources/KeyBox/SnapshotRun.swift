@@ -187,6 +187,11 @@ private final class Runner {
             }
             window.makeFirstResponder(table)
             await shot("26-selected-\(name)", clean: true)
+            // Otherwise the row is grey instead of accent-coloured, and its text would pass without being tested.
+            guard NSApp.isActive, window.isKeyWindow, window.firstResponder === table else {
+                check("the list has the focus in the active window (\(name))", false)
+                continue
+            }
             let row = table.convert(table.rect(ofRow: table.selectedRow), to: nil)
             // Between the avatar and the icons; the row is 48 points high.
             for (part, top, bottom) in [("title", 8.0, 26.0), ("subtitle", 28.0, 43.0)] {
