@@ -37,15 +37,28 @@ Windows 程序没有代码签名，Mac 应用没有经过 Apple 公证，首次�
 
 ## 界面预览
 
-| 创建密钥匣 | 新增时自动填充 |
-| --- | --- |
-| ![在 Windows 上首次创建密钥匣](docs/images/windows-create.png) | ![粘贴 Key 后自动填充服务商信息](docs/images/windows-edit.png) |
-| 主密码只用于本机加密。应用不保存它，也没有找回功能。 | 按前缀和变量名识别服务商，手动改过的字段会保留。 |
-
-| 太久没换的提醒 | 批量导入预览 |
-| --- | --- |
-| ![超过 180 天未轮换的 Key 显示提醒](docs/images/windows-rotation.png) | ![智能粘贴导入预览](docs/images/windows-import.png) |
-| 用「待轮换」筛选集中处理，更新密钥后提醒消失。 | 先看掩码和识别结果，再勾选导入。有冲突的条目不会默认勾选。 |
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/windows-create.png" alt="在 Windows 上首次创建密钥匣"><br>
+      <b>创建密钥匣</b><br>主密码只用于本机加密。应用不保存它，也没有找回功能。
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/windows-edit.png" alt="粘贴 Key 后自动填充服务商信息"><br>
+      <b>新增时自动填充</b><br>按前缀和变量名识别服务商，手动改过的字段会保留。
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/windows-rotation.png" alt="超过 180 天未轮换的 Key 显示提醒"><br>
+      <b>太久没换的提醒</b><br>用「待轮换」筛选集中处理，更新密钥后提醒消失。
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/windows-import.png" alt="智能粘贴导入预览"><br>
+      <b>批量导入预览</b><br>先看掩码和识别结果，再勾选导入。有冲突的条目不会默认勾选。
+    </td>
+  </tr>
+</table>
 
 ## 先试一次智能粘贴
 
@@ -139,7 +152,7 @@ scripts/ui-snapshot.sh ../shots --skip-clipboard
 
 ### 更新本页截图
 
-截图来自 CI 的界面检查。手动运行 windows 工作流并勾选 `showcase`，可得到深色、高分辨率的 Windows 截图。mac 工作流同样可以勾选 `showcase`，浅色和深色各保存一套（`20-` 到 `23-` 开头）。
+截图来自 CI 的界面检查。手动运行 windows 工作流并勾选 `showcase`，可得到深色、高分辨率的 Windows 截图。本页的 macOS 截图来自手动运行的 mac 工作流（`macos-26`），浅色和深色各保存一套（`20-` 到 `23-` 开头）。
 
 ### 维护提供商清单
 
