@@ -437,34 +437,6 @@ public final class Vault {
                 break
             }
         }
-        let nsError = error as NSError
-        if nsError.domain == NSCocoaErrorDomain {
-            if nsError.code == NSFileWriteNoPermissionError || nsError.code == NSFileReadNoPermissionError {
-                return "没有权限写入目标位置，请换一个文件夹或检查权限。"
-            }
-            if nsError.code == NSFileWriteOutOfSpaceError {
-                return "目标磁盘空间不足，请清理空间或换一个位置后重试。"
-            }
-            if nsError.code == NSFileWriteVolumeReadOnlyError {
-                return "目标磁盘为只读，请换一个可写位置。"
-            }
-            if nsError.code == NSFileNoSuchFileError || nsError.code == NSFileReadNoSuchFileError || nsError.code == NSFileWriteInvalidFileNameError {
-                return "目标路径无效或源文件不存在，请重新选择保存位置。"
-            }
-        } else if nsError.domain == NSPOSIXErrorDomain {
-            if nsError.code == Int(EACCES) || nsError.code == Int(EPERM) {
-                return "没有权限写入目标位置，请换一个文件夹或检查权限。"
-            }
-            if nsError.code == Int(ENOSPC) || nsError.code == Int(EDQUOT) {
-                return "目标磁盘空间不足，请清理空间或换一个位置后重试。"
-            }
-            if nsError.code == Int(EROFS) {
-                return "目标磁盘为只读，请换一个可写位置。"
-            }
-            if nsError.code == Int(ENOENT) || nsError.code == Int(ENOTDIR) || nsError.code == Int(EISDIR) || nsError.code == Int(ENAMETOOLONG) {
-                return "目标路径无效，请重新选择保存位置。"
-            }
-        }
         return "导出失败，请检查目标路径权限与磁盘空间。"
     }
 
@@ -633,6 +605,10 @@ public final class Vault {
 
     static func readHeaderWithBytes(_ url: URL) throws -> (header: Header, bytes: Data) {
         let bytes = try readBounded(url)
+        return (try parseHeader(from: bytes), bytes)
+    }
+
+    static func parseHeader(from bytes: Data) throws -> Header {
         let header: Header
         do { header = try JSONDecoder().decode(Header.self, from: bytes) }
         catch { throw VaultError.corrupt("文件头解析失败") }
@@ -643,7 +619,7 @@ public final class Vault {
               Data(base64Encoded: header.nonce)?.count == nonceSize,
               (Data(base64Encoded: header.data)?.count ?? 0) >= tagSize
         else { throw VaultError.corrupt("参数异常") }
-        return (header, bytes)
+        return header
     }
 
     static func decrypt(_ url: URL, header: Header, key: Data) throws -> Vault {
