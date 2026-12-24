@@ -82,7 +82,7 @@ struct SettingsView: View {
 
             Section("数据") {
                 if model.isUnlocked {
-                    Text("密钥库概览：" + VaultStats.compute(model.entries).summary)
+                    Text("密钥库概览：" + model.vaultStats.summary)
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text(model.paths.dir.path).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
@@ -107,8 +107,11 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear { model.refreshVaultStats() }
         .onChangeCompat(of: model.isUnlocked) { unlocked in
-            if !unlocked {
+            if unlocked {
+                model.refreshVaultStats()
+            } else {
                 clearPasswords()
                 status = nil
                 settingsError = nil

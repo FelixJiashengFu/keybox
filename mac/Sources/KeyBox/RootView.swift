@@ -397,12 +397,7 @@ struct MainView: View {
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if let banner = model.clipboardBanner {
-                    ClipboardBannerView(banner: banner) { model.clearClipboardNow() }
-                        .padding(.horizontal, 28)
-                        .padding(.top, 12)
-                        .padding(.bottom, 4)
-                }
+                ClipboardBannerOverlay(countdown: model.countdown) { model.clearClipboardNow() }
             }
         }
         .searchable(text: $model.search, placement: .sidebar, prompt: "搜索名称、服务商、变量名")
@@ -427,6 +422,20 @@ struct MainView: View {
         }
         .sheet(item: $model.importRequest) { request in
             ImportSheet(request: request)
+        }
+    }
+}
+
+private struct ClipboardBannerOverlay: View {
+    @ObservedObject var countdown: CountdownState
+    let onClear: () -> Void
+
+    var body: some View {
+        if let banner = countdown.clipboardBanner {
+            ClipboardBannerView(banner: banner, onClear: onClear)
+                .padding(.horizontal, 28)
+                .padding(.top, 12)
+                .padding(.bottom, 4)
         }
     }
 }

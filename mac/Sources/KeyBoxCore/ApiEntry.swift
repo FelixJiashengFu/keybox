@@ -175,6 +175,7 @@ public enum EntryFilter: String, CaseIterable, Identifiable, Sendable {
 
 public struct VaultStats: Equatable, Sendable {
     public static let staleDaysThreshold = 180
+    public static let empty = VaultStats(total: 0, pinned: 0, testable: 0, missingEnvVar: 0, stale: 0)
 
     public let total: Int
     public let pinned: Int
@@ -200,6 +201,32 @@ public struct VaultStats: Equatable, Sendable {
     public var summary: String {
         guard total > 0 else { return "暂无条目" }
         return "共 \(total) 个 · 置顶 \(pinned) · 可测 \(testable) · 未填变量名 \(missingEnvVar) · 超 \(Self.staleDaysThreshold) 天未更新 \(stale)"
+    }
+}
+
+/// Caches aggregate vault statistics so unrelated UI updates do not re-scan every entry.
+public struct VaultStatsCache {
+    public private(set) var stats: VaultStats = .empty
+    public private(set) var computeCount = 0
+
+    private var cachedEntries: [ApiEntry] = []
+    private var cachedDay: Date?
+    private var hasComputed = false
+
+    public init() {}
+
+    @discardableResult
+    public mutating func update(entries: [ApiEntry], now: Date = Date(), calendar: Calendar = .current) -> VaultStats {
+        let day = calendar.startOfDay(for: now)
+        if hasComputed && cachedDay == day && cachedEntries == entries {
+            return stats
+        }
+        cachedEntries = entries
+        cachedDay = day
+        hasComputed = true
+        computeCount += 1
+        stats = VaultStats.compute(entries, now: now)
+        return stats
     }
 }
 

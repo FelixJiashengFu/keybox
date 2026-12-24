@@ -21,10 +21,18 @@ enum PendingEditAction {
     case quit
 }
 
+/// Ephemeral 1 Hz countdown state observed only by leaf views so ticks do not invalidate the whole window.
+@MainActor
+final class CountdownState: ObservableObject {
+    @Published fileprivate(set) var clipboardBanner: ClipboardBannerState?
+    @Published fileprivate(set) var revealSecondsRemaining = 0
+}
+
 /// Everything the window shows, and every action its buttons take. Mirrors MainWindow.xaml.cs.
 @MainActor
 final class VaultModel: ObservableObject {
     let paths: DataPaths
+    let countdown = CountdownState()
     /// Where ~/.zshrc and friends are read and written (the snapshot run points it at a temp folder).
     var homeDir = FileManager.default.homeDirectoryForCurrentUser {
         didSet {
@@ -38,7 +46,12 @@ final class VaultModel: ObservableObject {
 
     @Published private(set) var settings: AppSettings
     @Published private(set) var vault: Vault?
-    @Published private(set) var entries: [ApiEntry] = [] { didSet { rebuildFiltered() } }
+    @Published private(set) var entries: [ApiEntry] = [] {
+        didSet {
+            rebuildFiltered()
+            refreshVaultStats()
+        }
+    }
     @Published var selection: ApiEntry.ID? { didSet { if selection != oldValue { hideReveal(); cancelTest() } } }
     @Published var search = "" {
         didSet {
@@ -69,20 +82,20 @@ final class VaultModel: ObservableObject {
 
     @Published var toast: ToastMessage?
     @Published var revealed = false
-    @Published private(set) var revealSecondsRemaining = 0
     @Published var editKeyRevealed = false
     @Published var lockPasswordRevealed = false
     @Published var lockConfirmRevealed = false
-    @Published private(set) var clipboardBanner: ClipboardBannerState?
     @Published private(set) var testing = false
     @Published private(set) var testResult: TestResult?
     @Published var importRequest: ImportRequest?
     @Published private(set) var shellRevision = 0
+    @Published private(set) var vaultStats: VaultStats = .empty
 
     private var fill = DraftFill(ApiEntry())
     private var editBaseline: ApiEntry?
     private let draftStash = DraftStash()
     private var filterCache = EntryFilterCache()
+    private var statsCache = VaultStatsCache()
     private var shellCache = ShellProfileCache(url: ShellProfile.zshrc(home: FileManager.default.homeDirectoryForCurrentUser))
     private(set) var filtered: [ApiEntry] = []
     private var lockGeneration = UUID()
@@ -125,6 +138,13 @@ final class VaultModel: ObservableObject {
 
     private func rebuildFiltered() {
         filtered = filterCache.update(entries: entries, query: search, filter: entryFilter)
+    }
+
+    func refreshVaultStats(now: Date = Date()) {
+        let next = statsCache.update(entries: entries, now: now)
+        if vaultStats != next {
+            vaultStats = next
+        }
     }
 
     var selected: ApiEntry? { entries.first { $0.id == selection } }
@@ -467,16 +487,20 @@ final class VaultModel: ObservableObject {
     func dismissClipboardBanner() {
         clipboardBannerTask?.cancel()
         clipboardBannerTask = nil
-        clipboardBanner = nil
+        if countdown.clipboardBanner != nil {
+            countdown.clipboardBanner = nil
+        }
     }
 
     private func startClipboardBanner(label: String, seconds: Int) {
         clipboardBannerTask?.cancel()
         guard seconds > 0 else {
-            clipboardBanner = nil
+            if countdown.clipboardBanner != nil {
+                countdown.clipboardBanner = nil
+            }
             return
         }
-        clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: seconds)
+        countdown.clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: seconds)
         clipboardBannerTask = Task { [weak self] in
             for remaining in stride(from: seconds - 1, through: 0, by: -1) {
                 try? await Task.sleep(for: .seconds(1))
@@ -488,7 +512,7 @@ final class VaultModel: ObservableObject {
                 if remaining == 0 {
                     self.dismissClipboardBanner()
                 } else {
-                    self.clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: remaining)
+                    self.countdown.clipboardBanner = ClipboardBannerState(label: label, remainingSeconds: remaining)
                 }
             }
         }
@@ -497,8 +521,10 @@ final class VaultModel: ObservableObject {
     func hideReveal() {
         revealTask?.cancel()
         revealTask = nil
-        revealed = false
-        revealSecondsRemaining = 0
+        if revealed { revealed = false }
+        if countdown.revealSecondsRemaining != 0 {
+            countdown.revealSecondsRemaining = 0
+        }
     }
 
     func toggleReveal() {
@@ -508,7 +534,7 @@ final class VaultModel: ObservableObject {
         }
         revealTask?.cancel()
         revealed = true
-        revealSecondsRemaining = 30
+        countdown.revealSecondsRemaining = 30
         revealTask = Task { [weak self] in
             for remaining in stride(from: 29, through: 0, by: -1) {
                 try? await Task.sleep(for: .seconds(1))
@@ -516,7 +542,7 @@ final class VaultModel: ObservableObject {
                 if remaining == 0 {
                     self.hideReveal()
                 } else {
-                    self.revealSecondsRemaining = remaining
+                    self.countdown.revealSecondsRemaining = remaining
                 }
             }
         }
