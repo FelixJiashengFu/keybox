@@ -173,6 +173,35 @@ public enum EntryFilter: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+public enum EntryFilterCopy {
+    public static func isFiltered(query: String, filter: EntryFilter) -> Bool {
+        filter != .all || !query.trimmed.isEmpty
+    }
+
+    public static func sidebarEmptyHint(totalEntries: Int, query: String, filter: EntryFilter) -> String {
+        if totalEntries == 0 { return "保存的 Key 会列在这里" }
+        let hasQuery = !query.trimmed.isEmpty
+        if filter == .all { return hasQuery ? "没有匹配的 Key" : "当前筛选下没有 Key" }
+        return hasQuery ? "「\(filter.label)」筛选下没有匹配的 Key" : "「\(filter.label)」筛选下没有 Key"
+    }
+
+    public static func detailEmptyDescription(totalEntries: Int, visibleEntries: Int, query: String, filter: EntryFilter) -> String {
+        if totalEntries == 0 {
+            return "粘贴单个 Key、请求头、.env 或 JSON。先在本机识别，再由你确认保存。"
+        }
+        if visibleEntries > 0 {
+            return "在左边选一个，或者换个搜索词。"
+        }
+        let hasQuery = !query.trimmed.isEmpty
+        if filter == .all {
+            return hasQuery ? "当前搜索没有匹配的 Key，可以换个搜索词或重置筛选。" : "在左边选一个，或者换个搜索词。"
+        }
+        return hasQuery
+            ? "当前「\(filter.label)」筛选与搜索隐藏了全部 Key，可重置筛选查看全部。"
+            : "当前「\(filter.label)」筛选隐藏了全部 Key，可重置筛选查看全部。"
+    }
+}
+
 public struct VaultStats: Equatable, Sendable {
     public static let staleDaysThreshold = 180
     public static let empty = VaultStats(total: 0, pinned: 0, testable: 0, missingEnvVar: 0, stale: 0)

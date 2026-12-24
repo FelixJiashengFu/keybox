@@ -40,12 +40,12 @@ All unlocked-mode shortcuts require the vault to be unlocked. Shortcuts marked *
 ## 4. Empty States & Terminology
 - [ ] **Standardized terminology**: Smart Paste is consistently labeled `"智能粘贴"` across toolbars, menus, empty states, import preview titles, and edit hints on both platforms.
 - [ ] **Empty vault state**: Shows `"还没有保存任何 API Key"` with onboarding copy and primary creation / `"智能粘贴"` action buttons.
-- [ ] **Search-empty state (`entries > 0`, no selection)**: Shows `"没有选中的 Key"` and `"在左边选一个，或者换个搜索词。"` only — hides creation and `"智能粘贴"` buttons on both platforms.
+- [ ] **Filtered / search-empty state (`entries > 0`, no selection)**: Shows `"没有选中的 Key"` and filter-aware copy that explains whether search and/or the active filter pill (`"置顶"` / `"可测"`) hid all keys, hides creation and `"智能粘贴"` buttons, and offers a one-click `"重置筛选"` button in both the sidebar overlay and detail empty view (disabled while editing or saving) that clears search, restores `"全部"`, and selects the first visible entry.
 
 ## 5. Detail Header & Pin State
 - [ ] **Header deduplication**: The secondary `Provider` subtitle beneath `DisplayName` is hidden whenever `Provider` is empty or equals `DisplayName`.
 - [ ] **Pin highlight**: The detail header pin button visually highlights with an active accent tint when `Pinned` is true and returns to standard button styling when unpinned.
-- [ ] **Pin ordering & persistence**: Pinned entries sort ahead of unpinned entries (alphabetically within each group in `zh-CN` locale), update live without losing selection, and persist in `vault.json` across both platforms.
+- [ ] **Pin ordering & persistence**: Pinned entries sort ahead of unpinned entries (alphabetically within each group in `zh-CN` locale), update live without losing selection under `"全部"`, immediately leave the list and reconcile selection when unpinned under `"置顶"`, and persist in `vault.json` across both platforms.
 
 ## 6. Copy & Clipboard Security
 - [ ] **Masked by default**: Keys are masked in `DetailView` and `EditView`; revealing temporarily shows the key for 30 seconds and auto-hides on app deactivation or entry switch.

@@ -739,8 +739,21 @@ public partial class MainWindow : Window
         FilterBar.Visibility = Shown(entries.Count > 0);
         CountText.Text = entries.Count == 0 ? "" : view.Count == entries.Count ? $"{entries.Count} 个" : $"{view.Count} / {entries.Count}";
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        ListHint.Text = entries.Count == 0 ? "保存的 Key 会列在这里" : activeFilter == EntryFilter.All ? "没有匹配的 Key" : "当前筛选下没有 Key";
-        ListHint.Visibility = view.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ListHint.Text = EntryFilterInfo.SidebarEmptyHint(entries.Count, SearchBox.Text, activeFilter);
+        ListEmptyPanel.Visibility = Shown(view.Count == 0);
+        ListResetFilterButton.Visibility = Shown(entries.Count > 0 && view.Count == 0 && EntryFilterInfo.IsFiltered(SearchBox.Text, activeFilter));
+    }
+
+    void ResetFiltersClick(object sender, RoutedEventArgs e) => ResetFilters();
+
+    void ResetFilters()
+    {
+        if (vault is null || draft is not null || saving) return;
+        bool hadSearch = SearchBox.Text.Length > 0;
+        SetActiveFilter(EntryFilter.All, refresh: !hadSearch);
+        if (hadSearch) SearchBox.Text = "";
+        if (view.Count > 0) EntryList.SelectedIndex = 0;
+        else ShowEmpty();
     }
 
     void FilterClick(object sender, RoutedEventArgs e)
@@ -750,8 +763,7 @@ public partial class MainWindow : Window
             : sender == FilterTestableButton ? EntryFilter.Testable
             : EntryFilter.All;
         SetActiveFilter(next, refresh: true);
-        if (EntryList.SelectedItem is null && view.Count > 0) EntryList.SelectedIndex = 0;
-        else if (EntryList.SelectedItem is null) ShowEmpty();
+        EnsureSelection();
     }
 
     void SetActiveFilter(EntryFilter filter, bool refresh)
@@ -763,12 +775,19 @@ public partial class MainWindow : Window
         if (refresh) RefreshList();
     }
 
+    /// <summary>Keeps a visible row selected after the list changed, or shows the empty page.</summary>
+    void EnsureSelection(int preferredIndex = 0)
+    {
+        if (EntryList.SelectedItem is not null) return;
+        if (view.Count > 0) EntryList.SelectedIndex = Math.Clamp(preferredIndex, 0, view.Count - 1);
+        else ShowEmpty();
+    }
+
     void SearchChanged(object sender, TextChangedEventArgs e)
     {
         if (vault is null) return;
         RefreshList();
-        if (EntryList.SelectedItem is null && view.Count > 0) EntryList.SelectedIndex = 0;
-        else if (EntryList.SelectedItem is null) ShowEmpty();
+        EnsureSelection();
     }
 
     void EntrySelected(object sender, SelectionChangedEventArgs e)
@@ -817,8 +836,20 @@ public partial class MainWindow : Window
         }).ToList();
         await RunGuardedPersistAsync(currentVault, next, () =>
         {
+            int index = view.IndexOf(entry);
             entry.Pinned = targetPinned;
-            EntryList.ScrollIntoView(entry);
+            if (activeFilter == EntryFilter.Pinned)
+            {
+                // The row leaves this list. Live shaping would only notice on a later dispatcher
+                // pass, after the count and selection had already been read.
+                RefreshList();
+                EnsureSelection(index);
+            }
+            else
+            {
+                // Live sorting moves the row on a later dispatcher pass; scroll once it is there.
+                Dispatcher.BeginInvoke(() => { if (view.Contains(entry)) EntryList.ScrollIntoView(entry); }, DispatcherPriority.Loaded);
+            }
             ShowToast(entry.Pinned ? $"已置顶「{entry.DisplayName}」，排在列表最前" : $"已取消置顶「{entry.DisplayName}」");
         });
     }
@@ -832,11 +863,11 @@ public partial class MainWindow : Window
         DetailView.Visibility = EditView.Visibility = Visibility.Collapsed;
         EmptyView.Visibility = Visibility.Visible;
         bool none = entries.Count == 0;
+        bool canReset = !none && view.Count == 0 && EntryFilterInfo.IsFiltered(SearchBox.Text, activeFilter);
         EmptyTitle.Text = none ? "还没有保存任何 API Key" : "没有选中的 Key";
-        EmptyText.Text = none
-            ? "按 Ctrl+Shift+V 粘贴 Key 或整段配置。先预览，再保存到本机加密库。"
-            : "在左边选一个，或者换个搜索词。";
+        EmptyText.Text = EntryFilterInfo.DetailEmptyDescription(entries.Count, view.Count, SearchBox.Text, activeFilter);
         EmptyPasteButton.Visibility = Shown(none);
+        EmptyResetFilterButton.Visibility = Shown(canReset);
     }
 
     void ShowDetail(ApiEntry entry)
@@ -1167,8 +1198,7 @@ public partial class MainWindow : Window
         {
             entries.Remove(entry);
             RefreshList();
-            if (view.Count > 0) EntryList.SelectedIndex = Math.Min(index, view.Count - 1);
-            else ShowEmpty();
+            EnsureSelection(index);
             ShowToast("已删除「" + entry.DisplayName + "」");
         });
     }
@@ -1443,7 +1473,7 @@ public partial class MainWindow : Window
     }
 
     void SetListEnabled(bool enabled) =>
-        EntryList.IsEnabled = SearchBox.IsEnabled = FilterBar.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
+        EntryList.IsEnabled = SearchBox.IsEnabled = FilterBar.IsEnabled = ListResetFilterButton.IsEnabled = EmptyResetFilterButton.IsEnabled = AddButton.IsEnabled = PasteButton.IsEnabled = ImportButton.IsEnabled = SettingsButton.IsEnabled = enabled;
 
     // ───────────────────────── dialogs ─────────────────────────
 
