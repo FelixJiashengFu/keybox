@@ -5,6 +5,11 @@ on:
     branches: [main, "feature/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      self_contained:
+        description: "Bundle the .NET runtime, as in the release download"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +33,7 @@ jobs:
       - name: Verify catalog parity
         run: python tools/sync-providers.py --check
       - name: Core tests and single-file build
-        run: ./build.ps1
+        run: ./build.ps1 -SelfContained:${{ inputs.self_contained && '$true' || '$false' }}
       - name: Desktop smoke tests with a throwaway vault
         run: dotnet run --project tests/KeyBox.UiSmoke -c Release -- dist/KeyBox.exe shots
       - uses: actions/upload-artifact@v4

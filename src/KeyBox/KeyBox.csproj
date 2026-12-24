@@ -10,7 +10,7 @@
     <RootNamespace>KeyBox</RootNamespace>
     <AssemblyName>KeyBox</AssemblyName>
     <ApplicationIcon>Assets\KeyBox.ico</ApplicationIcon>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Product>密钥匣 KeyBox</Product>
     <Description>本机加密保存 API Key 的小工具</Description>
     <Copyright>Jiasheng Fu</Copyright>
