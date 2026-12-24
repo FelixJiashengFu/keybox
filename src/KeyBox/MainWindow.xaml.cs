@@ -51,22 +51,150 @@ public partial class MainWindow : Window
         }
     }
 
+    sealed class RevealableSecretField
+    {
+        readonly PasswordBox passwordBox;
+        readonly TextBox plainBox;
+        readonly Button revealButton;
+        readonly TextBlock revealGlyph;
+        readonly Action<string>? onChanged;
+        bool syncing;
+
+        public bool IsRevealed { get; private set; }
+        public string Value => IsRevealed ? plainBox.Text : passwordBox.Password;
+
+        public RevealableSecretField(
+            PasswordBox passwordBox,
+            TextBox plainBox,
+            Button revealButton,
+            TextBlock revealGlyph,
+            Action<string>? onChanged = null)
+        {
+            this.passwordBox = passwordBox;
+            this.plainBox = plainBox;
+            this.revealButton = revealButton;
+            this.revealGlyph = revealGlyph;
+            this.onChanged = onChanged;
+
+            passwordBox.PasswordChanged += OnPasswordChanged;
+            plainBox.TextChanged += OnPlainTextChanged;
+            revealButton.Click += OnRevealClick;
+        }
+
+        public bool Owns(object sender) => sender == passwordBox || sender == plainBox;
+
+        public void SetValue(string value)
+        {
+            syncing = true;
+            try
+            {
+                passwordBox.Password = value;
+                plainBox.Text = value;
+            }
+            finally { syncing = false; }
+        }
+
+        public void Clear()
+        {
+            syncing = true;
+            try
+            {
+                passwordBox.Clear();
+                plainBox.Clear();
+            }
+            finally { syncing = false; }
+        }
+
+        public void SetRevealed(bool revealed)
+        {
+            syncing = true;
+            try
+            {
+                if (revealed)
+                {
+                    if (!IsRevealed) plainBox.Text = passwordBox.Password;
+                    passwordBox.Visibility = Visibility.Collapsed;
+                    plainBox.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    if (IsRevealed) passwordBox.Password = plainBox.Text;
+                    plainBox.Visibility = Visibility.Collapsed;
+                    passwordBox.Visibility = Visibility.Visible;
+                }
+                IsRevealed = revealed;
+            }
+            finally { syncing = false; }
+            revealGlyph.Text = revealed ? "\uED1A" : "\uE890";
+            revealButton.ToolTip = revealed ? "隐藏" : "显示";
+        }
+
+        public void Toggle()
+        {
+            SetRevealed(!IsRevealed);
+            if (IsRevealed)
+            {
+                plainBox.Focus();
+                plainBox.CaretIndex = plainBox.Text.Length;
+            }
+            else
+            {
+                passwordBox.Focus();
+            }
+        }
+
+        public void Focus()
+        {
+            if (IsRevealed) plainBox.Focus();
+            else passwordBox.Focus();
+        }
+
+        public void SelectAllAndFocus()
+        {
+            if (IsRevealed)
+            {
+                plainBox.SelectAll();
+                plainBox.Focus();
+            }
+            else
+            {
+                passwordBox.SelectAll();
+                passwordBox.Focus();
+            }
+        }
+
+        void OnPasswordChanged(object sender, RoutedEventArgs e)
+        {
+            if (syncing) return;
+            onChanged?.Invoke(passwordBox.Password);
+        }
+
+        void OnPlainTextChanged(object sender, TextChangedEventArgs e)
+        {
+            if (syncing) return;
+            syncing = true;
+            try { passwordBox.Password = plainBox.Text; }
+            finally { syncing = false; }
+            onChanged?.Invoke(plainBox.Text);
+        }
+
+        void OnRevealClick(object sender, RoutedEventArgs e) => Toggle();
+    }
+
     readonly EntryCollection entries = [];
     readonly ListCollectionView view;
     readonly ContextMenu entryMenu;
     readonly MenuItem pinMenuItem;
+    readonly RevealableSecretField masterField;
+    readonly RevealableSecretField confirmField;
+    readonly RevealableSecretField editKeyField;
 
     ApiEntry? editing;          // the stored entry being edited; null while adding a new one
     ApiEntry? editBaseline;     // initial snapshot used to detect unsaved edits
     ApiEntry? draft;            // what the edit form is bound to
     DraftFill? fill;
     readonly DraftStash draftStash = new();
-    bool settingKey;
     bool saving;
-    bool settingLockPassword;
-    bool masterRevealed;
-    bool confirmRevealed;
-    bool editKeyRevealed;
     int lockGeneration;
     bool quickUnlocking;
     bool allowClose;
@@ -90,6 +218,9 @@ public partial class MainWindow : Window
     public MainWindow(DataPaths paths)
     {
         InitializeComponent();
+        masterField = new(MasterBox, MasterPlainBox, MasterRevealButton, MasterRevealGlyph, _ => UpdateCreatePasswordCues());
+        confirmField = new(ConfirmBox, ConfirmPlainBox, ConfirmRevealButton, ConfirmRevealGlyph, _ => UpdateCreatePasswordCues());
+        editKeyField = new(KeyInput, KeyPlainInput, EditKeyRevealButton, EditKeyRevealGlyph, OnEditKeyChanged);
         this.paths = paths;
         settings = AppSettings.Load(paths.Settings);
 
@@ -138,129 +269,19 @@ public partial class MainWindow : Window
 
     // ───────────────────────── lock / unlock ─────────────────────────
 
-    string CurrentMasterPassword => masterRevealed ? MasterPlainBox.Text : MasterBox.Password;
-    string CurrentConfirmPassword => confirmRevealed ? ConfirmPlainBox.Text : ConfirmBox.Password;
-
     void ClearLockInputs()
     {
-        settingLockPassword = true;
-        try
-        {
-            MasterBox.Clear();
-            MasterPlainBox.Clear();
-            ConfirmBox.Clear();
-            ConfirmPlainBox.Clear();
-        }
-        finally { settingLockPassword = false; }
-        SetMasterRevealed(false);
-        SetConfirmRevealed(false);
-        UpdateCreatePasswordCues();
-    }
-
-    void SetMasterRevealed(bool revealed)
-    {
-        settingLockPassword = true;
-        try
-        {
-            if (revealed)
-            {
-                MasterPlainBox.Text = MasterBox.Password;
-                MasterBox.Visibility = Visibility.Collapsed;
-                MasterPlainBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                if (masterRevealed) MasterBox.Password = MasterPlainBox.Text;
-                MasterPlainBox.Visibility = Visibility.Collapsed;
-                MasterBox.Visibility = Visibility.Visible;
-            }
-            masterRevealed = revealed;
-        }
-        finally { settingLockPassword = false; }
-        MasterRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
-        MasterRevealButton.ToolTip = revealed ? "隐藏" : "显示";
-    }
-
-    void SetConfirmRevealed(bool revealed)
-    {
-        settingLockPassword = true;
-        try
-        {
-            if (revealed)
-            {
-                ConfirmPlainBox.Text = ConfirmBox.Password;
-                ConfirmBox.Visibility = Visibility.Collapsed;
-                ConfirmPlainBox.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                if (confirmRevealed) ConfirmBox.Password = ConfirmPlainBox.Text;
-                ConfirmPlainBox.Visibility = Visibility.Collapsed;
-                ConfirmBox.Visibility = Visibility.Visible;
-            }
-            confirmRevealed = revealed;
-        }
-        finally { settingLockPassword = false; }
-        ConfirmRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
-        ConfirmRevealButton.ToolTip = revealed ? "隐藏" : "显示";
-    }
-
-    void ToggleMasterRevealClick(object sender, RoutedEventArgs e)
-    {
-        SetMasterRevealed(!masterRevealed);
-        if (masterRevealed)
-        {
-            MasterPlainBox.Focus();
-            MasterPlainBox.CaretIndex = MasterPlainBox.Text.Length;
-        }
-        else
-        {
-            MasterBox.Focus();
-        }
-    }
-
-    void ToggleConfirmRevealClick(object sender, RoutedEventArgs e)
-    {
-        SetConfirmRevealed(!confirmRevealed);
-        if (confirmRevealed)
-        {
-            ConfirmPlainBox.Focus();
-            ConfirmPlainBox.CaretIndex = ConfirmPlainBox.Text.Length;
-        }
-        else
-        {
-            ConfirmBox.Focus();
-        }
-    }
-
-    void LockPasswordChanged(object sender, RoutedEventArgs e)
-    {
-        if (settingLockPassword) return;
-        UpdateCreatePasswordCues();
-    }
-
-    void MasterPlainChanged(object sender, TextChangedEventArgs e)
-    {
-        if (settingLockPassword) return;
-        settingLockPassword = true;
-        try { MasterBox.Password = MasterPlainBox.Text; }
-        finally { settingLockPassword = false; }
-        UpdateCreatePasswordCues();
-    }
-
-    void ConfirmPlainChanged(object sender, TextChangedEventArgs e)
-    {
-        if (settingLockPassword) return;
-        settingLockPassword = true;
-        try { ConfirmBox.Password = ConfirmPlainBox.Text; }
-        finally { settingLockPassword = false; }
+        masterField.Clear();
+        confirmField.Clear();
+        masterField.SetRevealed(false);
+        confirmField.SetRevealed(false);
         UpdateCreatePasswordCues();
     }
 
     void UpdateCreatePasswordCues()
     {
-        var pw = CurrentMasterPassword;
-        var cf = CurrentConfirmPassword;
+        var pw = masterField.Value;
+        var cf = confirmField.Value;
 
         if (pw.Length >= 8)
         {
@@ -293,9 +314,9 @@ public partial class MainWindow : Window
     void HideSensitiveInputs()
     {
         HideKey();
-        if (editKeyRevealed) SetEditKeyRevealed(false);
-        if (masterRevealed) SetMasterRevealed(false);
-        if (confirmRevealed) SetConfirmRevealed(false);
+        if (editKeyField.IsRevealed) editKeyField.SetRevealed(false);
+        if (masterField.IsRevealed) masterField.SetRevealed(false);
+        if (confirmField.IsRevealed) confirmField.SetRevealed(false);
     }
 
     void ShowLockScreen(string? message = null)
@@ -310,7 +331,7 @@ public partial class MainWindow : Window
         QuickUnlockButton.Visibility = !creating && DeviceUnlock.IsEnabled(paths) ? Visibility.Visible : Visibility.Collapsed;
         HideRecoveryPanel();
         LockError.Visibility = Visibility.Collapsed;
-        Dispatcher.BeginInvoke(() => MasterBox.Focus(), DispatcherPriority.Input);
+        Dispatcher.BeginInvoke(() => masterField.Focus(), DispatcherPriority.Input);
     }
 
     void ShowLockError(string text)
@@ -348,8 +369,8 @@ public partial class MainWindow : Window
     {
         if (e.Key != Key.Enter) return;
         e.Handled = true;
-        if ((sender == MasterBox || sender == MasterPlainBox) && ConfirmPanel.Visibility == Visibility.Visible && CurrentConfirmPassword.Length == 0)
-            (confirmRevealed ? (Control)ConfirmPlainBox : ConfirmBox).Focus();
+        if (masterField.Owns(sender) && ConfirmPanel.Visibility == Visibility.Visible && confirmField.Value.Length == 0)
+            confirmField.Focus();
         else
             UnlockClick(sender, e);
     }
@@ -357,12 +378,12 @@ public partial class MainWindow : Window
     async void UnlockClick(object sender, RoutedEventArgs e)
     {
         if (!UnlockButton.IsEnabled) return;
-        var password = CurrentMasterPassword;
+        var password = masterField.Value;
         bool creating = IsCreating;
         if (creating)
         {
             if (password.Length < 8) { ShowLockError("主密码至少 8 位。可以用一句只有你知道的话。"); return; }
-            if (password != CurrentConfirmPassword) { ShowLockError("两次输入的主密码不一样。"); return; }
+            if (password != confirmField.Value) { ShowLockError("两次输入的主密码不一样。"); return; }
         }
         else if (password.Length == 0) { ShowLockError("请输入主密码。"); return; }
 
@@ -385,8 +406,7 @@ public partial class MainWindow : Window
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            MasterBox.SelectAll();
-            MasterBox.Focus();
+            masterField.SelectAllAndFocus();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -404,11 +424,11 @@ public partial class MainWindow : Window
     async void RestoreBackupClick(object sender, RoutedEventArgs e)
     {
         if (!RestoreBackupButton.IsEnabled || IsCreating) return;
-        var password = MasterBox.Password;
+        var password = masterField.Value;
         if (password.Length == 0)
         {
             ShowLockError("请输入主密码以验证并恢复备份。");
-            MasterBox.Focus();
+            masterField.Focus();
             return;
         }
 
@@ -433,8 +453,7 @@ public partial class MainWindow : Window
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            if (masterRevealed) { MasterPlainBox.SelectAll(); MasterPlainBox.Focus(); }
-            else { MasterBox.SelectAll(); MasterBox.Focus(); }
+            masterField.SelectAllAndFocus();
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -1189,9 +1208,9 @@ public partial class MainWindow : Window
         editBaseline = restoredBaseline?.Clone() ?? entry?.Clone() ?? new ApiEntry();
         draft = restoredDraft ?? entry?.Clone() ?? new ApiEntry();
         HideKey();
-        SetEditKeyRevealed(false);
+        editKeyField.SetRevealed(false);
         fill = new DraftFill(draft);
-        SetPassword(draft.Key);
+        editKeyField.SetValue(draft.Key);
         draft.PropertyChanged += DraftChanged;
         EditView.DataContext = draft;
         EditTitle.Text = entry is null ? "新增 API Key" : "编辑「" + entry.DisplayName + "」";
@@ -1202,7 +1221,7 @@ public partial class MainWindow : Window
         EmptyView.Visibility = DetailView.Visibility = Visibility.Collapsed;
         EditView.Visibility = Visibility.Visible;
         EditView.ScrollToTop();
-        Dispatcher.BeginInvoke(() => (entry is null ? (Control)KeyInput : NameInput).Focus(), DispatcherPriority.Input);
+        Dispatcher.BeginInvoke(() => { if (entry is null) editKeyField.Focus(); else NameInput.Focus(); }, DispatcherPriority.Input);
     }
 
     void DismissRecoveryClick(object sender, RoutedEventArgs e) => RecoveryBanner.Visibility = Visibility.Collapsed;
@@ -1230,78 +1249,18 @@ public partial class MainWindow : Window
             fill.Conflict ? "SystemFillColorCriticalBrush" : "AccentTextFillColorPrimaryBrush");
     }
 
-    void SetEditKeyRevealed(bool revealed)
+    void OnEditKeyChanged(string value)
     {
-        settingKey = true;
-        try
-        {
-            if (revealed)
-            {
-                KeyPlainInput.Text = KeyInput.Password;
-                KeyInput.Visibility = Visibility.Collapsed;
-                KeyPlainInput.Visibility = Visibility.Visible;
-            }
-            else
-            {
-                if (editKeyRevealed) KeyInput.Password = KeyPlainInput.Text;
-                KeyPlainInput.Visibility = Visibility.Collapsed;
-                KeyInput.Visibility = Visibility.Visible;
-            }
-            editKeyRevealed = revealed;
-        }
-        finally { settingKey = false; }
-        EditKeyRevealGlyph.Text = revealed ? "\uED1A" : "\uE890";
-        EditKeyRevealButton.ToolTip = revealed ? "隐藏" : "显示";
-    }
-
-    void ToggleEditKeyRevealClick(object sender, RoutedEventArgs e)
-    {
-        SetEditKeyRevealed(!editKeyRevealed);
-        if (editKeyRevealed)
-        {
-            KeyPlainInput.Focus();
-            KeyPlainInput.CaretIndex = KeyPlainInput.Text.Length;
-        }
-        else
-        {
-            KeyInput.Focus();
-        }
-    }
-
-    void SetPassword(string value)
-    {
-        settingKey = true;
-        try
-        {
-            KeyInput.Password = value;
-            KeyPlainInput.Text = value;
-        }
-        finally { settingKey = false; }
-    }
-
-    void KeyInputChanged(object sender, RoutedEventArgs e)
-    {
-        if (settingKey || fill is null) return;
-        fill.SetKey(KeyInput.Password);
+        if (fill is null) return;
+        fill.SetKey(value);
         ShowEditError(null);
-        UpdateFillHint();
-    }
-
-    void KeyPlainInputChanged(object sender, TextChangedEventArgs e)
-    {
-        if (settingKey || fill is null) return;
-        settingKey = true;
-        try { KeyInput.Password = KeyPlainInput.Text; }
-        finally { settingKey = false; }
-        fill.SetKey(KeyPlainInput.Text);
-        EditError.Visibility = Visibility.Collapsed;
         UpdateFillHint();
     }
 
     void FillFrom(EnvCandidate item)
     {
         if (fill is null) return;
-        SetPassword(item.Value);
+        editKeyField.SetValue(item.Value);
         fill.SetKey(item.Value, item.Name);
         ShowEditError(null);
         UpdateFillHint();
@@ -1439,8 +1398,8 @@ public partial class MainWindow : Window
         draft = null;
         editBaseline = null;
         fill = null;
-        SetEditKeyRevealed(false);
-        SetPassword("");
+        editKeyField.SetRevealed(false);
+        editKeyField.Clear();
         KeyGuessHint.Text = "";
         ShowEditError(null);
         RecoveryBanner.Visibility = Visibility.Collapsed;
