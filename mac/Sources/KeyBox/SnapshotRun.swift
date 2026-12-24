@@ -90,6 +90,33 @@ private final class Runner {
         }
     }
 
+    private var sidebarTable: NSTableView? {
+        (mainWindow?.contentView?.superview).flatMap { root in descendants(of: root).compactMap { $0 as? NSTableView }.first }
+    }
+
+    /// Rows that come back must not leave the list scrolled under the filters, or without the keyboard focus.
+    func checkListAfterFilters() async {
+        guard let before = sidebarTable else { return check("sidebar list exists", false) }
+        let top = before.visibleRect.minY
+        before.window?.makeFirstResponder(before)
+        for (name, narrow, widen) in [
+            ("filter", { self.model.entryFilter = .stale }, { self.model.entryFilter = .all }),
+            ("search", { self.model.search = "gith" }, { self.model.search = "" }),
+        ] as [(String, () -> Void, () -> Void)] {
+            narrow()
+            await pause(0.4)
+            widen()
+            await pause(0.4)
+            let table = sidebarTable
+            let row = table?.selectedRow ?? -1
+            check("list is back at the top after a \(name)", table?.visibleRect.minY == top)
+            check("selected row stays visible after a \(name)", row >= 0 && table.map { $0.visibleRect.contains($0.rect(ofRow: row)) } == true)
+            check("keyboard focus stays in the list after a \(name)", table != nil && table?.window?.firstResponder === table)
+        }
+        model.resetFilters()
+        await pause(0.4)
+    }
+
     /// Started from a script the window can stay in the background, with grey titles and buttons.
     func bringToFront() async {
         if NSApp.isActive { return }
@@ -132,6 +159,10 @@ private final class Runner {
             await shot("20-lock-\(suffix)")
             await model.unlock(password: password)
             check("demo vault opens in the \(suffix) appearance", model.entries.count == entries.count)
+            if name == .aqua {
+                await pause(0.5)
+                await checkListAfterFilters()
+            }
             await shot("21-list-\(suffix)", clean: true)
             model.applyHygieneFilter(.stale)
             await shot("22-rotation-\(suffix)", clean: true)
