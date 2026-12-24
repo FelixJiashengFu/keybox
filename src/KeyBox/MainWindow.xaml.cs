@@ -141,6 +141,20 @@ public partial class MainWindow : Window
     string CurrentMasterPassword => masterRevealed ? MasterPlainBox.Text : MasterBox.Password;
     string CurrentConfirmPassword => confirmRevealed ? ConfirmPlainBox.Text : ConfirmBox.Password;
 
+    void FocusMasterInput(bool selectAll = false)
+    {
+        if (masterRevealed)
+        {
+            if (selectAll) MasterPlainBox.SelectAll();
+            MasterPlainBox.Focus();
+        }
+        else
+        {
+            if (selectAll) MasterBox.SelectAll();
+            MasterBox.Focus();
+        }
+    }
+
     void ClearLockInputs()
     {
         settingLockPassword = true;
@@ -346,20 +360,6 @@ public partial class MainWindow : Window
         UnlockButton.Content = buttonText ?? (IsCreating ? "创建密钥匣" : "解锁");
     }
 
-    void FocusMasterInput(bool selectAll)
-    {
-        if (masterRevealed)
-        {
-            if (selectAll) MasterPlainBox.SelectAll();
-            MasterPlainBox.Focus();
-        }
-        else
-        {
-            if (selectAll) MasterBox.SelectAll();
-            MasterBox.Focus();
-        }
-    }
-
     void PasswordKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter) return;
@@ -401,8 +401,7 @@ public partial class MainWindow : Window
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            MasterBox.SelectAll();
-            MasterBox.Focus();
+            FocusMasterInput(selectAll: true);
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -424,7 +423,7 @@ public partial class MainWindow : Window
         if (password.Length == 0)
         {
             ShowLockError("请输入主密码以验证并恢复备份。");
-            FocusMasterInput(selectAll: false);
+            FocusMasterInput();
             return;
         }
 
@@ -1354,6 +1353,7 @@ public partial class MainWindow : Window
     void ShowEditError(string? message)
     {
         EditError.Text = message ?? "";
+        EditError.Visibility = Visibility.Visible;
         EditErrorBanner.Visibility = Shown(!string.IsNullOrEmpty(message));
     }
 
@@ -1438,7 +1438,7 @@ public partial class MainWindow : Window
         try { KeyInput.Password = KeyPlainInput.Text; }
         finally { settingKey = false; }
         fill.SetKey(KeyPlainInput.Text);
-        EditError.Visibility = Visibility.Collapsed;
+        ShowEditError(null);
         UpdateFillHint();
     }
 
