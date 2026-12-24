@@ -218,6 +218,41 @@ private final class Runner {
         await model.unlock(password: password)
         check("unlock brings all entries back", model.entries.count == 3)
 
+        // Export, then bring entries back by merging and by replacing.
+        let exported = model.paths.dir.appendingPathComponent("exported.json")
+        let export = await model.exportEncryptedBackup(to: exported)
+        check("backup exported", export.ok)
+        if let e = model.selected { await model.delete(e) }
+        let refused = await model.mergeFromBackupFile(url: exported, password: "wrong-password")
+        check("merge refuses a wrong backup password", !refused.ok && model.entries.count == 2 && !model.saving)
+        let merged = await model.mergeFromBackupFile(url: exported, password: password)
+        check("merge brings the deleted entry back", merged.ok && model.entries.count == 3 && !model.saving)
+        if let e = model.selected { await model.delete(e) }
+        let replaced = await model.replaceFromBackupFile(url: exported, password: password)
+        check("replace restores every entry and leaves the vault editable",
+              replaced.ok && model.entries.count == 3 && !model.saving && !model.backupBusy)
+        await shot("10-restored")
+
+        // An unfinished draft survives an automatic lock.
+        model.beginAdd()
+        model.draftChanged(.name, value: "写到一半的草稿")
+        model.lock("空闲后自动锁定", stashDirtyDraft: true)
+        // Meanwhile, age one key past the rotation threshold.
+        if let v = try? Vault.open(at: model.paths.vault, password: password) {
+            var aged = v.data.entries
+            aged[0].secretRotatedAt = Date().addingTimeInterval(-200 * 86_400)
+            try? await v.saveAsync(entries: aged)
+            v.close()
+        }
+        await model.unlock(password: password)
+        check("unfinished draft comes back after an automatic lock", model.draftRecovered && model.draft?.name == "写到一半的草稿")
+        await shot("11-draft-recovered")
+        model.cancelEdit()
+        model.applyHygieneFilter(.stale)
+        check("rotation filter keeps only the old key", model.filtered.count == 1 && model.selected?.isStale() == true)
+        await shot("12-rotation")
+        model.resetFilters()
+
         if let e = model.selected { await model.delete(e) }
         check("entry deleted", model.entries.count == 2)
         let onDisk = try? Vault.open(at: model.paths.vault, password: password)
