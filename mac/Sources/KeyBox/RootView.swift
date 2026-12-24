@@ -446,6 +446,11 @@ struct MainView: View {
                 focusSidebarSearchField()
             }
         }
+        .onChangeCompat(of: model.draft != nil) { editing in
+            // On macOS 26 an empty search field that is still presented takes the cursor back from the edit form,
+            // and the key pasted next would end up in the search field. The search text itself stays.
+            if editing { searchPresented = false }
+        }
         .onSubmit(of: .search) {
             if let e = model.selected { model.copyKey(e) }
         }
@@ -541,28 +546,46 @@ private func findSearchField(in view: NSView) -> NSSearchField? {
     return nil
 }
 
+/// See `VaultModel.rowGeneration`. The selection still uses the entry's own id, through the row's tag.
+private struct SidebarRow: Identifiable {
+    struct ID: Hashable {
+        let generation: Int
+        let entry: ApiEntry.ID
+    }
+    let id: ID
+    let entry: ApiEntry
+}
+
 struct SidebarView: View {
     @EnvironmentObject var model: VaultModel
 
     var body: some View {
         let items = model.filtered
-        List(items, selection: $model.selection) { entry in
-            EntryRow(entry: entry).tag(entry.id)
-        }
-        .contextMenu(forSelectionType: String.self) { ids in
-            if let id = ids.first, let e = model.entry(id) {
-                Button(e.pinLabel) { Task { await model.togglePin(e) } }
-                Divider()
-                Button("复制 API Key") { model.copyKey(e) }
-                Button("编辑") { model.beginEdit(e) }
-                Button("以此新建（保留配置）") { model.beginDuplicate(e) }
-                Divider()
-                Button("删除", role: .destructive) { model.requestDelete(e) }
+        let rows = items.map { SidebarRow(id: .init(generation: model.rowGeneration, entry: $0.id), entry: $0) }
+        ScrollViewReader { proxy in
+            List(rows, selection: $model.selection) { row in
+                EntryRow(entry: row.entry).tag(row.entry.id)
             }
-        } primaryAction: { ids in
-            if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
+            .contextMenu(forSelectionType: String.self) { ids in
+                if let id = ids.first, let e = model.entry(id) {
+                    Button(e.pinLabel) { Task { await model.togglePin(e) } }
+                    Divider()
+                    Button("复制 API Key") { model.copyKey(e) }
+                    Button("编辑") { model.beginEdit(e) }
+                    Button("以此新建（保留配置）") { model.beginDuplicate(e) }
+                    Divider()
+                    Button("删除", role: .destructive) { model.requestDelete(e) }
+                }
+            } primaryAction: { ids in
+                if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
+            }
+            .onDeleteCommand { if let e = model.selected { model.requestDelete(e) } }
+            .onChangeCompat(of: model.rowGeneration) { generation in
+                // Not under someone typing a search: on macOS 15 the search field would scroll away with the list.
+                guard let id = model.selection, !isEditingSearch else { return }
+                proxy.scrollTo(SidebarRow.ID(generation: generation, entry: id), anchor: .center)
+            }
         }
-        .onDeleteCommand { if let e = model.selected { model.requestDelete(e) } }
         .disabled(model.draft != nil || model.saving)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !model.entries.isEmpty {
@@ -611,6 +634,10 @@ struct SidebarView: View {
         }
     }
 
+    private var isEditingSearch: Bool {
+        (NSApp.keyWindow?.firstResponder as? NSTextView)?.delegate is NSSearchField
+    }
+
     private func visibleFilters(for stats: VaultStats) -> [EntryFilter] {
         var filters: [EntryFilter] = [.all, .pinned, .testable]
         if stats.stale > 0 || model.entryFilter == .stale { filters.append(.stale) }
@@ -634,6 +661,30 @@ struct SidebarView: View {
     }
 }
 
+/// A selected row turns accent-coloured while the list has the keyboard focus. There a blue icon disappears
+/// and an orange one is hard to see, so both take the colour of the selected text.
+private struct RowIconColor: ViewModifier {
+    let color: Color
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content.modifier(ProminenceAware(color: color))
+        } else {
+            content.foregroundStyle(.secondary) // adapts to the selection by itself, but has no colour
+        }
+    }
+
+    @available(macOS 14, *)
+    private struct ProminenceAware: ViewModifier {
+        let color: Color
+        @Environment(\.backgroundProminence) private var prominence
+
+        func body(content: Content) -> some View {
+            content.foregroundStyle(prominence == .increased ? Color(nsColor: .alternateSelectedControlTextColor) : color)
+        }
+    }
+}
+
 struct EntryRow: View {
     let entry: ApiEntry
 
@@ -650,13 +701,13 @@ struct EntryRow: View {
             if entry.isStale() {
                 Image(systemName: "clock.badge.exclamationmark")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .modifier(RowIconColor(color: .orange))
                     .help("密钥已 \(entry.secretAgeDays()) 天未轮换，建议检查轮换")
             }
             if entry.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(Color.accentColor)
+                    .modifier(RowIconColor(color: .accentColor))
                     .help("已置顶")
             }
         }

@@ -146,8 +146,17 @@ final class VaultModel: ObservableObject {
         return "离开编辑前，是否保存当前未保存的新建密钥？"
     }
 
+    /// Changes when rows come back into the list, for example after a filter is cleared, and gives every row of
+    /// `SidebarView` a new identity. If a row stayed while others came in above it, AppKit would hold it still and
+    /// re-enter its own row height calculation: it logs a "reentrant operation" warning that is to become an
+    /// assert, and on macOS 26 the list ends up scrolled under the filter buttons.
+    /// Only the rows change, not the list: it holds the keyboard focus and, on macOS 15, the search field.
+    private(set) var rowGeneration = 0
+
     private func rebuildFiltered() {
+        let shown = Set(filtered.map(\.id))
         filtered = filterCache.update(entries: entries, query: search, filter: entryFilter)
+        if filtered.contains(where: { !shown.contains($0.id) }) { rowGeneration &+= 1 }
     }
 
     /// The app may stay open for days; ages and the 180-day filter move on at midnight.

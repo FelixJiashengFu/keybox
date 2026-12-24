@@ -41,6 +41,17 @@ private final class Runner {
         try? await Task.sleep(for: .seconds(seconds))
     }
 
+    /// For what the window does in its own time: a fixed pause is too short on a busy CI runner.
+    @discardableResult
+    func wait(upTo seconds: Double = 5, for condition: () -> Bool) async -> Bool {
+        let end = ContinuousClock.now + .seconds(seconds)
+        while !condition() {
+            if ContinuousClock.now >= end { return false }
+            await pause(0.05)
+        }
+        return true
+    }
+
     var mainWindow: NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.title == "密钥匣" } ?? NSApp.windows.first { $0.isVisible }
     }
@@ -90,6 +101,96 @@ private final class Runner {
         }
     }
 
+    private var sidebarTable: NSTableView? {
+        (mainWindow?.contentView?.superview).flatMap { root in descendants(of: root).compactMap { $0 as? NSTableView }.first }
+    }
+
+    /// Rows that come back must not leave the list scrolled under the filters, or take the keyboard focus away.
+    func checkListAfterFilters() async {
+        let start = ContinuousClock.now
+        await wait { (sidebarTable?.selectedRow ?? -1) >= 0 }
+        guard let before = sidebarTable else { return check("sidebar list exists", false) }
+        print("  --   list shown after \(start.duration(to: .now))")
+        await pause(0.5)
+        let top = before.visibleRect.minY
+        before.window?.makeFirstResponder(before)
+        for (name, narrow, widen) in [
+            ("filter", { self.model.entryFilter = .stale }, { self.model.entryFilter = .all }),
+            ("search", { self.model.search = "gith" }, { self.model.search = "" }),
+        ] as [(String, () -> Void, () -> Void)] {
+            narrow()
+            await pause(0.4)
+            widen()
+            await pause(0.4)
+            check("list is back at the top after a \(name)", await wait { sidebarTable?.visibleRect.minY == top })
+            check("selected row stays visible after a \(name)", await wait {
+                guard let table = sidebarTable, table.selectedRow >= 0 else { return false }
+                return table.visibleRect.contains(table.rect(ofRow: table.selectedRow))
+            })
+            let table = sidebarTable
+            check("keyboard focus stays in the list after a \(name)", table != nil && table?.window?.firstResponder === table)
+        }
+        if let table = sidebarTable { table.window?.makeFirstResponder(table) }
+        model.entryFilter = .stale
+        await pause(0.4)
+        model.resetFilters()
+        model.beginAdd()
+        let inKeyField = { (self.mainWindow?.firstResponder as? NSTextView)?.delegate is NSSecureTextField }
+        await wait(for: inKeyField)
+        await pause(0.3)
+        check("a new key can be typed right after a filter is reset", inKeyField())
+        model.cancelEdit()
+        await pause(0.4)
+        mainWindow?.makeFirstResponder(nil) // the screenshots that follow show the list without the focus
+    }
+
+    private var typingInSearch: Bool { (mainWindow?.firstResponder as? NSTextView)?.delegate is NSSearchField }
+
+    private func focusSearch() async {
+        model.requestFocusSearch()
+        await wait { typingInSearch }
+        await pause(0.3)
+    }
+
+    /// Real edits in the search field: on macOS 15 it is a row of the list itself.
+    /// Runs last, because on macOS 26 the field takes the focus back from the list.
+    func checkSearchTyping() async {
+        await focusSearch()
+        var typing = true
+        for step in ["g", "i", "t", "h", nil, nil, nil, nil] as [String?] {
+            let editor = mainWindow?.firstResponder as? NSTextView
+            if !(editor?.delegate is NSSearchField) { typing = false }
+            if let step {
+                editor?.insertText(step, replacementRange: NSRange(location: NSNotFound, length: 0))
+            } else {
+                editor?.deleteBackward(nil)
+            }
+            await pause(0.15)
+        }
+        check("search field can be typed in and cleared again", typing && model.search.isEmpty && model.filtered.count == model.entries.count)
+
+        // The form takes the cursor from the search field, or the key pasted next would end up there.
+        guard let entry = model.selected else { return check("an entry is selected after a search", false) }
+        for (form, open, field) in [
+            ("a new key", { self.model.beginAdd() }, \.key),
+            ("an edit", { self.model.beginEdit(entry) }, \.name),
+            ("a copy", { self.model.beginDuplicate(entry) }, \.key),
+        ] as [(String, () -> Void, KeyPath<ApiEntry, String>)] {
+            await focusSearch()
+            open()
+            await wait(upTo: 2) { mainWindow?.firstResponder is NSTextView && !typingInSearch }
+            await pause(0.3)
+            let before = model.draft?[keyPath: field]
+            (mainWindow?.firstResponder as? NSTextView)?.insertText("typed", replacementRange: NSRange(location: NSNotFound, length: 0))
+            await pause(0.3)
+            check("typing goes into the form when \(form) is opened from the search field",
+                  model.search.isEmpty && model.draft != nil && model.draft?[keyPath: field] != before)
+            model.cancelEdit()
+            model.search = ""
+            await pause(0.4)
+        }
+    }
+
     /// Started from a script the window can stay in the background, with grey titles and buttons.
     func bringToFront() async {
         if NSApp.isActive { return }
@@ -132,6 +233,7 @@ private final class Runner {
             await shot("20-lock-\(suffix)")
             await model.unlock(password: password)
             check("demo vault opens in the \(suffix) appearance", model.entries.count == entries.count)
+            if name == .aqua { await checkListAfterFilters() }
             await shot("21-list-\(suffix)", clean: true)
             model.applyHygieneFilter(.stale)
             await shot("22-rotation-\(suffix)", clean: true)
@@ -140,8 +242,16 @@ private final class Runner {
             model.draftChanged(.key, value: "Authorization: Bearer sk-ant-api03-FAKEanotherKey00000000000000wxyz", paste: true)
             await shot("23-edit-\(suffix)", clean: true)
             model.cancelEdit()
+            // The selected row is accent-coloured only while the list has the focus. Its icons must stay visible.
+            await pause(0.4)
+            if let table = sidebarTable { table.window?.makeFirstResponder(table) }
+            await shot("24-list-focused-\(suffix)", clean: true)
+            model.applyHygieneFilter(.stale)
+            await shot("25-rotation-focused-\(suffix)", clean: true)
+            model.resetFilters()
         }
         NSApp.appearance = nil
+        await checkSearchTyping()
     }
 
     func run() async -> Int32 {
