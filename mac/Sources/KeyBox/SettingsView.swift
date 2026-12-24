@@ -95,7 +95,7 @@ struct SettingsView: View {
                             Button("未填变量名 \(stats.missingEnvVar)") {
                                 openHygieneFilter(.missingEnvVar)
                             }
-                            .modifier(VaultSecondaryAction())
+                            .modifier(VaultAction(prominent: false))
                             .controlSize(.small)
                             .disabled(stats.missingEnvVar == 0 || model.draft != nil || model.saving)
                             .help("在主窗口筛选未填环境变量名的条目")
@@ -103,7 +103,7 @@ struct SettingsView: View {
                             Button("超 \(VaultStats.staleDaysThreshold) 天未轮换 \(stats.stale)") {
                                 openHygieneFilter(.stale)
                             }
-                            .modifier(VaultSecondaryAction())
+                            .modifier(VaultAction(prominent: false))
                             .controlSize(.small)
                             .disabled(stats.stale == 0 || model.draft != nil || model.saving)
                             .help("在主窗口筛选超过 \(VaultStats.staleDaysThreshold) 天未轮换的条目")
@@ -115,13 +115,13 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     Button(model.exportingBackup ? "正在导出…" : "导出加密备份…", action: exportEncryptedBackup)
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .disabled(dataActionsDisabled)
                     Button("从加密备份导入/恢复…", action: pickBackupToImport)
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .disabled(dataActionsDisabled)
                     Button("在访达中显示", action: showInFinder)
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                     if model.exportingBackup || model.restoringBackup {
                         ProgressView().controlSize(.small)
                     }
