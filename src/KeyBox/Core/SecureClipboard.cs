@@ -1,7 +1,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
-using System.Windows.Threading;
 
 namespace KeyBox.Core;
 
@@ -12,9 +11,7 @@ namespace KeyBox.Core;
 public static partial class SecureClipboard
 {
     const string Marker = "KeyBox.ProtectedCopy";
-    static readonly uint markerId = RegisterClipboardFormat(Marker);
-    static uint copiedSequence;
-    static DispatcherTimer? timer;
+    static readonly SecureClipboardController controller = new(new Win32ClipboardBackend());
 
     [LibraryImport("user32.dll", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial uint RegisterClipboardFormat(string name);
@@ -38,84 +35,54 @@ public static partial class SecureClipboard
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool CloseClipboard();
 
-    public static void Copy(string text, int clearAfterSeconds)
-    {
-        var data = new DataObject();
-        data.SetText(text, TextDataFormat.UnicodeText);
-        data.SetData(Marker, new MemoryStream(new byte[4]));
-        data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[4]));
-        data.SetData("CanIncludeInClipboardHistory", new MemoryStream(BitConverter.GetBytes(0)));
-        data.SetData("CanUploadToCloudClipboard", new MemoryStream(BitConverter.GetBytes(0)));
-        Retry(() => Clipboard.SetDataObject(data, copy: true));
-        copiedSequence = GetClipboardSequenceNumber();
+    public static Task CopyAsync(string text, int clearAfterSeconds, CancellationToken cancellationToken = default) =>
+        controller.CopyAsync(text, clearAfterSeconds, cancellationToken);
 
-        timer?.Stop();
-        if (clearAfterSeconds <= 0) return;
-        timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(clearAfterSeconds) };
-        timer.Tick += RetryClear;
-        timer.Start();
-    }
-
-    public static string ReadPaste()
-    {
-        var text = "";
-        Retry(() => text = Clipboard.GetText(TextDataFormat.UnicodeText));
-        return text;
-    }
+    public static Task<string> ReadPasteAsync(CancellationToken cancellationToken = default) =>
+        controller.ReadPasteAsync(cancellationToken);
 
     /// <summary>Returns true if the clipboard still holds the last secret we copied.</summary>
-    public static bool StillOwnsClipboard() =>
-        copiedSequence != 0 && copiedSequence == GetClipboardSequenceNumber();
+    public static bool StillOwnsClipboard() => controller.StillOwnsClipboard();
 
     /// <summary>Ordinary copy for things that are not secret (a Base URL).</summary>
-    public static void CopyPlain(string text)
-    {
-        timer?.Stop();
-        copiedSequence = 0;
-        Retry(() => Clipboard.SetDataObject(text, copy: true));
-    }
+    public static Task CopyPlainAsync(string text, CancellationToken cancellationToken = default) =>
+        controller.CopyPlainAsync(text, cancellationToken);
 
-    /// <summary>Clears the clipboard only if it still contains the last secret we copied.</summary>
-    public static void ClearIfOurs()
+    /// <summary>Clears the clipboard asynchronously only if it still contains the last secret we copied.</summary>
+    public static Task ClearIfOursAsync(CancellationToken cancellationToken = default) =>
+        controller.ClearIfOursAsync(cancellationToken);
+
+    /// <summary>Fast single-attempt synchronous clear for window shutdown when the WPF Dispatcher is stopping.</summary>
+    public static void ClearIfOursImmediate() => controller.ClearIfOursImmediate();
+
+    sealed class Win32ClipboardBackend : ISecureClipboardBackend
     {
-        timer?.Stop();
-        if (copiedSequence == 0) return;
-        // Check ownership and clear under the same lock. Don't read someone else's clipboard
-        // or hold a second copy of the secret just to test whether the clipboard changed.
-        for (int attempt = 0; attempt < 6; attempt++)
+        uint? markerId;
+        uint MarkerId => markerId ??= RegisterClipboardFormat(Marker);
+
+        public void SetProtectedText(string text)
         {
-            if (OpenClipboard(IntPtr.Zero))
-            {
-                try
-                {
-                    if (copiedSequence != GetClipboardSequenceNumber() ||
-                        !IsClipboardFormatAvailable(markerId) || EmptyClipboard())
-                    {
-                        copiedSequence = 0;
-                        return;
-                    }
-                }
-                finally { CloseClipboard(); }
-            }
-            Thread.Sleep(35);
+            var data = new DataObject();
+            data.SetText(text, TextDataFormat.UnicodeText);
+            data.SetData(Marker, new MemoryStream(new byte[4]));
+            data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[4]));
+            data.SetData("CanIncludeInClipboardHistory", new MemoryStream(BitConverter.GetBytes(0)));
+            data.SetData("CanUploadToCloudClipboard", new MemoryStream(BitConverter.GetBytes(0)));
+            Clipboard.SetDataObject(data, copy: true);
         }
-        // Retry later if another program kept it open, including during a lock.
-        timer ??= new DispatcherTimer();
-        timer.Interval = TimeSpan.FromSeconds(1);
-        timer.Tick -= RetryClear;
-        timer.Tick += RetryClear;
-        timer.Start();
-    }
 
-    static void RetryClear(object? sender, EventArgs e) => ClearIfOurs();
+        public string GetText() => Clipboard.GetText(TextDataFormat.UnicodeText);
 
-    // Another program can hold the clipboard open for a moment (CLIPBRD_E_CANT_OPEN).
-    static void Retry(Action action)
-    {
-        for (int attempt = 0; ; attempt++)
-        {
-            try { action(); return; }
-            catch (ExternalException ex) when (ex.ErrorCode == unchecked((int)0x800401D0) && attempt < 12) { Thread.Sleep(40); }
-        }
+        public void SetPlainText(string text) => Clipboard.SetDataObject(text, copy: true);
+
+        public uint GetSequenceNumber() => GetClipboardSequenceNumber();
+
+        public bool TryOpenClipboard() => OpenClipboard(IntPtr.Zero);
+
+        public bool IsMarkerFormatAvailable() => IsClipboardFormatAvailable(MarkerId);
+
+        public bool EmptyClipboard() => SecureClipboard.EmptyClipboard();
+
+        public void CloseClipboard() => SecureClipboard.CloseClipboard();
     }
 }
