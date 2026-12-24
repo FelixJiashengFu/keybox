@@ -130,14 +130,30 @@ private final class Runner {
             let table = sidebarTable
             check("keyboard focus stays in the list after a \(name)", table != nil && table?.window?.firstResponder === table)
         }
-        // Real edits in the search field: on macOS 15 it is a row of the list itself.
+        if let table = sidebarTable { table.window?.makeFirstResponder(table) }
+        model.entryFilter = .stale
+        await pause(0.4)
+        model.resetFilters()
+        model.beginAdd()
+        let inKeyField = { (self.mainWindow?.firstResponder as? NSTextView)?.delegate is NSSecureTextField }
+        await wait(for: inKeyField)
+        await pause(0.3)
+        check("a new key can be typed right after a filter is reset", inKeyField())
+        model.cancelEdit()
+        await pause(0.4)
+        mainWindow?.makeFirstResponder(nil) // the screenshots that follow show the list without the focus
+    }
+
+    /// Real edits in the search field: on macOS 15 it is a row of the list itself.
+    /// Runs last, because on macOS 26 the field does not give the focus back by itself.
+    func checkSearchTyping() async {
         model.requestFocusSearch()
-        await wait { mainWindow?.firstResponder is NSTextView }
+        await wait { (mainWindow?.firstResponder as? NSTextView)?.delegate is NSSearchField }
         await pause(0.3)
         var typing = true
         for step in ["g", "i", "t", "h", nil, nil, nil, nil] as [String?] {
             let editor = mainWindow?.firstResponder as? NSTextView
-            if editor == nil { typing = false }
+            if !(editor?.delegate is NSSearchField) { typing = false }
             if let step {
                 editor?.insertText(step, replacementRange: NSRange(location: NSNotFound, length: 0))
             } else {
@@ -146,18 +162,6 @@ private final class Runner {
             await pause(0.15)
         }
         check("search field can be typed in and cleared again", typing && model.search.isEmpty && model.filtered.count == model.entries.count)
-
-        if let table = sidebarTable { table.window?.makeFirstResponder(table) }
-        model.entryFilter = .stale
-        await pause(0.4)
-        model.resetFilters()
-        model.beginAdd()
-        await wait { mainWindow?.firstResponder is NSTextView }
-        await pause(0.3)
-        check("a new key can be typed right after a filter is reset", mainWindow?.firstResponder is NSTextView)
-        model.cancelEdit()
-        await pause(0.4)
-        mainWindow?.makeFirstResponder(nil) // the screenshots that follow show no focus ring
     }
 
     /// Started from a script the window can stay in the background, with grey titles and buttons.
@@ -218,9 +222,9 @@ private final class Runner {
             model.applyHygieneFilter(.stale)
             await shot("25-rotation-focused-\(suffix)", clean: true)
             model.resetFilters()
-            mainWindow?.makeFirstResponder(nil)
         }
         NSApp.appearance = nil
+        await checkSearchTyping()
     }
 
     func run() async -> Int32 {
