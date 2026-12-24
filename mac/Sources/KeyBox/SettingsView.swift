@@ -15,6 +15,9 @@ struct SettingsView: View {
     @State private var settingsError: String?
     @State private var quickUnlockError: String?
     @State private var exportStatus: (message: String, ok: Bool)?
+    @State private var exporting = false
+    @State private var isVisible = false
+    @State private var exportToken = UUID()
     @FocusState private var passwordFocus: PasswordField?
 
     var body: some View {
@@ -89,9 +92,10 @@ struct SettingsView: View {
                 Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改主密码时会同步更新备份。")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    Button("导出加密备份…", action: exportEncryptedBackup)
+                    Button(exporting ? "正在导出…" : "导出加密备份…", action: exportEncryptedBackup)
                         .modifier(VaultSecondaryAction())
-                        .disabled(!model.isUnlocked)
+                        .disabled(!model.isUnlocked || exporting)
+                    if exporting { ProgressView().controlSize(.small) }
                     Button("在访达中显示", action: showInFinder)
                         .modifier(VaultSecondaryAction())
                 }
@@ -114,9 +118,17 @@ struct SettingsView: View {
                 settingsError = nil
                 quickUnlockError = nil
                 exportStatus = nil
+                exporting = false
+                exportToken = UUID()
             }
         }
-        .onDisappear { clearPasswords() }
+        .onAppear { isVisible = true }
+        .onDisappear {
+            isVisible = false
+            exporting = false
+            exportToken = UUID()
+            clearPasswords()
+        }
         .frame(width: 540, height: 640)
     }
 
@@ -154,6 +166,7 @@ struct SettingsView: View {
     }
 
     private func exportEncryptedBackup() {
+        guard model.isUnlocked, !exporting, let activeVault = model.vault else { return }
         let panel = NSSavePanel()
         panel.title = "导出加密备份"
         panel.allowedContentTypes = [.json]
@@ -163,11 +176,28 @@ struct SettingsView: View {
         panel.nameFieldStringValue = "keybox-backup-\(formatter.string(from: Date())).json"
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let dest = panel.url else { return }
-        do {
-            try Vault.exportEncryptedBackup(from: model.paths.vault, to: dest)
-            exportStatus = ("已导出加密备份：" + dest.path, true)
-        } catch {
-            exportStatus = (error.localizedDescription, false)
+        guard model.vault === activeVault, !exporting, isVisible else { return }
+
+        let source = model.paths.vault
+        let token = UUID()
+        exportToken = token
+        exporting = true
+        exportStatus = nil
+
+        Task { @MainActor in
+            let result: (message: String, ok: Bool) = await Task.detached(priority: .userInitiated) {
+                do {
+                    try Vault.exportEncryptedBackup(from: source, to: dest)
+                    return ("已导出加密备份：" + dest.path, true)
+                } catch {
+                    return (error.localizedDescription, false)
+                }
+            }.value
+
+            guard exportToken == token else { return }
+            exporting = false
+            guard isVisible, model.vault === activeVault else { return }
+            exportStatus = result
         }
     }
 

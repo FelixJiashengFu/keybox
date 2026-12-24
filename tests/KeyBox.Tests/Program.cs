@@ -320,8 +320,61 @@ try
         () => Vault.ExportEncryptedBackup(exportSource, Vault.BackupPath(exportSource)));
     var badSrc = Path.Combine(tmp, "bad-export.json");
     File.WriteAllText(badSrc, "not-json");
+    var badOut = Path.Combine(tmp, "never.json");
     Throws<InvalidDataException>("ExportEncryptedBackup refuses corrupt source",
-        () => Vault.ExportEncryptedBackup(badSrc, Path.Combine(tmp, "never.json")));
+        () => Vault.ExportEncryptedBackup(badSrc, badOut));
+    Check("ExportEncryptedBackup does not create destination on corrupt source", !File.Exists(badOut));
+
+    // Single-pass header validation rejects invalid format/iterations/empty/oversized without writing destination
+    var validNode = JsonNode.Parse(File.ReadAllText(exportSource))!;
+    validNode["format"] = "other-format";
+    var badFormatSrc = Path.Combine(tmp, "bad-format.json");
+    var badFormatOut = Path.Combine(tmp, "bad-format-out.json");
+    File.WriteAllText(badFormatSrc, validNode.ToJsonString());
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses unknown format header",
+        () => Vault.ExportEncryptedBackup(badFormatSrc, badFormatOut));
+    Check("ExportEncryptedBackup does not create destination on invalid format", !File.Exists(badFormatOut));
+
+    var badIterNode = JsonNode.Parse(File.ReadAllText(exportSource))!;
+    badIterNode["kdf"]!["iterations"] = 1_000;
+    var badIterSrc = Path.Combine(tmp, "bad-iter.json");
+    var badIterOut = Path.Combine(tmp, "bad-iter-out.json");
+    File.WriteAllText(badIterSrc, badIterNode.ToJsonString());
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses invalid iterations",
+        () => Vault.ExportEncryptedBackup(badIterSrc, badIterOut));
+    Check("ExportEncryptedBackup does not create destination on invalid iterations", !File.Exists(badIterOut));
+
+    var emptyExportSrc = Path.Combine(tmp, "empty-export.json");
+    var emptyExportOut = Path.Combine(tmp, "empty-export-out.json");
+    File.WriteAllBytes(emptyExportSrc, []);
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses empty source",
+        () => Vault.ExportEncryptedBackup(emptyExportSrc, emptyExportOut));
+    Check("ExportEncryptedBackup does not create destination on empty source", !File.Exists(emptyExportOut));
+
+    var hugeExportSrc = Path.Combine(tmp, "huge-export.json");
+    var hugeExportOut = Path.Combine(tmp, "huge-export-out.json");
+    File.WriteAllBytes(hugeExportSrc, new byte[16 * 1024 * 1024 + 1]);
+    Throws<InvalidDataException>("ExportEncryptedBackup refuses >16 MiB source",
+        () => Vault.ExportEncryptedBackup(hugeExportSrc, hugeExportOut));
+    Check("ExportEncryptedBackup does not create destination on >16 MiB source", !File.Exists(hugeExportOut));
+
+    // Single-pass validation with UTF-8 BOM preserves exact source bytes
+    var bomSrc = Path.Combine(tmp, "bom-export.json");
+    var bomOut = Path.Combine(tmp, "bom-export-out.json");
+    byte[] bomBytes = [.. Encoding.UTF8.Preamble, .. File.ReadAllBytes(exportSource)];
+    File.WriteAllBytes(bomSrc, bomBytes);
+    Vault.ExportEncryptedBackup(bomSrc, bomOut);
+    Check("ExportEncryptedBackup preserves UTF-8 BOM bytes", File.ReadAllBytes(bomOut).SequenceEqual(bomBytes));
+
+    // Offloaded background export preserves byte-for-byte output and reopens cleanly
+    var asyncExportDest = Path.Combine(tmp, "export-async", "keybox-backup.json");
+    Task.Run(() => Vault.ExportEncryptedBackup(exportSource, asyncExportDest)).GetAwaiter().GetResult();
+    Check("ExportEncryptedBackup via Task.Run writes identical encrypted bytes",
+        File.ReadAllBytes(exportSource).SequenceEqual(File.ReadAllBytes(asyncExportDest)));
+    var reopenedBackup = Vault.Open(asyncExportDest, "export-pass-123");
+    Check("Exported backup reopens with original password",
+        reopenedBackup.Data.Entries.Count == 1 && reopenedBackup.Data.Entries[0].Key == testableEntry.Key);
+    reopenedBackup.Close();
 
     Console.WriteLine("Cross-platform vault files (tests/fixtures)");
     var win = Fixtures.Check("windows-vault.json", "windows-expect.json");

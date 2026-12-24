@@ -142,8 +142,8 @@ public final class Vault {
         if resolvedDest == resolvedSource || resolvedDest == resolvedBackup {
             throw VaultError.corrupt("不能覆盖正在使用的密钥库或自动备份文件")
         }
-        _ = try readHeader(source)
         let data = try readBounded(source)
+        _ = try parseHeader(from: data)
         try FileManager.default.createDirectory(
             at: destination.deletingLastPathComponent(),
             withIntermediateDirectories: true,
@@ -411,7 +411,10 @@ public final class Vault {
     }
 
     static func readHeader(_ url: URL) throws -> Header {
-        let bytes = try readBounded(url)
+        try parseHeader(from: try readBounded(url))
+    }
+
+    static func parseHeader(from bytes: Data) throws -> Header {
         let header: Header
         do { header = try JSONDecoder().decode(Header.self, from: bytes) }
         catch { throw VaultError.corrupt("文件头解析失败") }

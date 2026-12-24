@@ -124,8 +124,8 @@ public sealed class Vault
             || string.Equals(fullDest, fullBackup, StringComparison.OrdinalIgnoreCase))
             throw new InvalidDataException("不能覆盖正在使用的密钥库或自动备份文件");
 
-        _ = ReadHeader(fullSource);
         var bytes = AppFile.ReadBytes(fullSource, MaxFileSize);
+        _ = ParseHeader(bytes);
         AppFile.Write(fullDest, bytes);
     }
 
@@ -436,9 +436,12 @@ public sealed class Vault
         }
     }
 
-    static VaultHeader ReadHeader(string filePath)
+    static VaultHeader ReadHeader(string filePath) =>
+        ParseHeader(AppFile.ReadBytes(filePath, MaxFileSize));
+
+    static VaultHeader ParseHeader(ReadOnlySpan<byte> bytes)
     {
-        var header = AppFile.Read<VaultHeader>(filePath, MaxFileSize);
+        var header = AppFile.Deserialize<VaultHeader>(bytes);
         if (header.Format != VaultHeader.FormatName || header.Version != 1 || header.Kdf.Name != KdfParams.Pbkdf2 || header.Cipher != VaultHeader.CipherName)
             throw new InvalidDataException("不认识的密钥库格式");
         ValidateIterations(header.Kdf.Iterations);
@@ -495,14 +498,16 @@ internal static class AppFile
         return bytes;
     }
 
-    public static T Read<T>(string path, int limit) where T : class
+    public static T Deserialize<T>(ReadOnlySpan<byte> bytes) where T : class
     {
-        var bytes = ReadBytes(path, limit);
-        var json = bytes.AsSpan();
+        var json = bytes;
         if (json.StartsWith(Encoding.UTF8.Preamble)) json = json[3..];
         try { return JsonSerializer.Deserialize<T>(json, Vault.Json) ?? throw new InvalidDataException("文件为空"); }
         catch (JsonException) { throw new InvalidDataException("文件格式异常"); }
     }
+
+    public static T Read<T>(string path, int limit) where T : class =>
+        Deserialize<T>(ReadBytes(path, limit));
 
     public static void Write(string path, byte[] content, bool createOnly = false, string? backup = null)
     {

@@ -554,4 +554,72 @@ final class VaultTests: XCTestCase {
         try Data("not-json".utf8).write(to: bad)
         XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: bad, to: dir.appendingPathComponent("never.json")))
     }
+
+    func testEncryptedBackupExportSinglePassValidationAndOffMainThread() async throws {
+        let src = dir.appendingPathComponent("single-pass/vault.json")
+        let vault = try Vault.create(at: src, password: "single-pass-secret", iterations: 100_000)
+        vault.data.entries = [
+            ApiEntry(name: "Test Key", provider: "OpenAI", key: "sk-single-pass-0123456789abcdef", envVar: "OPENAI_API_KEY")
+        ]
+        try vault.save()
+        vault.close()
+
+        let validBytes = try Data(contentsOf: src)
+        _ = try Vault.parseHeader(from: validBytes)
+
+        XCTAssertThrowsError(try Vault.parseHeader(from: Data("not-json".utf8))) {
+            XCTAssertEqual($0 as? VaultError, .corrupt("文件头解析失败"))
+        }
+
+        // Wrong format field in otherwise valid header JSON
+        var badFormatObj = try XCTUnwrap(JSONSerialization.jsonObject(with: validBytes) as? [String: Any])
+        badFormatObj["format"] = "other-format"
+        let badFormatData = try JSONSerialization.data(withJSONObject: badFormatObj)
+        XCTAssertThrowsError(try Vault.parseHeader(from: badFormatData)) {
+            XCTAssertEqual($0 as? VaultError, .corrupt("不认识的密钥库格式"))
+        }
+        let badFormatFile = dir.appendingPathComponent("bad-format.json")
+        let badFormatDest = dir.appendingPathComponent("bad-format-out.json")
+        try badFormatData.write(to: badFormatFile)
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: badFormatFile, to: badFormatDest)) {
+            XCTAssertEqual($0 as? VaultError, .corrupt("不认识的密钥库格式"))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: badFormatDest.path))
+
+        // Invalid KDF iterations
+        var badIterObj = try XCTUnwrap(JSONSerialization.jsonObject(with: validBytes) as? [String: Any])
+        var badKdf = try XCTUnwrap(badIterObj["kdf"] as? [String: Any])
+        badKdf["iterations"] = 1_000
+        badIterObj["kdf"] = badKdf
+        let badIterData = try JSONSerialization.data(withJSONObject: badIterObj)
+        XCTAssertThrowsError(try Vault.parseHeader(from: badIterData)) {
+            XCTAssertEqual($0 as? VaultError, .corrupt("参数异常"))
+        }
+
+        // Empty and oversized (> 16 MiB) files must be rejected before creating destination
+        let emptySrc = dir.appendingPathComponent("empty.json")
+        let emptyDest = dir.appendingPathComponent("empty-out.json")
+        try Data().write(to: emptySrc)
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: emptySrc, to: emptyDest))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: emptyDest.path))
+
+        let hugeSrc = dir.appendingPathComponent("huge.json")
+        let hugeDest = dir.appendingPathComponent("huge-out.json")
+        try Data(count: Vault.maxFileSize + 1).write(to: hugeSrc)
+        XCTAssertThrowsError(try Vault.exportEncryptedBackup(from: hugeSrc, to: hugeDest))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: hugeDest.path))
+
+        // Off-main-thread export via Task.detached preserves byte-for-byte output and 0o600 permissions
+        let asyncDest = dir.appendingPathComponent("detached/keybox-backup.json")
+        try await Task.detached(priority: .userInitiated) {
+            try Vault.exportEncryptedBackup(from: src, to: asyncDest)
+        }.value
+
+        XCTAssertEqual(try Data(contentsOf: asyncDest), validBytes)
+        XCTAssertEqual(try posixPermissions(of: asyncDest), 0o600)
+        let reopened = try Vault.open(at: asyncDest, password: "single-pass-secret")
+        defer { reopened.close() }
+        XCTAssertEqual(reopened.data.entries.count, 1)
+        XCTAssertEqual(reopened.data.entries[0].key, "sk-single-pass-0123456789abcdef")
+    }
 }

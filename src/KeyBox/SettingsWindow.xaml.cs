@@ -185,8 +185,9 @@ public partial class SettingsWindow : Window
         });
     }
 
-    void ExportBackupClick(object sender, RoutedEventArgs e)
+    async void ExportBackupClick(object sender, RoutedEventArgs e)
     {
+        if (!ExportBackupButton.IsEnabled || !vault.IsOpen) return;
         var dialog = new SaveFileDialog
         {
             Title = "导出加密备份",
@@ -196,18 +197,38 @@ public partial class SettingsWindow : Window
             OverwritePrompt = true,
         };
         if (dialog.ShowDialog(this) != true) return;
+        if (!IsVisible || !vault.IsOpen) return;
+
+        var sourcePath = paths.Vault;
+        var destinationPath = dialog.FileName;
+        ExportBackupButton.IsEnabled = false;
+        ExportStatus.Text = "正在导出…";
+        ExportStatus.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
+        ExportStatus.Visibility = Visibility.Visible;
         try
         {
-            Vault.ExportEncryptedBackup(paths.Vault, dialog.FileName);
-            ExportStatus.Text = "已导出加密备份：" + dialog.FileName;
+            await Task.Run(() => Vault.ExportEncryptedBackup(sourcePath, destinationPath));
+            if (!IsVisible || !vault.IsOpen) return;
+            ExportStatus.Text = "已导出加密备份：" + destinationPath;
             ExportStatus.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
+            ExportStatus.Visibility = Visibility.Visible;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
+            if (!IsVisible || !vault.IsOpen) return;
             ExportStatus.Text = ex is InvalidDataException ? ex.Message : "导出失败，请检查目标路径权限与磁盘空间。";
             ExportStatus.SetResourceReference(ForegroundProperty, "SystemFillColorCriticalBrush");
+            ExportStatus.Visibility = Visibility.Visible;
         }
-        ExportStatus.Visibility = Visibility.Visible;
+        finally
+        {
+            if (IsVisible && !vault.IsOpen)
+            {
+                ExportStatus.Text = "";
+                ExportStatus.Visibility = Visibility.Collapsed;
+            }
+            ExportBackupButton.IsEnabled = true;
+        }
     }
 
     void OpenFolderClick(object sender, RoutedEventArgs e) =>
