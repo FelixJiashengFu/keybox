@@ -656,6 +656,30 @@ struct SidebarView: View {
     }
 }
 
+/// A selected row turns accent-coloured while the list has the keyboard focus. There a blue icon disappears
+/// and an orange one is hard to see, so both take the colour of the selected text.
+private struct RowIconColor: ViewModifier {
+    let color: Color
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content.modifier(ProminenceAware(color: color))
+        } else {
+            content.foregroundStyle(.secondary) // adapts to the selection by itself, but has no colour
+        }
+    }
+
+    @available(macOS 14, *)
+    private struct ProminenceAware: ViewModifier {
+        let color: Color
+        @Environment(\.backgroundProminence) private var prominence
+
+        func body(content: Content) -> some View {
+            content.foregroundStyle(prominence == .increased ? Color(nsColor: .alternateSelectedControlTextColor) : color)
+        }
+    }
+}
+
 struct EntryRow: View {
     let entry: ApiEntry
 
@@ -672,13 +696,13 @@ struct EntryRow: View {
             if entry.isStale() {
                 Image(systemName: "clock.badge.exclamationmark")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .modifier(RowIconColor(color: .orange))
                     .help("密钥已 \(entry.secretAgeDays()) 天未轮换，建议检查轮换")
             }
             if entry.pinned {
                 Image(systemName: "pin.fill")
                     .font(.caption)
-                    .foregroundStyle(Color.accentColor)
+                    .modifier(RowIconColor(color: .accentColor))
                     .help("已置顶")
             }
         }

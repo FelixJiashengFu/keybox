@@ -157,6 +157,7 @@ private final class Runner {
         check("a new key can be typed right after a filter is reset", mainWindow?.firstResponder is NSTextView)
         model.cancelEdit()
         await pause(0.4)
+        mainWindow?.makeFirstResponder(nil) // the screenshots that follow show no focus ring
     }
 
     /// Started from a script the window can stay in the background, with grey titles and buttons.
@@ -210,6 +211,14 @@ private final class Runner {
             model.draftChanged(.key, value: "Authorization: Bearer sk-ant-api03-FAKEanotherKey00000000000000wxyz", paste: true)
             await shot("23-edit-\(suffix)", clean: true)
             model.cancelEdit()
+            // The selected row is accent-coloured only while the list has the focus. Its icons must stay visible.
+            await pause(0.4)
+            if let table = sidebarTable { table.window?.makeFirstResponder(table) }
+            await shot("24-list-focused-\(suffix)", clean: true)
+            model.applyHygieneFilter(.stale)
+            await shot("25-rotation-focused-\(suffix)", clean: true)
+            model.resetFilters()
+            mainWindow?.makeFirstResponder(nil)
         }
         NSApp.appearance = nil
     }
