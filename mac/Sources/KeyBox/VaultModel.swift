@@ -168,50 +168,55 @@ final class VaultModel: ObservableObject {
     }
 
     func unlock(password: String) async {
-        guard !busy, !isUnlocked else { return }
-        let generation = lockGeneration
-        if password.isEmpty { lockError = "请输入主密码。"; return }
-        busy = true
-        lockError = nil
-        let url = paths.vault
-        do {
-            await closingTask?.value
-            guard generation == lockGeneration else { busy = false; return }
-            let opened = try await Task.detached { try Vault.open(at: url, password: password) }.value
-            busy = false
-            guard generation == lockGeneration else { opened.close(); return }
-            failedAttempts = 0
-            didUnlock(opened)
-        } catch VaultError.wrongPassword {
-            lockRecovery = nil
-            failedAttempts += 1
-            try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
-            busy = false
-            lockError = "主密码不对，再试一次。"
-        } catch {
-            busy = false
-            lockError = nil
-            lockRecovery = LockRecovery(message: Vault.describeOpenError(error), canRestore: Vault.hasValidBackup(for: url))
+        await performUnlock(
+            password: password,
+            emptyPasswordMessage: "请输入主密码。",
+            clearsRecoveryOnWrongPassword: true
+        ) { url, password in
+            try Vault.open(at: url, password: password)
         }
     }
 
     func restoreFromBackup(password: String) async {
-        guard !busy, !isUnlocked, !isCreating else { return }
+        guard !isCreating else { return }
+        await performUnlock(
+            password: password,
+            emptyPasswordMessage: "请输入主密码以验证并恢复备份。",
+            clearsRecoveryOnWrongPassword: false,
+            successToast: "已从自动备份恢复密钥库"
+        ) { url, password in
+            try Vault.restoreFromBackup(at: url, password: password)
+        }
+    }
+
+    private func performUnlock(
+        password: String,
+        emptyPasswordMessage: String,
+        clearsRecoveryOnWrongPassword: Bool,
+        successToast: String? = nil,
+        open: @escaping @Sendable (URL, String) throws -> Vault
+    ) async {
+        guard !busy, !isUnlocked else { return }
         let generation = lockGeneration
-        if password.isEmpty { lockError = "请输入主密码以验证并恢复备份。"; return }
+        if password.isEmpty { lockError = emptyPasswordMessage; return }
         busy = true
         lockError = nil
         let url = paths.vault
         do {
             await closingTask?.value
             guard generation == lockGeneration else { busy = false; return }
-            let opened = try await Task.detached { try Vault.restoreFromBackup(at: url, password: password) }.value
+            let opened = try await Task.detached { try open(url, password) }.value
             busy = false
             guard generation == lockGeneration else { opened.close(); return }
             failedAttempts = 0
             didUnlock(opened)
-            showToast("已从自动备份恢复密钥库")
+            if let successToast {
+                showToast(successToast)
+            }
         } catch VaultError.wrongPassword {
+            if clearsRecoveryOnWrongPassword {
+                lockRecovery = nil
+            }
             failedAttempts += 1
             try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
             busy = false

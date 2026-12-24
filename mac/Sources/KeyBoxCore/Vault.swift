@@ -149,7 +149,7 @@ public final class Vault {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try writePrivate(data, to: destination)
+        try writeAtomic(data, to: destination)
     }
 
     public static func hasValidBackup(for url: URL) -> Bool {
@@ -481,41 +481,26 @@ public final class Vault {
             attributes: [.posixPermissions: 0o700]
         )
         if creating {
-            try writePrivate(content, to: url, creating: true)
+            try writeAtomic(content, to: url, creating: true)
             return
         }
         let backup = backupURL(for: url)
         if rekeying {
             // A successful password change must not leave a copy readable with the old password.
-            try writePrivate(content, to: backup)
+            try writeAtomic(content, to: backup)
         } else if rotateBackup {
-            try writePrivate(try readBounded(url), to: backup)
+            try writeAtomic(try readBounded(url), to: backup)
         }
-        try writePrivate(content, to: url)
+        try writeAtomic(content, to: url)
     }
 
-    private static func writePrivate(_ data: Data, to url: URL, creating: Bool = false) throws {
-        let temp = url.deletingLastPathComponent().appendingPathComponent(".keybox-\(UUID().uuidString).tmp")
-        let fd = Darwin.open(temp.path, O_CREAT | O_EXCL | O_WRONLY, mode_t(0o600))
-        guard fd >= 0 else {
-            let err = errno
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
-        }
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close(); Darwin.unlink(temp.path) }
-        try file.write(contentsOf: data)
-        try file.synchronize()
-        if creating {
-            guard Darwin.link(temp.path, url.path) == 0 else {
-                let err = errno
-                if err == EEXIST { throw VaultError.alreadyExists }
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
-            }
-        } else {
-            guard Darwin.rename(temp.path, url.path) == 0 else {
-                let err = errno
-                throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
-            }
+    private static func writeAtomic(_ data: Data, to url: URL, creating: Bool = false) throws {
+        do {
+            try AtomicPrivateFile.write(data, to: url, creating: creating)
+        } catch AtomicPrivateFile.Failure.alreadyExists {
+            throw VaultError.alreadyExists
+        } catch let failure as AtomicPrivateFile.Failure {
+            throw failure.posixError
         }
     }
 
