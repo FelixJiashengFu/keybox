@@ -543,26 +543,32 @@ private func findSearchField(in view: NSView) -> NSSearchField? {
 
 struct SidebarView: View {
     @EnvironmentObject var model: VaultModel
+    @FocusState private var listFocused: Bool
 
     var body: some View {
         let items = model.filtered
-        List(items, selection: $model.selection) { entry in
-            EntryRow(entry: entry).tag(entry.id)
-        }
-        .contextMenu(forSelectionType: String.self) { ids in
-            if let id = ids.first, let e = model.entry(id) {
-                Button(e.pinLabel) { Task { await model.togglePin(e) } }
-                Divider()
-                Button("复制 API Key") { model.copyKey(e) }
-                Button("编辑") { model.beginEdit(e) }
-                Button("以此新建（保留配置）") { model.beginDuplicate(e) }
-                Divider()
-                Button("删除", role: .destructive) { model.requestDelete(e) }
+        ScrollViewReader { proxy in
+            List(items, selection: $model.selection) { entry in
+                EntryRow(entry: entry).tag(entry.id)
             }
-        } primaryAction: { ids in
-            if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
+            .contextMenu(forSelectionType: String.self) { ids in
+                if let id = ids.first, let e = model.entry(id) {
+                    Button(e.pinLabel) { Task { await model.togglePin(e) } }
+                    Divider()
+                    Button("复制 API Key") { model.copyKey(e) }
+                    Button("编辑") { model.beginEdit(e) }
+                    Button("以此新建（保留配置）") { model.beginDuplicate(e) }
+                    Divider()
+                    Button("删除", role: .destructive) { model.requestDelete(e) }
+                }
+            } primaryAction: { ids in
+                if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
+            }
+            .onDeleteCommand { if let e = model.selected { model.requestDelete(e) } }
+            .focused($listFocused)
+            .onAppear { restoreList(proxy) }
+            .id(model.listRevision)
         }
-        .onDeleteCommand { if let e = model.selected { model.requestDelete(e) } }
         .disabled(model.draft != nil || model.saving)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !model.entries.isEmpty {
@@ -608,6 +614,15 @@ struct SidebarView: View {
                 .foregroundStyle(.tertiary)
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 8)
+        }
+    }
+
+    /// A rebuilt list starts at the top and without focus: show the selected row and hand the focus back.
+    private func restoreList(_ proxy: ScrollViewProxy) {
+        let refocus = model.takeListFocus()
+        Task { @MainActor in
+            if let id = model.selection { proxy.scrollTo(id) }
+            if refocus { listFocused = true }
         }
     }
 
