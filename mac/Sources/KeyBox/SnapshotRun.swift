@@ -173,15 +173,13 @@ private final class Runner {
         }.max()
     }
 
-    /// While the list has the focus, the text of the selected row must stand out from the accent colour,
-    /// also with the high-contrast colours. Their names may be refused; then only the standard ones are checked.
+    /// While the list has the focus, the text of the selected row must stand out from the accent colour.
+    /// The system's "Increase contrast" cannot be switched on from here: asking for the high-contrast appearances
+    /// by name gives the standard colours. That case needs a run on a Mac that has the setting on.
     func checkSelectedRowText() async {
-        for (name, appearance) in [
-            ("light", NSAppearance.Name.aqua), ("dark", .darkAqua),
-            ("light-contrast", .accessibilityHighContrastAqua), ("dark-contrast", .accessibilityHighContrastDarkAqua),
-        ] {
-            guard let wanted = NSAppearance(named: appearance) else { print("  --   no \(name) appearance here, skipped"); continue }
-            NSApp.appearance = wanted
+        print("  --   increase contrast: \(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)")
+        for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+            NSApp.appearance = NSAppearance(named: appearance)
             await pause(0.3)
             guard let table = sidebarTable, let window = table.window, table.selectedRow >= 0 else {
                 check("a row is selected (\(name))", false)
