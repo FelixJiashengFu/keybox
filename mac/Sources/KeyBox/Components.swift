@@ -32,57 +32,36 @@ struct CapsuleButtonStyle: ButtonStyle {
 
 struct VaultAction: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
+    var prominent: Bool = true
 
     @ViewBuilder func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), !opaque {
-            content.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+            if prominent {
+                content.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+            } else {
+                content.buttonStyle(.glass).buttonBorderShape(.capsule)
+            }
         } else if #available(macOS 14.0, *) {
-            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            if prominent {
+                content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            } else {
+                content.buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }
         } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: true))
+            content.buttonStyle(CapsuleButtonStyle(prominent: prominent))
         }
         #else
         if #available(macOS 14.0, *) {
-            content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            if prominent {
+                content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
+            } else {
+                content.buttonStyle(.bordered).buttonBorderShape(.capsule)
+            }
         } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: true))
+            content.buttonStyle(CapsuleButtonStyle(prominent: prominent))
         }
         #endif
-    }
-}
-
-struct VaultSecondaryAction: ViewModifier {
-    @Environment(\.accessibilityReduceTransparency) private var opaque
-
-    @ViewBuilder func body(content: Content) -> some View {
-        #if compiler(>=6.2)
-        if #available(macOS 26.0, *), !opaque {
-            content.buttonStyle(.glass).buttonBorderShape(.capsule)
-        } else if #available(macOS 14.0, *) {
-            content.buttonStyle(.bordered).buttonBorderShape(.capsule)
-        } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: false))
-        }
-        #else
-        if #available(macOS 14.0, *) {
-            content.buttonStyle(.bordered).buttonBorderShape(.capsule)
-        } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: false))
-        }
-        #endif
-    }
-}
-
-struct FilterPillAction: ViewModifier {
-    let active: Bool
-
-    @ViewBuilder func body(content: Content) -> some View {
-        if active {
-            content.modifier(VaultAction())
-        } else {
-            content.modifier(VaultSecondaryAction())
-        }
     }
 }
 
@@ -261,7 +240,7 @@ struct ClipboardBannerView: View {
                 .truncationMode(.tail)
             Spacer(minLength: 8)
             Button("立即清除", action: onClear)
-                .modifier(VaultSecondaryAction())
+                .modifier(VaultAction(prominent: false))
                 .controlSize(.small)
         }
         .padding(.horizontal, 14)

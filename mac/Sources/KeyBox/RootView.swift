@@ -191,7 +191,7 @@ struct LockView: View {
                         Image(systemName: model.lockPasswordRevealed ? "eye.slash" : "eye")
                     }
                     .controlSize(.large)
-                    .modifier(VaultSecondaryAction())
+                    .modifier(VaultAction(prominent: false))
                     .help(model.lockPasswordRevealed ? "隐藏" : "显示")
                     .accessibilityLabel(model.lockPasswordRevealed ? "隐藏主密码" : "显示主密码")
                 }
@@ -214,7 +214,7 @@ struct LockView: View {
                             Image(systemName: model.lockConfirmRevealed ? "eye.slash" : "eye")
                         }
                         .controlSize(.large)
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .help(model.lockConfirmRevealed ? "隐藏" : "显示")
                         .accessibilityLabel(model.lockConfirmRevealed ? "隐藏确认主密码" : "显示确认主密码")
                     }
@@ -264,7 +264,7 @@ struct LockView: View {
                                         .font(.caption.weight(.semibold))
                                         .frame(maxWidth: .infinity)
                                 }
-                                .modifier(VaultSecondaryAction())
+                                .modifier(VaultAction(prominent: false))
                                 .tint(.accentColor)
                                 .controlSize(.regular)
                                 .disabled(model.busy)
@@ -276,7 +276,7 @@ struct LockView: View {
                                     .font(.caption.weight(.medium))
                                     .frame(maxWidth: .infinity)
                             }
-                            .modifier(VaultSecondaryAction())
+                            .modifier(VaultAction(prominent: false))
                             .controlSize(.regular)
                         }
 
@@ -463,7 +463,7 @@ struct SidebarView: View {
                 HStack(spacing: 6) {
                     ForEach(EntryFilter.allCases) { f in
                         Button(f.label) { model.entryFilter = f }
-                            .modifier(FilterPillAction(active: model.entryFilter == f))
+                            .modifier(VaultAction(prominent: model.entryFilter == f))
                             .controlSize(.small)
                     }
                     Spacer()
@@ -541,9 +541,9 @@ struct EmptyStateView: View {
                     Button { model.beginAdd() } label: { Label("新增", systemImage: "plus") }
                         .modifier(VaultAction())
                     Button { model.openPaste() } label: { Label("智能粘贴", systemImage: "doc.on.clipboard") }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                     Button { model.openImport() } label: { Label("环境变量", systemImage: "square.and.arrow.down") }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                 }
                 .controlSize(.large)
                 .padding(.top, 6)

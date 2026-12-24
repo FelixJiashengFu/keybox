@@ -90,10 +90,10 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 8) {
                     Button("导出加密备份…", action: exportEncryptedBackup)
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .disabled(!model.isUnlocked)
                     Button("在访达中显示", action: showInFinder)
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                 }
                 if let exportStatus {
                     Text(exportStatus.message)

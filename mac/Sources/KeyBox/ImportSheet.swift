@@ -36,13 +36,13 @@ struct ImportSheet: View {
             if importableCount > 0 {
                 HStack(spacing: 8) {
                     Button("全选") { selectAll() }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .controlSize(.small)
                     Button("取消全选") { deselectAll() }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .controlSize(.small)
                     Button("仅选新识别") { selectRecognizedOnly() }
-                        .modifier(VaultSecondaryAction())
+                        .modifier(VaultAction(prominent: false))
                         .controlSize(.small)
                     Spacer()
                     Text("已选 \(selectedCount) / \(importableCount) 项可导入")
@@ -104,7 +104,7 @@ struct ImportSheet: View {
             HStack {
                 Spacer()
                 Button("取消") { model.importRequest = nil }
-                    .modifier(VaultSecondaryAction())
+                    .modifier(VaultAction(prominent: false))
                     .keyboardShortcut(.cancelAction)
                     .disabled(model.saving)
                 Button("导入所选（\(selectedCount)）") {
