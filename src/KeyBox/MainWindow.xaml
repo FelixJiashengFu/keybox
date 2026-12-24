@@ -84,11 +84,11 @@
                         <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
-                    <PasswordBox x:Name="MasterBox" AutomationProperties.Name="主密码" KeyDown="PasswordKeyDown" PasswordChanged="LockPasswordChanged" />
+                    <PasswordBox x:Name="MasterBox" AutomationProperties.Name="主密码" KeyDown="PasswordKeyDown" />
                     <TextBox x:Name="MasterPlainBox" AutomationProperties.Name="主密码（明文）" IsUndoEnabled="False"
-                             Visibility="Collapsed" KeyDown="PasswordKeyDown" TextChanged="MasterPlainChanged" />
+                             Visibility="Collapsed" KeyDown="PasswordKeyDown" />
                     <Button x:Name="MasterRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
-                            Click="ToggleMasterRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏主密码"
+                            ToolTip="显示" AutomationProperties.Name="显示或隐藏主密码"
                             MinWidth="38" Padding="10,7" Margin="8,0,0,0">
                         <TextBlock x:Name="MasterRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                     </Button>
@@ -100,11 +100,11 @@
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <PasswordBox x:Name="ConfirmBox" AutomationProperties.Name="确认主密码" KeyDown="PasswordKeyDown" PasswordChanged="LockPasswordChanged" />
+                        <PasswordBox x:Name="ConfirmBox" AutomationProperties.Name="确认主密码" KeyDown="PasswordKeyDown" />
                         <TextBox x:Name="ConfirmPlainBox" AutomationProperties.Name="确认主密码（明文）" IsUndoEnabled="False"
-                                 Visibility="Collapsed" KeyDown="PasswordKeyDown" TextChanged="ConfirmPlainChanged" />
+                                 Visibility="Collapsed" KeyDown="PasswordKeyDown" />
                         <Button x:Name="ConfirmRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
-                                Click="ToggleConfirmRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏确认主密码"
+                                ToolTip="显示" AutomationProperties.Name="显示或隐藏确认主密码"
                                 MinWidth="38" Padding="10,7" Margin="8,0,0,0">
                             <TextBlock x:Name="ConfirmRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                         </Button>
@@ -577,13 +577,13 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <PasswordBox x:Name="KeyInput" AutomationProperties.Name="API Key" PasswordChanged="KeyInputChanged"
+                            <PasswordBox x:Name="KeyInput" AutomationProperties.Name="API Key"
                                          DataObject.Pasting="KeyPasting" FontFamily="{StaticResource MonoFont}" />
                             <TextBox x:Name="KeyPlainInput" AutomationProperties.Name="API Key（明文）" IsUndoEnabled="False"
-                                     Visibility="Collapsed" TextChanged="KeyPlainInputChanged"
+                                     Visibility="Collapsed"
                                      DataObject.Pasting="KeyPasting" FontFamily="{StaticResource MonoFont}" />
                             <Button x:Name="EditKeyRevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
-                                    Click="ToggleEditKeyRevealClick" ToolTip="显示" AutomationProperties.Name="显示或隐藏 API Key"
+                                    ToolTip="显示" AutomationProperties.Name="显示或隐藏 API Key"
                                     MinWidth="38" Padding="10,7" Margin="8,0,0,0">
                                 <TextBlock x:Name="EditKeyRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
                             </Button>
