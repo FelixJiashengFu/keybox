@@ -68,6 +68,23 @@ private final class Runner {
         #endif
     }
 
+    private func descendants(of view: NSView) -> [NSView] {
+        view.subviews.flatMap { [$0] + descendants(of: $0) }
+    }
+
+    /// Checks what can really be clicked. The model may say "ready" while SwiftUI still shows old, disabled controls.
+    func checkControlsUsable(_ moment: String) async {
+        await pause(0.7)
+        guard let window = mainWindow, let root = window.contentView?.superview else { return check("window \(moment)", false) }
+        let list = descendants(of: root).compactMap { $0 as? NSTableView }.first
+        check("sidebar list is usable \(moment)", list?.isEnabled == true)
+        let items = (window.toolbar?.items ?? []).filter { !$0.itemIdentifier.rawValue.contains("Separator") }
+        let controls = items.compactMap(\.view).flatMap { [$0] + descendants(of: $0) }.compactMap { $0 as? NSControl }
+        for item in items { print("  ..   toolbar \(item.itemIdentifier.rawValue) enabled=\(item.isEnabled) view=\(item.view.map { String(describing: type(of: $0)) } ?? "-")") }
+        for control in controls { print("  ..   control \(type(of: control)) enabled=\(control.isEnabled) \(control.accessibilityLabel() ?? "")") }
+        print("  ..   saving=\(model.saving) draft=\(model.draft != nil) active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+    }
+
     func run() async -> Int32 {
         let fm = FileManager.default
         guard DataPaths.argument("--data", in: CommandLine.arguments) != nil,
@@ -92,6 +109,7 @@ private final class Runner {
         await model.create(password: password, confirm: password)
         check("vault is created and opened", model.isUnlocked && Vault.exists(at: model.paths.vault))
         await shot("02-empty")
+        await checkControlsUsable("in an empty vault")
 
         model.beginAdd()
         model.draftChanged(.key, value: "Authorization: Bearer " + claudeKey, paste: true)
@@ -102,6 +120,7 @@ private final class Runner {
         check("saved and selected", model.selected?.key == claudeKey)
         check("detail shows the key masked", model.selected?.maskedKey == "sk-a" + String(repeating: "•", count: 12) + "abcd")
         await shot("04-detail")
+        await checkControlsUsable("after saving")
 
         model.beginAdd()
         model.draftChanged(.key, value: "export DEEPSEEK_API_KEY='\(deepseekKey)'", paste: true)
