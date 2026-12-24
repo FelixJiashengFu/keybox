@@ -90,6 +90,18 @@ private final class Runner {
         }
     }
 
+    /// Started from a script the window can stay in the background, with grey titles and buttons.
+    func bringToFront() async {
+        if NSApp.isActive { return }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        p.arguments = [Bundle.main.bundlePath]
+        try? p.run()
+        for _ in 0..<30 where !NSApp.isActive { await pause(0.1) }
+        mainWindow?.makeKeyAndOrderFront(nil)
+        print("  --   showcase window active: \(NSApp.isActive)")
+    }
+
     /// A believable vault in both appearances, for the README and for a look at dark mode.
     func showcase(password: String) async {
         model.idleLimitOverride = nil
@@ -115,6 +127,7 @@ private final class Runner {
         }
         for (suffix, name) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             NSApp.appearance = NSAppearance(named: name)
+            await bringToFront()
             if model.isUnlocked { model.lock() }
             await shot("20-lock-\(suffix)")
             await model.unlock(password: password)

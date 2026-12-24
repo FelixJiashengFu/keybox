@@ -139,7 +139,7 @@ scripts/ui-snapshot.sh ../shots --skip-clipboard
 
 ### 更新本页截图
 
-截图来自 CI 的界面检查。手动运行 windows 工作流并勾选 `showcase`，可得到深色、高分辨率的 Windows 截图。mac 工作流每次都会保存浅色和深色各一套（`20-` 到 `23-` 开头）。
+截图来自 CI 的界面检查。手动运行 windows 工作流并勾选 `showcase`，可得到深色、高分辨率的 Windows 截图。mac 工作流同样可以勾选 `showcase`，浅色和深色各保存一套（`20-` 到 `23-` 开头）。
 
 ### 维护提供商清单
 

@@ -11,6 +11,10 @@ on:
         type: choice
         options: [macos-26, macos-26-intel, macos-15]
         default: macos-26
+      showcase:
+        description: "Retina display if the runner has one, for README screenshots"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -59,6 +63,10 @@ jobs:
 
       - name: Build debug app
         run: scripts/build-app.sh debug
+
+      - name: Retina display
+        if: inputs.showcase
+        run: swift ../tools/showcase-display.swift
 
       - name: UI snapshot run
         run: scripts/ui-snapshot.sh ../shots
