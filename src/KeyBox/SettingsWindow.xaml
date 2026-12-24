@@ -86,7 +86,13 @@
             <Border Style="{StaticResource SettingsCard}">
                 <StackPanel>
                     <TextBlock Text="数据" Style="{StaticResource Heading}" />
-                    <TextBlock x:Name="StatsText" Style="{StaticResource Note}" Margin="0,0,0,10" />
+                    <TextBlock x:Name="StatsText" Style="{StaticResource Note}" Margin="0,0,0,8" />
+                    <WrapPanel x:Name="HygieneFilterPanel" Margin="0,0,0,10">
+                        <Button x:Name="MissingEnvFilterButton" Style="{StaticResource FilterPill}" Content="未填变量名 0"
+                                Click="MissingEnvFilterClick" Margin="0,0,8,4" ToolTip="在主窗口筛选未填环境变量名的条目" />
+                        <Button x:Name="StaleFilterButton" Style="{StaticResource FilterPill}" Content="超 180 天未轮换 0"
+                                Click="StaleFilterClick" Margin="0,0,0,4" ToolTip="在主窗口筛选超过 180 天未轮换的条目" />
+                    </WrapPanel>
                     <TextBox x:Name="DataPathText" IsReadOnly="True" BorderThickness="0" Background="Transparent" Padding="0"
                              FontFamily="{StaticResource MonoFont}" TextWrapping="Wrap" />
                     <TextBlock Style="{StaticResource Note}" Margin="0,8,0,12"

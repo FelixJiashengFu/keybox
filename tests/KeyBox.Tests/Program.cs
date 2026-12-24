@@ -324,6 +324,72 @@ try
     Check("VaultStats counts entries, pinned, testable, missing env and stale",
         stats.Total == 3 && stats.Pinned == 1 && stats.Testable == 1 && stats.MissingEnvVar == 1 && stats.Stale == 1
         && stats.SummaryText.Contains("超 180 天未更新 1"));
+
+    // Hygiene filters, secretRotatedAt fallback, and selective timestamp updates on edit
+    Check("EntryFilter.Stale matches stale entries only",
+        !testableEntry.Matches("", EntryFilter.Stale, now)
+        && customEntry.Matches("", EntryFilter.Stale, now)
+        && !recentEntry.Matches("", EntryFilter.Stale, now));
+    Check("EntryFilter.MissingEnvVar matches entries without env var only",
+        !testableEntry.Matches("", EntryFilter.MissingEnvVar, now)
+        && customEntry.Matches("", EntryFilter.MissingEnvVar, now)
+        && !recentEntry.Matches("", EntryFilter.MissingEnvVar, now));
+
+    // Legacy JSON without secretRotatedAt falls back to updated, or created when updated is absent
+    var legacyWithUpdated = JsonSerializer.Deserialize<ApiEntry>(
+        """{"id":"leg1","name":"旧条目","key":"sk-legacy-0123456789","created":"2025-01-01T00:00:00Z","updated":"2026-01-01T00:00:00Z"}""",
+        Vault.Json)!;
+    Check("legacy entry without secretRotatedAt omits field and falls back to updated",
+        legacyWithUpdated.SecretRotatedAt is null
+        && legacyWithUpdated.EffectiveSecretRotatedAt == legacyWithUpdated.Updated
+        && legacyWithUpdated.IsStale(now)
+        && !JsonSerializer.Serialize(legacyWithUpdated, Vault.Json).Contains("secretRotatedAt"));
+
+    var legacyCreatedOnly = JsonSerializer.Deserialize<ApiEntry>(
+        """{"id":"leg2","name":"仅创建日期","key":"sk-legacy2-0123456789","created":"2025-06-01T00:00:00Z"}""",
+        Vault.Json)!;
+    Check("legacy entry without updated falls back to created",
+        legacyCreatedOnly.SecretRotatedAt is null
+        && legacyCreatedOnly.EffectiveSecretRotatedAt == legacyCreatedOnly.Created
+        && legacyCreatedOnly.IsStale(now));
+
+    // New entry sets secretRotatedAt
+    var createdNew = ApiEntry.ApplyEdit(null, new ApiEntry { Name = "新密钥", Provider = "OpenAI", Key = "sk-proj-new-0123456789" }, now);
+    Check("ApplyEdit on new entry sets SecretRotatedAt and serializes camelCase",
+        createdNew.SecretRotatedAt == now
+        && JsonSerializer.Serialize(createdNew, Vault.Json).Contains("\"secretRotatedAt\""));
+
+    // Metadata-only edit on a 200-day-old legacy entry updates Updated but preserves stale status
+    var metaDraft = customEntry.Clone();
+    metaDraft.Notes = "仅修改备注";
+    metaDraft.Name = "改名后的内部网关";
+    var afterMetaEdit = ApiEntry.ApplyEdit(customEntry, metaDraft, now);
+    Check("metadata-only edit updates Updated but preserves SecretRotatedAt and stale status",
+        afterMetaEdit.Updated == now
+        && afterMetaEdit.SecretRotatedAt == customEntry.Updated
+        && afterMetaEdit.IsStale(now)
+        && afterMetaEdit.Matches("", EntryFilter.Stale, now)
+        && ApiEntry.FormatRelativeAge(afterMetaEdit, now) == "200 天前 · 建议检查轮换");
+
+    // Whitespace-only Key change does not reset SecretRotatedAt
+    var wsDraft = afterMetaEdit.Clone();
+    wsDraft.Key = "  " + afterMetaEdit.Key + "  ";
+    var afterWsEdit = ApiEntry.ApplyEdit(afterMetaEdit, wsDraft, now.AddDays(1));
+    Check("whitespace-only Key edit preserves SecretRotatedAt",
+        afterWsEdit.SecretRotatedAt == afterMetaEdit.SecretRotatedAt
+        && afterWsEdit.IsStale(now.AddDays(1)));
+
+    // Replacing Key updates SecretRotatedAt and clears stale status
+    var rotatedDraft = afterMetaEdit.Clone();
+    rotatedDraft.Key = "sk-rotated-9876543210fedcba";
+    var afterRotation = ApiEntry.ApplyEdit(afterMetaEdit, rotatedDraft, now);
+    Check("replacing Key updates SecretRotatedAt and clears stale status",
+        afterRotation.SecretRotatedAt == now
+        && !afterRotation.IsStale(now)
+        && !afterRotation.Matches("", EntryFilter.Stale, now)
+        && ApiEntry.FormatRelativeAge(afterRotation, now) == "今天");
+    Check("VaultStats reflects effective SecretRotatedAt after metadata edit and rotation",
+        VaultStats.Compute([afterMetaEdit, afterRotation], now).Stale == 1);
     var exportSource = Path.Combine(tmp, "export-src", "vault.json");
     var exportDest = Path.Combine(tmp, "export-dst", "keybox-backup.json");
     var exportVault = Vault.Create(exportSource, "export-pass-123", iterations: 100_000);

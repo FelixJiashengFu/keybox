@@ -15,19 +15,27 @@ public partial class SettingsWindow : Window
     readonly DataPaths paths;
     readonly AppSettings settings;
     readonly Vault vault;
+    readonly Action<EntryFilter>? onSelectFilter;
     bool loading = true;
 
-    public SettingsWindow(DataPaths paths, AppSettings settings, Vault vault)
+    public SettingsWindow(DataPaths paths, AppSettings settings, Vault vault, Action<EntryFilter>? onSelectFilter = null)
     {
         InitializeComponent();
         this.paths = paths;
         this.settings = settings;
         this.vault = vault;
+        this.onSelectFilter = onSelectFilter;
 
         SelectByTag(AutoLockBox, settings.AutoLockMinutes, " 分钟");
         SelectByTag(ClipboardBox, settings.ClipboardSeconds, " 秒");
         QuickUnlockCheck.IsChecked = DeviceUnlock.IsEnabled(paths);
-        StatsText.Text = "密钥库概览：" + VaultStats.Compute(vault.Data.Entries, DateTime.Now).SummaryText;
+        var stats = VaultStats.Compute(vault.Data.Entries, DateTime.Now);
+        StatsText.Text = "密钥库概览：" + stats.SummaryText;
+        MissingEnvFilterButton.Content = $"未填变量名 {stats.MissingEnvVar}";
+        MissingEnvFilterButton.IsEnabled = stats.MissingEnvVar > 0 && onSelectFilter is not null;
+        StaleFilterButton.Content = $"超 {VaultStats.StaleDaysThreshold} 天未轮换 {stats.Stale}";
+        StaleFilterButton.IsEnabled = stats.Stale > 0 && onSelectFilter is not null;
+        HygieneFilterPanel.Visibility = stats.Total > 0 ? Visibility.Visible : Visibility.Collapsed;
         DataPathText.Text = paths.Dir;
         var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3);
         AboutText.Text = $"密钥匣 KeyBox {version}\n"
@@ -192,6 +200,18 @@ public partial class SettingsWindow : Window
             false => "SystemFillColorCriticalBrush",
             null => "TextFillColorSecondaryBrush",
         });
+    }
+
+    void MissingEnvFilterClick(object sender, RoutedEventArgs e)
+    {
+        onSelectFilter?.Invoke(EntryFilter.MissingEnvVar);
+        Close();
+    }
+
+    void StaleFilterClick(object sender, RoutedEventArgs e)
+    {
+        onSelectFilter?.Invoke(EntryFilter.Stale);
+        Close();
     }
 
     void ExportBackupClick(object sender, RoutedEventArgs e)

@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 
 namespace KeyBox.Core;
 
-public enum EntryFilter { All, Pinned, Testable }
+public enum EntryFilter { All, Pinned, Testable, Stale, MissingEnvVar }
 
 public static class EntryFilterInfo
 {
@@ -12,6 +12,8 @@ public static class EntryFilterInfo
     {
         EntryFilter.Pinned => "置顶",
         EntryFilter.Testable => "可测",
+        EntryFilter.Stale => "待轮换",
+        EntryFilter.MissingEnvVar => "缺变量名",
         _ => "全部",
     };
 
@@ -53,8 +55,8 @@ public sealed record VaultStats(int Total, int Pinned, int Testable, int Missing
             total++;
             if (entry.Pinned) pinned++;
             if (KeyTester.CanTest(entry)) testable++;
-            if (string.IsNullOrWhiteSpace(entry.EnvVar)) missingEnv++;
-            if ((now - entry.Updated).TotalDays >= StaleDaysThreshold) stale++;
+            if (entry.IsMissingEnvVar) missingEnv++;
+            if (entry.IsStale(now)) stale++;
         }
         return new VaultStats(total, pinned, testable, missingEnv, stale);
     }
@@ -64,9 +66,12 @@ public sealed record VaultStats(int Total, int Pinned, int Testable, int Missing
         : $"共 {Total} 个 · 置顶 {Pinned} · 可测 {Testable} · 未填变量名 {MissingEnvVar} · 超 {StaleDaysThreshold} 天未更新 {Stale}";
 }
 
-public sealed class ApiEntry : INotifyPropertyChanged
+public sealed class ApiEntry : INotifyPropertyChanged, IJsonOnDeserialized
 {
     string name = "", provider = "", key = "", baseUrl = "", envVar = "", consoleUrl = "", notes = "";
+    DateTime updated = DateTime.Now;
+    bool updatedAssigned;
+    DateTime? secretRotatedAt;
     DateTime? lastCopied;
     bool pinned;
 
@@ -75,15 +80,37 @@ public sealed class ApiEntry : INotifyPropertyChanged
     public string Provider { get => provider; set { if (Set(ref provider, value)) Raise(nameof(Subtitle), nameof(Color), nameof(Initial), nameof(DisplayName)); } }
     public string Key { get => key; set { if (Set(ref key, value)) Raise(nameof(MaskedKey)); } }
     public string BaseUrl { get => baseUrl; set => Set(ref baseUrl, value); }
-    public string EnvVar { get => envVar; set { if (Set(ref envVar, value)) Raise(nameof(Subtitle)); } }
+    public string EnvVar { get => envVar; set { if (Set(ref envVar, value)) Raise(nameof(Subtitle), nameof(IsMissingEnvVar)); } }
     public string ConsoleUrl { get => consoleUrl; set => Set(ref consoleUrl, value); }
     public string Notes { get => notes; set => Set(ref notes, value); }
     public DateTime Created { get; set; } = DateTime.Now;
-    public DateTime Updated { get; set; } = DateTime.Now;
+    public DateTime Updated
+    {
+        get => updated;
+        set { updated = value; updatedAssigned = true; Raise(nameof(Updated), nameof(EffectiveSecretRotatedAt), nameof(IsCurrentlyStale), nameof(StaleTooltip)); }
+    }
+    public DateTime? SecretRotatedAt
+    {
+        get => secretRotatedAt;
+        set { if (Set(ref secretRotatedAt, value)) Raise(nameof(EffectiveSecretRotatedAt), nameof(IsCurrentlyStale), nameof(StaleTooltip)); }
+    }
     public DateTime? LastCopied { get => lastCopied; set { if (Set(ref lastCopied, value)) Raise(nameof(LastCopiedText)); } }
     // Only written when true so existing vaults (and the Mac app) see the same shape until a key is pinned.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Pinned { get => pinned; set { if (Set(ref pinned, value)) Raise(nameof(PinLabel), nameof(PinGlyph), nameof(PinTip)); } }
+
+    void IJsonOnDeserialized.OnDeserialized()
+    {
+        if (!updatedAssigned) updated = Created;
+    }
+
+    [JsonIgnore] public DateTime EffectiveSecretRotatedAt => SecretRotatedAt ?? (updatedAssigned && Updated != default ? Updated : Created);
+    [JsonIgnore] public bool IsCurrentlyStale => IsStale(DateTime.Now);
+    [JsonIgnore] public string StaleTooltip => $"密钥已 {SecretAgeDays(DateTime.Now)} 天未轮换，建议检查轮换";
+    [JsonIgnore] public bool IsMissingEnvVar => string.IsNullOrWhiteSpace(EnvVar);
+
+    public int SecretAgeDays(DateTime now) => Math.Max(0, (int)(now - EffectiveSecretRotatedAt).TotalDays);
+    public bool IsStale(DateTime now) => (now - EffectiveSecretRotatedAt).TotalDays >= VaultStats.StaleDaysThreshold;
 
     [JsonIgnore] public string DisplayName => Name.Trim().Length > 0 ? Name.Trim() : Provider.Trim().Length > 0 ? Provider.Trim() : "未命名";
     [JsonIgnore] public string Initial => DisplayName.Substring(0, char.IsSurrogate(DisplayName[0]) ? 2 : 1).ToUpperInvariant();
@@ -109,7 +136,9 @@ public sealed class ApiEntry : INotifyPropertyChanged
         copy.CopyFrom(this);
         copy.Id = Id;
         copy.Created = Created;
-        copy.Updated = Updated;
+        copy.updated = updated;
+        copy.updatedAssigned = updatedAssigned;
+        copy.SecretRotatedAt = SecretRotatedAt;
         copy.LastCopied = LastCopied;
         copy.Pinned = Pinned;
         return copy;
@@ -125,6 +154,32 @@ public sealed class ApiEntry : INotifyPropertyChanged
         EnvVar = other.EnvVar.Trim();
         ConsoleUrl = other.ConsoleUrl.Trim();
         Notes = other.Notes.TrimEnd();
+    }
+
+    /// <summary>
+    /// Applies a validated draft to create a new entry or update an existing one.
+    /// Sets <see cref="SecretRotatedAt"/> on new entries and on edits only when the trimmed Key changes;
+    /// metadata-only edits preserve the effective rotation timestamp so stale status is not reset.
+    /// </summary>
+    public static ApiEntry ApplyEdit(ApiEntry? existing, ApiEntry draft, DateTime now)
+    {
+        var saved = existing is null ? draft.Clone() : existing.Clone();
+        if (existing is not null) saved.CopyFrom(draft);
+        if (saved.Name.Trim().Length == 0) saved.Name = saved.DisplayName;
+        if (existing is null)
+        {
+            saved.Created = now;
+            saved.Updated = now;
+            saved.SecretRotatedAt = now;
+        }
+        else
+        {
+            bool keyChanged = !string.Equals(existing.Key.Trim(), draft.Key.Trim(), StringComparison.Ordinal);
+            var preservedRotation = existing.EffectiveSecretRotatedAt;
+            saved.Updated = now;
+            saved.SecretRotatedAt = keyChanged ? now : preservedRotation;
+        }
+        return saved;
     }
 
     /// <summary>Compares the trimmed user-editable fields against another entry snapshot.</summary>
@@ -159,10 +214,15 @@ public sealed class ApiEntry : INotifyPropertyChanged
         return $"{days} 天前 · 建议检查轮换";
     }
 
-    public bool Matches(string query, EntryFilter filter = EntryFilter.All)
+    public static string FormatRelativeAge(ApiEntry entry, DateTime now) =>
+        FormatRelativeAge(entry.EffectiveSecretRotatedAt, now);
+
+    public bool Matches(string query, EntryFilter filter = EntryFilter.All, DateTime? now = null)
     {
         if (filter == EntryFilter.Pinned && !Pinned) return false;
         if (filter == EntryFilter.Testable && !KeyTester.CanTest(this)) return false;
+        if (filter == EntryFilter.Stale && !IsStale(now ?? DateTime.Now)) return false;
+        if (filter == EntryFilter.MissingEnvVar && !IsMissingEnvVar) return false;
         return Matches(query);
     }
 

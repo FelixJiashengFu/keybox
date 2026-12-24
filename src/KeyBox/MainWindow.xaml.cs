@@ -749,7 +749,12 @@ public partial class MainWindow : Window
 
     void UpdateListStatus()
     {
+        var stats = VaultStats.Compute(entries, DateTime.Now);
         FilterBar.Visibility = Shown(entries.Count > 0);
+        FilterStaleButton.Visibility = Shown(stats.Stale > 0 || activeFilter == EntryFilter.Stale);
+        FilterStaleButton.Content = stats.Stale > 0 ? $"待轮换 {stats.Stale}" : "待轮换";
+        FilterMissingEnvButton.Visibility = Shown(stats.MissingEnvVar > 0 || activeFilter == EntryFilter.MissingEnvVar);
+        FilterMissingEnvButton.Content = stats.MissingEnvVar > 0 ? $"缺变量名 {stats.MissingEnvVar}" : "缺变量名";
         CountText.Text = entries.Count == 0 ? "" : view.Count == entries.Count ? $"{entries.Count} 个" : $"{view.Count} / {entries.Count}";
         SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         ListHint.Text = EntryFilterInfo.SidebarEmptyHint(entries.Count, SearchBox.Text, activeFilter);
@@ -774,6 +779,8 @@ public partial class MainWindow : Window
         if (vault is null || draft is not null || saving) return;
         var next = sender == FilterPinnedButton ? EntryFilter.Pinned
             : sender == FilterTestableButton ? EntryFilter.Testable
+            : sender == FilterStaleButton ? EntryFilter.Stale
+            : sender == FilterMissingEnvButton ? EntryFilter.MissingEnvVar
             : EntryFilter.All;
         SetActiveFilter(next, refresh: true);
         EnsureSelection();
@@ -785,6 +792,8 @@ public partial class MainWindow : Window
         FilterAllButton.Tag = filter == EntryFilter.All ? "active" : null;
         FilterPinnedButton.Tag = filter == EntryFilter.Pinned ? "active" : null;
         FilterTestableButton.Tag = filter == EntryFilter.Testable ? "active" : null;
+        FilterStaleButton.Tag = filter == EntryFilter.Stale ? "active" : null;
+        FilterMissingEnvButton.Tag = filter == EntryFilter.MissingEnvVar ? "active" : null;
         if (refresh) RefreshList();
     }
 
@@ -794,6 +803,17 @@ public partial class MainWindow : Window
         if (EntryList.SelectedItem is not null) return;
         if (view.Count > 0) EntryList.SelectedIndex = Math.Clamp(preferredIndex, 0, view.Count - 1);
         else ShowEmpty();
+    }
+
+    void ApplyFilterFromSettings(EntryFilter filter)
+    {
+        if (vault is null || draft is not null || saving) return;
+        if (SearchBox.Text.Length > 0) SearchBox.Text = "";
+        SetActiveFilter(filter, refresh: true);
+        EnsureSelection();
+        if (EntryList.SelectedItem is { } selected) EntryList.ScrollIntoView(selected);
+        Activate();
+        EntryList.Focus();
     }
 
     void SearchChanged(object sender, TextChangedEventArgs e)
@@ -906,10 +926,21 @@ public partial class MainWindow : Window
             + (entry.BaseUrl.Length > 0 ? entry.BaseUrl : Providers.Find(entry.Provider)?.BaseUrl) : "";
         TestHint.Visibility = Shown(testable);
         TestResultText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
+        UpdateRotationBanner(entry);
         UpdateMeta(entry);
         EmptyView.Visibility = EditView.Visibility = Visibility.Collapsed;
         DetailView.Visibility = Visibility.Visible;
         DetailView.ScrollToTop();
+    }
+
+    void UpdateRotationBanner(ApiEntry entry)
+    {
+        var now = DateTime.Now;
+        bool stale = entry.IsStale(now);
+        RotationBanner.Visibility = Shown(stale);
+        if (!stale) return;
+        RotationBannerText.Text = $"该密钥已 {entry.SecretAgeDays(now)} 天未轮换（超过 {VaultStats.StaleDaysThreshold} 天），建议前往控制台轮换后更新。";
+        RotationConsoleButton.Visibility = Shown(IsWebUrl(entry.ConsoleUrl));
     }
 
     static Visibility Shown(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
@@ -963,7 +994,7 @@ public partial class MainWindow : Window
     }
 
     void UpdateMeta(ApiEntry entry) =>
-        MetaText.Text = $"创建于 {entry.Created:yyyy-MM-dd HH:mm}　·　修改于 {entry.Updated:yyyy-MM-dd HH:mm}（{ApiEntry.FormatRelativeAge(entry.Updated, DateTime.Now)}）　·　上次复制 {entry.LastCopiedText}";
+        MetaText.Text = $"创建于 {entry.Created:yyyy-MM-dd HH:mm}　·　修改于 {entry.Updated:yyyy-MM-dd HH:mm}　·　密钥轮换 {ApiEntry.FormatRelativeAge(entry, DateTime.Now)}　·　上次复制 {entry.LastCopiedText}";
 
     static string EnvStatusText(ApiEntry entry)
     {
@@ -1412,9 +1443,7 @@ public partial class MainWindow : Window
         }
 
         bool isNew = editing is null;
-        var saved = draft.Clone();
-        if (saved.Name.Trim().Length == 0) saved.Name = saved.DisplayName;
-        saved.Updated = DateTime.Now;
+        var saved = ApiEntry.ApplyEdit(editing, draft, DateTime.Now);
         var next = entries.ToList();
         var index = editing is null ? -1 : next.IndexOf(editing);
         if (index < 0) next.Add(saved);
@@ -1483,7 +1512,7 @@ public partial class MainWindow : Window
     {
         bool inEdit = draft is not null;
         SetListEnabled(!inEdit && !saving);
-        PinButton.IsEnabled = EditButton.IsEnabled = DuplicateButton.IsEnabled = DeleteButton.IsEnabled = !saving;
+        PinButton.IsEnabled = EditButton.IsEnabled = DuplicateButton.IsEnabled = DeleteButton.IsEnabled = RotationEditButton.IsEnabled = !saving;
         SaveButton.IsEnabled = CancelButton.IsEnabled = !saving;
     }
 
@@ -1519,7 +1548,10 @@ public partial class MainWindow : Window
     void SettingsClick(object sender, RoutedEventArgs e)
     {
         if (vault is null || saving) return;
-        new SettingsWindow(paths, settings, vault) { Owner = this }.ShowDialog();
+        EntryFilter? requestedFilter = null;
+        new SettingsWindow(paths, settings, vault, filter => requestedFilter = filter) { Owner = this }.ShowDialog();
+        if (requestedFilter is { } filter && vault is not null && draft is null)
+            ApplyFilterFromSettings(filter);
     }
 
     void ShowToast(string text, ToastSeverity severity = ToastSeverity.Success)

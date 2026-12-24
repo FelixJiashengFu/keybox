@@ -210,11 +210,13 @@
                                    VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                     </Grid>
 
-                    <StackPanel x:Name="FilterBar" Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,8" Visibility="Collapsed">
-                        <Button x:Name="FilterAllButton" Style="{StaticResource FilterPill}" Tag="active" Content="全部" Margin="0,0,6,0" Click="FilterClick" />
-                        <Button x:Name="FilterPinnedButton" Style="{StaticResource FilterPill}" Content="置顶" Margin="0,0,6,0" Click="FilterClick" />
-                        <Button x:Name="FilterTestableButton" Style="{StaticResource FilterPill}" Content="可测" Click="FilterClick" />
-                    </StackPanel>
+                    <WrapPanel x:Name="FilterBar" Grid.Row="2" Orientation="Horizontal" Margin="0,0,0,4" Visibility="Collapsed">
+                        <Button x:Name="FilterAllButton" Style="{StaticResource FilterPill}" Tag="active" Content="全部" Margin="0,0,6,4" Click="FilterClick" />
+                        <Button x:Name="FilterPinnedButton" Style="{StaticResource FilterPill}" Content="置顶" Margin="0,0,6,4" Click="FilterClick" />
+                        <Button x:Name="FilterTestableButton" Style="{StaticResource FilterPill}" Content="可测" Margin="0,0,6,4" Click="FilterClick" />
+                        <Button x:Name="FilterStaleButton" Style="{StaticResource FilterPill}" Content="待轮换" Margin="0,0,6,4" Visibility="Collapsed" Click="FilterClick" />
+                        <Button x:Name="FilterMissingEnvButton" Style="{StaticResource FilterPill}" Content="缺变量名" Margin="0,0,0,4" Visibility="Collapsed" Click="FilterClick" />
+                    </WrapPanel>
 
                     <ListBox x:Name="EntryList" Grid.Row="3" SelectionChanged="EntrySelected" BorderThickness="0"
                              Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -266,10 +268,16 @@
                                         <TextBlock Text="{Binding Subtitle}" FontSize="12" TextTrimming="CharacterEllipsis"
                                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                     </StackPanel>
-                                    <TextBlock Grid.Column="2" Text="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="13"
-                                               VerticalAlignment="Center" Margin="6,1,2,0" ToolTip="已置顶"
-                                               Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
-                                               Visibility="{Binding Pinned, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="&#xE7BA;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                                   VerticalAlignment="Center" Margin="6,1,2,0" ToolTip="{Binding StaleTooltip}"
+                                                   Foreground="{DynamicResource WarningForeground}"
+                                                   Visibility="{Binding IsCurrentlyStale, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="&#xE718;" FontFamily="{StaticResource IconFont}" FontSize="13"
+                                                   VerticalAlignment="Center" Margin="6,1,2,0" ToolTip="已置顶"
+                                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                   Visibility="{Binding Pinned, Converter={StaticResource BoolToVis}}" />
+                                    </StackPanel>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -372,6 +380,26 @@
                                 <Button x:Name="DeleteButton" Style="{StaticResource IconButton}" Tag="&#xE74D;" Content="删除" Click="DeleteClick" />
                             </StackPanel>
                         </Grid>
+
+                        <Border x:Name="RotationBanner" Visibility="Collapsed" Margin="0,0,0,10" Padding="14,10"
+                                CornerRadius="18" BorderThickness="1"
+                                Background="{DynamicResource WarningCardBackground}"
+                                BorderBrush="{DynamicResource WarningBorder}">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                                    <Button x:Name="RotationConsoleButton" Style="{StaticResource GlassButton}" Content="打开控制台"
+                                            Click="ConsoleLinkClick" Padding="12,4" MinHeight="28" Margin="0,0,8,0" Visibility="Collapsed" />
+                                    <Button x:Name="RotationEditButton" Style="{StaticResource GlassButton}" Content="更新密钥"
+                                            Click="EditClick" Padding="12,4" MinHeight="28" FontWeight="SemiBold" />
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock Style="{StaticResource Glyph}" Text="&#xE7BA;" Margin="0,1,8,0"
+                                               Foreground="{DynamicResource WarningForeground}" />
+                                    <TextBlock x:Name="RotationBannerText" VerticalAlignment="Center" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource WarningForeground}" />
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
 
                         <Border Style="{StaticResource Card}">
                             <StackPanel>

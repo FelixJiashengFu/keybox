@@ -82,8 +82,28 @@ struct SettingsView: View {
 
             Section("数据") {
                 if model.isUnlocked {
-                    Text("密钥库概览：" + model.vaultStats.summary)
+                    let stats = model.vaultStats
+                    Text("密钥库概览：" + stats.summary)
                         .font(.caption).foregroundStyle(.secondary)
+                    if stats.total > 0 {
+                        HStack(spacing: 8) {
+                            Button("未填变量名 \(stats.missingEnvVar)") {
+                                openHygieneFilter(.missingEnvVar)
+                            }
+                            .modifier(VaultSecondaryAction())
+                            .controlSize(.small)
+                            .disabled(stats.missingEnvVar == 0 || model.draft != nil || model.saving)
+                            .help("在主窗口筛选未填环境变量名的条目")
+
+                            Button("超 \(VaultStats.staleDaysThreshold) 天未轮换 \(stats.stale)") {
+                                openHygieneFilter(.stale)
+                            }
+                            .modifier(VaultSecondaryAction())
+                            .controlSize(.small)
+                            .disabled(stats.stale == 0 || model.draft != nil || model.saving)
+                            .help("在主窗口筛选超过 \(VaultStats.staleDaysThreshold) 天未轮换的条目")
+                        }
+                    }
                 }
                 Text(model.paths.dir.path).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                 Text("vault.json 与 Windows 版兼容，用同一个主密码即可打开。vault.json.bak 会保留上一次新增、编辑、删除、导入或置顶前的版本（复制 Key 不会覆盖它），改主密码时会同步更新备份。")
@@ -171,6 +191,14 @@ struct SettingsView: View {
             exportStatus = ("已导出加密备份：" + dest.path, true)
         } catch {
             exportStatus = (error.localizedDescription, false)
+        }
+    }
+
+    private func openHygieneFilter(_ filter: EntryFilter) {
+        let settingsWindow = NSApp.keyWindow
+        model.applyHygieneFilter(filter)
+        if let settingsWindow, settingsWindow.title != "密钥匣" {
+            settingsWindow.close()
         }
     }
 
