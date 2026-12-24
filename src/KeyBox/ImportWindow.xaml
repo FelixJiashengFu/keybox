@@ -44,7 +44,7 @@
             <ItemsControl.Template>
                 <ControlTemplate TargetType="ItemsControl">
                     <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" Focusable="False">
-                        <ItemsPresenter />
+                        <ItemsPresenter Margin="0,0,14,0" /> <!-- keeps the cards out from under the scrollbar -->
                     </ScrollViewer>
                 </ControlTemplate>
             </ItemsControl.Template>
@@ -74,10 +74,11 @@
                             <StackPanel Margin="4,0,0,0">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Margin="0,0,12,0" />
+                                    <!-- The mask follows the name in every row, however wide the note below makes the content. -->
+                                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" MaxWidth="320" FontFamily="{StaticResource MonoFont}" FontWeight="SemiBold" Margin="0,0,12,0" />
                                     <TextBlock Grid.Column="1" Text="{Binding Masked}" FontFamily="{StaticResource MonoFont}" FontSize="12"
                                                VerticalAlignment="Center" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
                                 </Grid>

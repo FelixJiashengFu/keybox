@@ -13,13 +13,18 @@ struct RootView: View {
         }
         .frame(minWidth: 820, minHeight: 540)
         .overlay(alignment: .bottom) {
-            if let toast = model.toast {
-                ToastView(toast: toast)
-                    .padding(.bottom, 22)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            // The animation belongs to the toast alone. On the whole window it also animated the list,
+            // buttons and page that change in the same moment.
+            ZStack(alignment: .bottom) {
+                if let toast = model.toast {
+                    ToastView(toast: toast)
+                        .padding(.bottom, 22)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
+            .animation(reduceMotion || !model.isUnlocked ? nil : .easeOut(duration: 0.2), value: model.toast)
+            .allowsHitTesting(false) // never block a button underneath
         }
-        .animation(reduceMotion || !model.isUnlocked ? nil : .easeOut(duration: 0.2), value: model.toast)
         .background {
             WindowCloseGuard(model: model)
             if #available(macOS 14, *) { SettingsOpener() }

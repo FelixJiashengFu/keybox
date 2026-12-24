@@ -78,11 +78,8 @@ private final class Runner {
         guard let window = mainWindow, let root = window.contentView?.superview else { return check("window \(moment)", false) }
         let list = descendants(of: root).compactMap { $0 as? NSTableView }.first
         check("sidebar list is usable \(moment)", list?.isEnabled == true)
-        let items = (window.toolbar?.items ?? []).filter { !$0.itemIdentifier.rawValue.contains("Separator") }
-        let controls = items.compactMap(\.view).flatMap { [$0] + descendants(of: $0) }.compactMap { $0 as? NSControl }
-        for item in items { print("  ..   toolbar \(item.itemIdentifier.rawValue) enabled=\(item.isEnabled) view=\(item.view.map { String(describing: type(of: $0)) } ?? "-")") }
-        for control in controls { print("  ..   control \(type(of: control)) enabled=\(control.isEnabled) \(control.accessibilityLabel() ?? "")") }
-        print("  ..   saving=\(model.saving) draft=\(model.draft != nil) active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+        let buttons = (window.toolbar?.items ?? []).compactMap(\.view).flatMap { descendants(of: $0) }.compactMap { $0 as? NSButton }
+        check("toolbar buttons are usable \(moment)", !buttons.isEmpty && buttons.allSatisfy(\.isEnabled))
     }
 
     func run() async -> Int32 {

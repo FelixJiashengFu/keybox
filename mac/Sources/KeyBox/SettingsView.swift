@@ -35,6 +35,10 @@ struct SettingsView: View {
                     Text("30 分钟").tag(30)
                     Text("1 小时").tag(60)
                     Text("从不").tag(0)
+                    // A value edited by hand in settings.json would otherwise leave the menu blank.
+                    if ![1, 5, 10, 30, 60, 0].contains(model.settings.autoLockMinutes) {
+                        Text("\(model.settings.autoLockMinutes) 分钟").tag(model.settings.autoLockMinutes)
+                    }
                 }
                 Picker("复制后多久清除剪贴板", selection: Binding(
                     get: { model.settings.clipboardSeconds },
@@ -45,6 +49,9 @@ struct SettingsView: View {
                     Text("1 分钟").tag(60)
                     Text("2 分钟").tag(120)
                     Text("不清除").tag(0)
+                    if ![15, 30, 60, 120, 0].contains(model.settings.clipboardSeconds) {
+                        Text("\(model.settings.clipboardSeconds) 秒").tag(model.settings.clipboardSeconds)
+                    }
                 }
                 if let settingsError {
                     Text(settingsError)

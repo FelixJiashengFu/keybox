@@ -232,6 +232,7 @@
                             <Style TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
                                 <Setter Property="ContextMenu" Value="{StaticResource EntryMenu}" />
                                 <Setter Property="AutomationProperties.Name" Value="{Binding DisplayName}" />
+                                <Setter Property="FocusVisualStyle" Value="{x:Null}" /> <!-- the theme's square frame ignores the rounded row -->
                                 <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
                                 <Setter Property="Template">
                                     <Setter.Value>

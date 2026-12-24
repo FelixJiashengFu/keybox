@@ -11,24 +11,47 @@ extension Color {
 
 let monoFont = Font.system(.body, design: .monospaced)
 
-/// Keep glass on actions and floating feedback. Key values stay on a solid, readable surface.
+/// Capsule buttons for macOS 13-15 and for reduced transparency. The system's bordered styles ignore
+/// `buttonBorderShape(.capsule)` there and draw rounded rectangles. They also drop the accent colour in
+/// inactive windows, which would hide which filter is on.
 struct CapsuleButtonStyle: ButtonStyle {
     var prominent: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        let shape = Capsule()
-        let baseFill: Color = prominent ? .accentColor : Color(nsColor: .controlBackgroundColor).opacity(0.75)
-        let borderColor: Color = prominent ? Color.white.opacity(0.28) : Color(nsColor: .separatorColor).opacity(0.65)
-        return configuration.label
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .foregroundStyle(prominent ? Color.white : Color.primary)
-            .background(baseFill.opacity(configuration.isPressed ? 0.78 : 1.0), in: shape)
-            .overlay(shape.strokeBorder(borderColor, lineWidth: 1))
-            .contentShape(shape)
+        Face(configuration: configuration, prominent: prominent)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let prominent: Bool
+        @Environment(\.isEnabled) private var enabled
+        @Environment(\.controlSize) private var size
+
+        private var small: Bool { size == .small || size == .mini }
+        private var insets: EdgeInsets {
+            if small { return EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 10) }
+            if size == .regular { return EdgeInsets(top: 5, leading: 13, bottom: 5, trailing: 13) }
+            return EdgeInsets(top: 8, leading: 17, bottom: 8, trailing: 17)
+        }
+
+        var body: some View {
+            let shape = Capsule()
+            configuration.label
+                .font(small ? .caption : .body)
+                .lineLimit(1)
+                .padding(insets)
+                .foregroundStyle(prominent ? Color.white : Color.primary)
+                .background(prominent ? Color.accentColor : Color(nsColor: .controlColor), in: shape)
+                .overlay(shape.fill(Color.black.opacity(configuration.isPressed ? 0.12 : 0)))
+                .overlay(shape.strokeBorder(prominent ? Color.white.opacity(0.28) : Color(nsColor: .separatorColor), lineWidth: 1))
+                .contentShape(shape)
+                .contentShape(.focusEffect, shape)
+                .opacity(enabled ? 1 : 0.45)
+        }
     }
 }
 
+/// Keep glass on actions and floating feedback. Key values stay on a solid, readable surface.
 struct VaultAction: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     var prominent: Bool = true
@@ -41,25 +64,11 @@ struct VaultAction: ViewModifier {
             } else {
                 content.buttonStyle(.glass).buttonBorderShape(.capsule)
             }
-        } else if #available(macOS 14.0, *) {
-            if prominent {
-                content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            } else {
-                content.buttonStyle(.bordered).buttonBorderShape(.capsule)
-            }
         } else {
             content.buttonStyle(CapsuleButtonStyle(prominent: prominent))
         }
         #else
-        if #available(macOS 14.0, *) {
-            if prominent {
-                content.buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
-            } else {
-                content.buttonStyle(.bordered).buttonBorderShape(.capsule)
-            }
-        } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: prominent))
-        }
+        content.buttonStyle(CapsuleButtonStyle(prominent: prominent))
         #endif
     }
 }
