@@ -229,22 +229,6 @@ public final class Vault {
                 break
             }
         }
-        let nsError = error as NSError
-        if nsError.domain == NSCocoaErrorDomain {
-            if nsError.code == NSFileReadNoPermissionError || nsError.code == NSFileWriteNoPermissionError {
-                return "没有权限读取密钥库文件，请检查文件访问权限。"
-            }
-            if nsError.code == NSFileReadNoSuchFileError || nsError.code == NSFileNoSuchFileError {
-                return "找不到密钥库文件 vault.json。"
-            }
-        } else if nsError.domain == NSPOSIXErrorDomain {
-            if nsError.code == Int(EACCES) || nsError.code == Int(EPERM) {
-                return "没有权限读取密钥库文件，请检查文件访问权限。"
-            }
-            if nsError.code == Int(ENOENT) {
-                return "找不到密钥库文件 vault.json。"
-            }
-        }
         if error is DecodingError {
             return "密钥库文件可能已损坏，无法读取。"
         }

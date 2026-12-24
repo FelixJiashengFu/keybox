@@ -453,6 +453,50 @@ final class VaultTests: XCTestCase {
         XCTAssertTrue(permMsg.contains("权限"))
     }
 
+    func testDescribeOpenErrorMapsBridgedNSErrorsAndFallbacks() {
+        let expectedPermission = "没有权限读取密钥库文件，请检查文件访问权限。"
+        let expectedMissing = "找不到密钥库文件 vault.json。"
+        let expectedCorrupt = "密钥库文件可能已损坏，无法读取。"
+        let expectedGeneric = "无法读取密钥库文件，请检查文件是否损坏或被占用。"
+
+        let bridgedPermissionErrors: [Error] = [
+            NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoPermissionError),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.EACCES.rawValue)),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.EPERM.rawValue)),
+            POSIXError(.EACCES),
+            POSIXError(.EPERM),
+        ]
+        for error in bridgedPermissionErrors {
+            XCTAssertEqual(Vault.describeOpenError(error), expectedPermission)
+        }
+
+        let bridgedMissingErrors: [Error] = [
+            NSError(domain: NSCocoaErrorDomain, code: NSFileReadNoSuchFileError),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileNoSuchFileError),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.ENOENT.rawValue)),
+            POSIXError(.ENOENT),
+        ]
+        for error in bridgedMissingErrors {
+            XCTAssertEqual(Vault.describeOpenError(error), expectedMissing)
+        }
+
+        let decodingError = DecodingError.dataCorrupted(
+            DecodingError.Context(codingPath: [], debugDescription: "corrupt")
+        )
+        XCTAssertEqual(Vault.describeOpenError(decodingError), expectedCorrupt)
+
+        let unrecognizedErrors: [Error] = [
+            CocoaError(.fileReadUnknown),
+            POSIXError(.EIO),
+            NSError(domain: NSCocoaErrorDomain, code: NSFileReadUnknownError),
+            NSError(domain: NSPOSIXErrorDomain, code: Int(POSIXErrorCode.EIO.rawValue)),
+        ]
+        for error in unrecognizedErrors {
+            XCTAssertEqual(Vault.describeOpenError(error), expectedGeneric)
+        }
+    }
+
     func testRestoreFromBackupArchivesCorruptAndUnlocks() throws {
         let password = "correct horse 电池"
         let v = try makeVault(password)
