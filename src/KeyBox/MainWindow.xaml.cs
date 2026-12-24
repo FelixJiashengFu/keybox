@@ -655,6 +655,7 @@ public partial class MainWindow : Window
     void OnShortcut(object sender, KeyEventArgs e)
     {
         if (vault is null) return;
+        bool noMod = Keyboard.Modifiers == ModifierKeys.None;
         bool ctrl = Keyboard.Modifiers == ModifierKeys.Control;
         bool ctrlShift = Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift);
         if (ctrl && e.Key == Key.L) RequestLock();
@@ -662,18 +663,30 @@ public partial class MainWindow : Window
         else if (ctrlShift && e.Key == Key.V && draft is null) PasteClick(this, e);
         else if (ctrlShift && e.Key == Key.C && draft is null && Current is { } copyTarget) CopyKey(copyTarget);
         else if (ctrl && e.Key == Key.E && draft is null && Current is { } editTarget) BeginEdit(editTarget);
+        else if (ctrl && e.Key == Key.D && draft is null && Current is { } duplicateTarget) BeginDuplicate(duplicateTarget);
         else if (ctrlShift && e.Key == Key.I && draft is null) ImportClick(this, e);
         else if (ctrl && e.Key == Key.OemComma && draft is null) SettingsClick(this, e);
         else if (ctrl && e.Key == Key.F && draft is null) { SearchBox.Focus(); SearchBox.SelectAll(); }
         else if (ctrl && e.Key == Key.N && draft is null) BeginEdit(null);
         else if (ctrl && e.Key == Key.S && draft is not null) SaveEditClick(this, e);
-        else if (e.Key == Key.Escape && draft is not null) CancelEditClick(this, e);
-        else if (e.Key == Key.Escape && SearchBox.IsKeyboardFocused && SearchBox.Text.Length > 0) SearchBox.Text = "";
-        else if (e.Key == Key.Enter && SearchBox.IsKeyboardFocused && EntryList.SelectedItem is ApiEntry hit) CopyKey(hit);
-        else if (e.Key == Key.Down && SearchBox.IsKeyboardFocused && view.Count > 0)
+        else if (noMod && e.Key == Key.Escape && draft is not null) CancelEditClick(this, e);
+        else if (noMod && e.Key == Key.Escape && draft is null && SearchBox.IsKeyboardFocused && SearchBox.Text.Length > 0) SearchBox.Text = "";
+        else if (noMod && e.Key == Key.Escape && draft is null && SearchBox.IsKeyboardFocused && SearchBox.Text.Length == 0 && activeFilter != EntryFilter.All)
+        {
+            SetActiveFilter(EntryFilter.All, refresh: true);
+            if (EntryList.SelectedItem is null && view.Count > 0) EntryList.SelectedIndex = 0;
+            else if (EntryList.SelectedItem is null) ShowEmpty();
+        }
+        else if (noMod && e.Key == Key.Enter && draft is null && (SearchBox.IsKeyboardFocused || EntryList.IsKeyboardFocusWithin) && EntryList.SelectedItem is ApiEntry hit) CopyKey(hit);
+        else if (noMod && e.Key == Key.Down && draft is null && SearchBox.IsKeyboardFocused && view.Count > 0)
         {
             if (EntryList.SelectedIndex < 0) EntryList.SelectedIndex = 0;
             (EntryList.ItemContainerGenerator.ContainerFromIndex(EntryList.SelectedIndex) as ListBoxItem)?.Focus();
+        }
+        else if (noMod && e.Key == Key.Up && draft is null && EntryList.IsKeyboardFocusWithin && EntryList.SelectedIndex == 0)
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
         }
         else return;
         e.Handled = true;
@@ -817,7 +830,7 @@ public partial class MainWindow : Window
     static ApiEntry? MenuTarget(object sender) => (sender as FrameworkElement)?.DataContext as ApiEntry;
     void MenuCopyClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) CopyKey(x); }
     void MenuEditClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginEdit(x); } }
-    void MenuDuplicateClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginEdit(null, restoredDraft: x.CreateDuplicateDraft(), restoredBaseline: new ApiEntry()); } }
+    void MenuDuplicateClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) { Select(x); BeginDuplicate(x); } }
     void MenuDeleteClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) DeleteEntry(x); }
     void MenuPinClick(object sender, RoutedEventArgs e) { if (MenuTarget(sender) is { } x) TogglePin(x); }
 
@@ -1207,6 +1220,8 @@ public partial class MainWindow : Window
 
     void AddClick(object sender, RoutedEventArgs e) => BeginEdit(null);
     void EditClick(object sender, RoutedEventArgs e) { if (Current is { } x) BeginEdit(x); }
+    void DuplicateClick(object sender, RoutedEventArgs e) { if (Current is { } x) BeginDuplicate(x); }
+    void BeginDuplicate(ApiEntry entry) => BeginEdit(null, restoredDraft: entry.CreateDuplicateDraft(), restoredBaseline: new ApiEntry());
 
     void BeginEdit(ApiEntry? entry, ApiEntry? restoredDraft = null, ApiEntry? restoredBaseline = null, bool recovered = false)
     {
@@ -1468,7 +1483,7 @@ public partial class MainWindow : Window
     {
         bool inEdit = draft is not null;
         SetListEnabled(!inEdit && !saving);
-        PinButton.IsEnabled = EditButton.IsEnabled = DeleteButton.IsEnabled = !saving;
+        PinButton.IsEnabled = EditButton.IsEnabled = DuplicateButton.IsEnabled = DeleteButton.IsEnabled = !saving;
         SaveButton.IsEnabled = CancelButton.IsEnabled = !saving;
     }
 

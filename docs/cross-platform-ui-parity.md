@@ -17,7 +17,7 @@ Windows (`src/KeyBox`) and macOS (`mac/Sources/KeyBox`) share one encrypted `vau
   - When unfiltered (or all entries match): shows total count (Windows: `"{total} 个"`, macOS: `"\(total) 个 Key · 双击复制"`).
   - When search filters the list: shows filtered ratio (Windows: `"{shown} / {total}"`, macOS: `"\(shown) / \(total) 个 Key · 双击复制"`).
 - [ ] **Empty search list text**: Shows `"没有匹配的 Key"` in the sidebar when `entries` is non-empty and search yields zero matches, and `"保存的 Key 会列在这里"` when the vault is empty.
-- [ ] **Search submit**: Pressing Enter / Return in the search field copies the currently selected entry's key.
+- [ ] **Search submit & list navigation**: Pressing Enter / Return in the search field copies the currently selected entry's key. On Windows, pressing `Down` in `SearchBox` moves focus into `EntryList` where `Enter` copies the selected key and `Up` on row 0 returns focus to `SearchBox`; pressing `Esc` in `SearchBox` clears text first and resets the active filter to `All` second.
 
 ## 3. Keyboard Shortcuts
 All unlocked-mode shortcuts require the vault to be unlocked. Shortcuts marked **View only** must be disabled while `EditView` is open (`draft != null`) so text editing is never interrupted and unsaved drafts cannot be lost.
@@ -26,6 +26,7 @@ All unlocked-mode shortcuts require the vault to be unlocked. Shortcuts marked *
 | --- | --- | --- | --- |
 | New API Key | `Ctrl+N` | `⌘N` | Unlocked, view only (`draft == null`) |
 | Edit selected entry | `Ctrl+E` | `⌘E` | Unlocked, view only, requires active selection |
+| Duplicate draft (`以此新建`) | `Ctrl+D` | `⌘D` | Unlocked, view only, requires active selection |
 | Save draft | `Ctrl+S` | `⌘S` | Unlocked, edit mode only (`draft != null`) |
 | Cancel edit | `Esc` | `Esc` | Unlocked, edit mode only (`draft != null`) |
 | Smart Paste (`智能粘贴`) | `Ctrl+Shift+V` | `⇧⌘V` | Unlocked, view only |
@@ -33,9 +34,10 @@ All unlocked-mode shortcuts require the vault to be unlocked. Shortcuts marked *
 | Copy selected API Key | `Ctrl+Shift+C` | `⇧⌘C` | Unlocked, view only, requires active selection |
 | Focus search | `Ctrl+F` | `⌘F` | Unlocked, view only |
 | Settings | `Ctrl+,` | `⌘,` | Unlocked, view only |
+| Close Settings | `Esc` | `Esc` / `⌘W` | Settings window; Windows ignores `Esc` while a dropdown is open or password rekeying is running |
 | Lock immediately | `Ctrl+L` | `⌘L` | Unlocked (any mode) |
 
-- [ ] **Tooltips & menus**: Toolbar/detail buttons document their platform shortcut in tooltips (and menu items on macOS), and `README.md` reflects the full shortcut table.
+- [ ] **Tooltips & menus**: Toolbar/detail buttons document their platform shortcut in tooltips (and `CommandMenu("密钥")` on macOS lists Copy, Edit, Duplicate Draft, Pin/Unpin, Delete, and Lock with proper disabled states), and `README.md` reflects the full shortcut table.
 
 ## 4. Empty States & Terminology
 - [ ] **Standardized terminology**: Smart Paste is consistently labeled `"智能粘贴"` across toolbars, menus, empty states, import preview titles, and edit hints on both platforms.
@@ -43,13 +45,14 @@ All unlocked-mode shortcuts require the vault to be unlocked. Shortcuts marked *
 - [ ] **Filtered / search-empty state (`entries > 0`, no selection)**: Shows `"没有选中的 Key"` and filter-aware copy that explains whether search and/or the active filter pill (`"置顶"` / `"可测"`) hid all keys, hides creation and `"智能粘贴"` buttons, and offers a one-click `"重置筛选"` button in both the sidebar overlay and detail empty view (disabled while editing or saving) that clears search, restores `"全部"`, and selects the first visible entry.
 
 ## 5. Detail Header & Pin State
+- [ ] **Header actions**: The detail header surfaces Pin/Unpin, Edit (`Ctrl+E` / `⌘E`), Duplicate Draft (`以此新建`, `Ctrl+D` / `⌘D`), and Delete (always confirmed via dialog) without clipping at minimum window widths.
 - [ ] **Header deduplication**: The secondary `Provider` subtitle beneath `DisplayName` is hidden whenever `Provider` is empty or equals `DisplayName`.
 - [ ] **Pin highlight**: The detail header pin button visually highlights with an active accent tint when `Pinned` is true and returns to standard button styling when unpinned.
 - [ ] **Pin ordering & persistence**: Pinned entries sort ahead of unpinned entries (alphabetically within each group in `zh-CN` locale), update live without losing selection under `"全部"`, immediately leave the list and reconcile selection when unpinned under `"置顶"`, and persist in `vault.json` across both platforms.
 
 ## 6. Copy & Clipboard Security
 - [ ] **Masked by default**: Keys are masked in `DetailView` and `EditView`; revealing temporarily shows the key for 30 seconds and auto-hides on app deactivation or entry switch.
-- [ ] **Quick copy gestures**: Double-clicking a list row, pressing Enter/Return in search, clicking the Copy button, or pressing `Ctrl+Shift+C` / `⇧⌘C` copies the selected key and shows a confirmation toast.
+- [ ] **Quick copy gestures**: Double-clicking a list row, pressing Enter/Return in search (or Enter in `EntryList` on Windows), clicking the Copy button, or pressing `Ctrl+Shift+C` / `⇧⌘C` copies the selected key and shows a confirmation toast.
 - [ ] **Auto-clear & privacy**: Copied secrets expire after the configured clipboard timer (default 30 s) unless overwritten by newer clipboard content, and opt out of OS clipboard history/sync (Windows clipboard exclusion formats; macOS concealed & transient pasteboard types).
 
 ## 7. Intentional Platform Differences

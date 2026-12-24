@@ -378,6 +378,7 @@ struct LockView: View {
 
 struct MainView: View {
     @EnvironmentObject var model: VaultModel
+    @State private var searchPresented = false
 
     var body: some View {
         NavigationSplitView {
@@ -400,7 +401,14 @@ struct MainView: View {
                 ClipboardBannerOverlay(countdown: model.countdown) { model.clearClipboardNow() }
             }
         }
-        .searchable(text: $model.search, placement: .sidebar, prompt: "搜索名称、服务商、变量名")
+        .modifier(SearchableSidebarModifier(text: $model.search, isPresented: $searchPresented, prompt: "搜索名称、服务商、变量名"))
+        .onChangeCompat(of: model.searchFocusToken) { _ in
+            guard model.isUnlocked, model.draft == nil else { return }
+            searchPresented = true
+            Task { @MainActor in
+                focusSidebarSearchField()
+            }
+        }
         .onSubmit(of: .search) {
             if let e = model.selected { model.copyKey(e) }
         }
@@ -423,6 +431,10 @@ struct MainView: View {
         .sheet(item: $model.importRequest) { request in
             ImportSheet(request: request)
         }
+        .confirmationDialog("删除「\(model.pendingDelete?.displayName ?? "")」？", isPresented: Binding(
+            get: { model.pendingDelete != nil }, set: { if !$0 { model.pendingDelete = nil } }), presenting: model.pendingDelete) { item in
+            Button("删除", role: .destructive) { Task { await model.delete(item) } }
+        } message: { _ in Text("删除后无法恢复。") }
     }
 }
 
@@ -440,9 +452,60 @@ private struct ClipboardBannerOverlay: View {
     }
 }
 
+private struct SearchableSidebarModifier: ViewModifier {
+    @Binding var text: String
+    @Binding var isPresented: Bool
+    let prompt: String
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content.searchable(text: $text, isPresented: $isPresented, placement: .sidebar, prompt: prompt)
+        } else {
+            content.searchable(text: $text, placement: .sidebar, prompt: prompt)
+        }
+    }
+}
+
+@MainActor
+private func focusSidebarSearchField() {
+    guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return }
+    if let items = window.toolbar?.items {
+        for item in items {
+            if let searchItem = item as? NSSearchToolbarItem {
+                searchItem.beginSearchInteraction()
+                window.makeFirstResponder(searchItem.searchField)
+                searchItem.searchField.selectText(nil)
+                return
+            }
+            if let view = item.view, let field = findSearchField(in: view) {
+                window.makeFirstResponder(field)
+                field.selectText(nil)
+                return
+            }
+        }
+    }
+    let root = window.contentView?.superview ?? window.contentView
+    if let root, let field = findSearchField(in: root) {
+        window.makeFirstResponder(field)
+        field.selectText(nil)
+    }
+}
+
+@MainActor
+private func findSearchField(in view: NSView) -> NSSearchField? {
+    if let field = view as? NSSearchField, !field.isHiddenOrHasHiddenAncestor, field.isEnabled {
+        return field
+    }
+    for subview in view.subviews {
+        if let found = findSearchField(in: subview) {
+            return found
+        }
+    }
+    return nil
+}
+
 struct SidebarView: View {
     @EnvironmentObject var model: VaultModel
-    @State private var deletion: ApiEntry?
 
     var body: some View {
         let items = model.filtered
@@ -457,15 +520,11 @@ struct SidebarView: View {
                 Button("编辑") { model.beginEdit(e) }
                 Button("以此新建（保留配置）") { model.beginDuplicate(e) }
                 Divider()
-                Button("删除", role: .destructive) { deletion = e }
+                Button("删除", role: .destructive) { model.requestDelete(e) }
             }
         } primaryAction: { ids in
             if let id = ids.first, let e = model.entry(id) { model.copyKey(e) }
         }
-        .confirmationDialog("删除「\(deletion?.displayName ?? "")」？", isPresented: Binding(
-            get: { deletion != nil }, set: { if !$0 { deletion = nil } }), presenting: deletion) { item in
-            Button("删除", role: .destructive) { Task { await model.delete(item) } }
-        } message: { _ in Text("删除后无法恢复。") }
         .disabled(model.draft != nil || model.saving)
         .safeAreaInset(edge: .top, spacing: 0) {
             if !model.entries.isEmpty {

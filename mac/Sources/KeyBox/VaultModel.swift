@@ -88,6 +88,8 @@ final class VaultModel: ObservableObject {
     @Published private(set) var testing = false
     @Published private(set) var testResult: TestResult?
     @Published var importRequest: ImportRequest?
+    @Published var pendingDelete: ApiEntry?
+    @Published private(set) var searchFocusToken = 0
     @Published private(set) var shellRevision = 0
     @Published private(set) var vaultStats: VaultStats = .empty
 
@@ -360,6 +362,7 @@ final class VaultModel: ObservableObject {
         dismissClipboardBanner()
         cancelEdit()
         importRequest = nil
+        pendingDelete = nil
         hideReveal()
         toastTask?.cancel()
         vault = nil
@@ -430,6 +433,16 @@ final class VaultModel: ObservableObject {
             entryFilter = .all
         }
         selection = id
+    }
+
+    func requestFocusSearch() {
+        guard isUnlocked, draft == nil else { return }
+        searchFocusToken &+= 1
+    }
+
+    func requestDelete(_ e: ApiEntry) {
+        guard isUnlocked, draft == nil, !saving, entry(e.id) == e else { return }
+        pendingDelete = e
     }
 
     func delete(_ e: ApiEntry) async {
@@ -655,6 +668,7 @@ final class VaultModel: ObservableObject {
     private func startEdit(_ e: ApiEntry, editing id: String?, baseline: ApiEntry? = nil, recovered: Bool = false) {
         cancelTest()
         hideReveal()
+        pendingDelete = nil
         editKeyRevealed = false
         editingID = id
         editBaseline = baseline ?? e
