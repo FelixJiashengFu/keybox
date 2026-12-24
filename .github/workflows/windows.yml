@@ -3,6 +3,7 @@ name: windows
 on:
   push:
     branches: [main, "feature/**"]
+  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -10,6 +11,10 @@ permissions:
 
 jobs:
   build:
+    # This repository's feature/** branches already run on push. Bot branches and forks are only covered here.
+    if: >-
+      github.event_name != 'pull_request' || !startsWith(github.head_ref, 'feature/')
+      || github.event.pull_request.head.repo.full_name != github.repository
     name: Windows x64
     runs-on: windows-latest
     timeout-minutes: 15

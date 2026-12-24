@@ -3,6 +3,7 @@ name: mac
 on:
   push:
     branches: [main, "feature/**"]
+  pull_request:
   workflow_dispatch:
     inputs:
       runner:
@@ -16,6 +17,10 @@ permissions:
 
 jobs:
   build:
+    # This repository's feature/** branches already run on push. Bot branches and forks are only covered here.
+    if: >-
+      github.event_name != 'pull_request' || !startsWith(github.head_ref, 'feature/')
+      || github.event.pull_request.head.repo.full_name != github.repository
     name: macOS (${{ inputs.runner || 'macos-15' }})
     runs-on: ${{ inputs.runner || 'macos-15' }}
     timeout-minutes: 40
