@@ -48,7 +48,7 @@ struct DetailView: View {
                         Button { model.toggleReveal() } label: {
                             Image(systemName: model.revealed ? "eye.slash" : "eye")
                         }
-                        .modifier(VaultAction(prominent: false))
+                        .modifier(VaultAction(prominent: false, round: true))
                         .help(model.revealed ? "隐藏" : "显示 30 秒")
                         Button { model.copyKey(entry) } label: { Label("复制", systemImage: "doc.on.doc") }
                             .modifier(VaultAction())
@@ -172,11 +172,11 @@ struct DetailView: View {
                     .help("编辑（⌘E）")
                 // Icons only: four labelled buttons squeeze the name out at the minimum window width.
                 Button { model.beginDuplicate(entry) } label: { Label("以此新建", systemImage: "plus.square.on.square").labelStyle(.iconOnly) }
-                    .modifier(VaultAction(prominent: false))
+                    .modifier(VaultAction(prominent: false, round: true))
                     .disabled(model.saving)
                     .help("以此新建（保留配置，⌘D）")
                 Button { model.requestDelete(entry) } label: { Label("删除", systemImage: "trash").labelStyle(.iconOnly) }
-                    .modifier(VaultAction(prominent: false))
+                    .modifier(VaultAction(prominent: false, round: true))
                     .disabled(model.saving)
                     .help("删除（列表中按 ⌫）")
             }
@@ -291,7 +291,7 @@ struct EditView: View {
                         Button { model.editKeyRevealed.toggle() } label: {
                             Image(systemName: model.editKeyRevealed ? "eye.slash" : "eye")
                         }
-                        .modifier(VaultAction(prominent: false))
+                        .modifier(VaultAction(prominent: false, round: true))
                         .help(model.editKeyRevealed ? "隐藏" : "显示")
                         .accessibilityLabel(model.editKeyRevealed ? "隐藏 API Key" : "显示 API Key")
                         Button { model.pasteKey() } label: { Label("粘贴识别", systemImage: "doc.on.clipboard") }

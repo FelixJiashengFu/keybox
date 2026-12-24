@@ -374,7 +374,10 @@ public partial class MainWindow : Window
         {
             if (generation != lockGeneration || vault is not null)
             {
+                // The session was locked while the dialogs were open. The backup is installed by now, so
+                // show the unlock form for it; staying on the create form would look like nothing happened.
                 opened.Close();
+                if (vault is null) ShowLockScreen("备份已恢复，请输入它的主密码解锁");
                 return;
             }
             failedAttempts = 0;

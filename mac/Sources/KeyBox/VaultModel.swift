@@ -287,8 +287,10 @@ final class VaultModel: ObservableObject {
                 try Vault.restoreFromFile(at: url, to: targetURL, password: password)
             }.value
             guard generation == lockGeneration, !isUnlocked else {
+                // Locked meanwhile, but the backup is installed: continue on the unlock form.
                 opened.close()
-                return ("操作已取消。", false)
+                if !isUnlocked { lockMessage = "备份已恢复，请输入它的主密码解锁" }
+                return ("备份已恢复。", true)
             }
             failedAttempts = 0
             didUnlock(opened)

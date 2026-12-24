@@ -70,3 +70,8 @@ Keep these native conventions distinct rather than forcing artificial uniformity
 - Device quick unlock: Windows DPAPI vs macOS Touch ID / Keychain.
 - Environment integration: Windows User Environment (`HKCU\Environment`) and temporary PowerShell vs macOS `~/.zshrc` (with `.zshrc.keybox.bak` backup).
 - Visual surfaces: WPF glass styling vs macOS SwiftUI Liquid Glass / system materials.
+
+## 9. Buttons
+- [ ] **Shape**: Labelled buttons are capsules with true half-circle ends; icon-only buttons are circles (Windows: `Pill` and the `RoundButton` style, macOS: `VaultAction(round: true)`). Do not set a large fixed `CornerRadius` in WPF: it draws pointed, elliptical ends.
+- [ ] **Press feedback**: Buttons shrink slightly and spring back, except when the system asks for reduced motion.
+- [ ] **Contrast**: White labels sit on fills of at least 4.5:1; only the top third of the primary gradient is lighter.

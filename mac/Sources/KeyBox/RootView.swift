@@ -198,7 +198,7 @@ struct LockView: View {
                         Image(systemName: model.lockPasswordRevealed ? "eye.slash" : "eye")
                     }
                     .controlSize(.large)
-                    .modifier(VaultAction(prominent: false))
+                    .modifier(VaultAction(prominent: false, round: true))
                     .help(model.lockPasswordRevealed ? "隐藏" : "显示")
                     .accessibilityLabel(model.lockPasswordRevealed ? "隐藏主密码" : "显示主密码")
                 }
@@ -221,7 +221,7 @@ struct LockView: View {
                             Image(systemName: model.lockConfirmRevealed ? "eye.slash" : "eye")
                         }
                         .controlSize(.large)
-                        .modifier(VaultAction(prominent: false))
+                        .modifier(VaultAction(prominent: false, round: true))
                         .help(model.lockConfirmRevealed ? "隐藏" : "显示")
                         .accessibilityLabel(model.lockConfirmRevealed ? "隐藏确认主密码" : "显示确认主密码")
                     }

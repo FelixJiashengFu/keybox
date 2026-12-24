@@ -7,8 +7,8 @@
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVis" />
         <Style x:Key="TriagePillButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
-            <Setter Property="Padding" Value="12,4" />
-            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="14,4" />
+            <Setter Property="MinHeight" Value="30" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Margin" Value="0,0,8,0" />
         </Style>
@@ -154,9 +154,9 @@
                            FontSize="12" VerticalAlignment="Center" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
-                <Button x:Name="ImportButton" Style="{StaticResource GlassPrimary}" Content="导入所选（0）" Padding="18,6"
+                <Button x:Name="ImportButton" Style="{StaticResource GlassPrimary}" Content="导入所选（0）" Padding="20,7"
                         Margin="0,0,8,0" IsDefault="True" Click="ImportClick" />
-                <Button x:Name="CancelButton" Style="{StaticResource GlassButton}" Content="取消" Padding="18,6" IsCancel="True" />
+                <Button x:Name="CancelButton" Style="{StaticResource GlassButton}" Content="取消" Padding="20,7" IsCancel="True" />
             </StackPanel>
         </Grid>
     </Grid>

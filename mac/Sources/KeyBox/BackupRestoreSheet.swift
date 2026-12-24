@@ -124,7 +124,7 @@ struct BackupRestoreSheet: View {
                     Button { revealed.toggle() } label: {
                         Image(systemName: revealed ? "eye.slash" : "eye")
                     }
-                    .modifier(VaultAction(prominent: false))
+                    .modifier(VaultAction(prominent: false, round: true))
                     .disabled(working)
                     .help(revealed ? "隐藏" : "显示")
                     .accessibilityLabel(revealed ? "隐藏备份主密码" : "显示备份主密码")

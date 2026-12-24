@@ -16,37 +16,52 @@ let monoFont = Font.system(.body, design: .monospaced)
 /// inactive windows, which would hide which filter is on.
 struct CapsuleButtonStyle: ButtonStyle {
     var prominent: Bool
+    /// Icon-only buttons are circles, not short ovals.
+    var round = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(configuration: configuration, prominent: prominent)
+        Face(configuration: configuration, prominent: prominent, round: round)
     }
 
     private struct Face: View {
         let configuration: Configuration
         let prominent: Bool
+        let round: Bool
         @Environment(\.isEnabled) private var enabled
         @Environment(\.controlSize) private var size
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
         private var small: Bool { size == .small || size == .mini }
-        private var insets: EdgeInsets {
-            if small { return EdgeInsets(top: 3, leading: 10, bottom: 3, trailing: 10) }
-            if size == .regular { return EdgeInsets(top: 5, leading: 13, bottom: 5, trailing: 13) }
-            return EdgeInsets(top: 8, leading: 17, bottom: 8, trailing: 17)
-        }
+        private var font: Font { (small ? Font.caption : Font.body).weight(prominent ? .semibold : .regular) }
+        private var height: CGFloat { small ? 24 : size == .regular ? 30 : 36 }
 
         var body: some View {
             let shape = Capsule()
             configuration.label
-                .font(small ? .caption : .body)
+                .font(font)
                 .lineLimit(1)
-                .padding(insets)
+                .padding(.horizontal, round ? 0 : height / 2)
+                .frame(width: round ? height : nil)
+                .frame(height: height)
                 .foregroundStyle(prominent ? Color.white : Color.primary)
-                .background(prominent ? Color.accentColor : Color(nsColor: .controlColor), in: shape)
-                .overlay(shape.fill(Color.black.opacity(configuration.isPressed ? 0.12 : 0)))
+                .background {
+                    if prominent {
+                        shape.fill(Color.accentColor)
+                            .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.24), .clear], startPoint: .top, endPoint: .center)))
+                            .shadow(color: Color.accentColor.opacity(enabled ? 0.32 : 0), radius: 5, y: 2)
+                    } else {
+                        shape.fill(Color(nsColor: .controlColor))
+                            .shadow(color: .black.opacity(enabled ? 0.08 : 0), radius: 3, y: 1)
+                    }
+                }
+                .overlay(shape.fill(Color.black.opacity(configuration.isPressed ? 0.08 : 0)))
                 .overlay(shape.strokeBorder(prominent ? Color.white.opacity(0.28) : Color(nsColor: .separatorColor), lineWidth: 1))
                 .contentShape(shape)
                 .contentShape(.focusEffect, shape)
                 .opacity(enabled ? 1 : 0.45)
+                // Gives a little when pressed and springs back.
+                .scaleEffect(configuration.isPressed && !reduceMotion ? (round ? 0.9 : 0.96) : 1)
+                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.5), value: configuration.isPressed)
         }
     }
 }
@@ -55,20 +70,22 @@ struct CapsuleButtonStyle: ButtonStyle {
 struct VaultAction: ViewModifier {
     @Environment(\.accessibilityReduceTransparency) private var opaque
     var prominent: Bool = true
+    /// For icon-only buttons.
+    var round = false
 
     @ViewBuilder func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), !opaque {
             if prominent {
-                content.buttonStyle(.glassProminent).buttonBorderShape(.capsule)
+                content.buttonStyle(.glassProminent).buttonBorderShape(round ? .circle : .capsule)
             } else {
-                content.buttonStyle(.glass).buttonBorderShape(.capsule)
+                content.buttonStyle(.glass).buttonBorderShape(round ? .circle : .capsule)
             }
         } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: prominent))
+            content.buttonStyle(CapsuleButtonStyle(prominent: prominent, round: round))
         }
         #else
-        content.buttonStyle(CapsuleButtonStyle(prominent: prominent))
+        content.buttonStyle(CapsuleButtonStyle(prominent: prominent, round: round))
         #endif
     }
 }

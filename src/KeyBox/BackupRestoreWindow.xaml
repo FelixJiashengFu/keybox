@@ -43,9 +43,8 @@
             <PasswordBox x:Name="PasswordBox" AutomationProperties.Name="备份主密码" KeyDown="PasswordKeyDown" />
             <TextBox x:Name="PasswordPlainBox" AutomationProperties.Name="备份主密码（明文）" IsUndoEnabled="False"
                      Visibility="Collapsed" KeyDown="PasswordKeyDown" />
-            <Button x:Name="RevealButton" Grid.Column="1" Style="{StaticResource GlassButton}"
-                    ToolTip="显示" AutomationProperties.Name="显示或隐藏备份主密码"
-                    MinWidth="38" Padding="10,7" Margin="8,0,0,0">
+            <Button x:Name="RevealButton" Grid.Column="1" Style="{StaticResource RoundButton}"
+                    ToolTip="显示" AutomationProperties.Name="显示或隐藏备份主密码"  Margin="8,0,0,0">
                 <TextBlock x:Name="RevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
             </Button>
         </Grid>
