@@ -428,7 +428,7 @@ struct MainView: View {
                     .help("立即锁定（⌘L）")
             }
         }
-        .sheet(item: $model.importRequest) { request in
+        .sheet(item: $model.importRequest, onDismiss: { model.handleImportSheetDismissed() }) { request in
             ImportSheet(request: request)
         }
         .confirmationDialog("删除「\(model.pendingDelete?.displayName ?? "")」？", isPresented: Binding(
