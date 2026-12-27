@@ -77,9 +77,16 @@ public enum Providers {
 
     static let palette = ["#0F766E", "#B45309", "#7C3AED", "#BE185D", "#1D4ED8", "#15803D", "#9333EA", "#C2410C"]
 
+    // Index only the public catalog. Never retain a user's key or their guesses.
+    private static let byName = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0) })
+    private static let byVariable = Dictionary(uniqueKeysWithValues: all.map { ($0.envVar, $0) })
+    private static let keyPrefixes = all
+        .flatMap { p in p.keyPrefixes.map { (preset: p, prefix: $0) } }
+        .sorted { $0.prefix.count > $1.prefix.count }
+
     public static func find(_ name: String?) -> ProviderPreset? {
         guard let n = name?.trimmed, !n.isEmpty else { return nil }
-        return all.first { $0.name.caseInsensitiveCompare(n) == .orderedSame }
+        return byName[n] ?? all.first { $0.name.caseInsensitiveCompare(n) == .orderedSame }
     }
 
     /// FNV-1a over the UTF-16 code units of the upper-cased name — identical to the Windows version,
@@ -95,10 +102,7 @@ public enum Providers {
     /// Guess the provider from a key's well-known prefix (sk-ant-, ghp_, AIza…).
     public static func guess(fromKey key: String) -> ProviderPreset? {
         let k = key.trimmed
-        return all
-            .flatMap { p in p.keyPrefixes.map { (p, $0) } }
-            .filter { k.hasPrefix($0.1) }
-            .max { $0.1.count < $1.1.count }?.0
+        return keyPrefixes.first { k.hasPrefix($0.prefix) }?.preset
     }
 
     // Short hints ending in _ only match at the start. Consume compound hints first.
@@ -110,7 +114,7 @@ public enum Providers {
         let name = name.trimmed
         guard Snippets.isValidName(name) else { return nil }
         let upper = name.uppercased()
-        if let exact = all.first(where: { $0.envVar == upper }) { return exact }
+        if let exact = byVariable[upper] { return exact }
 
         var remaining = "_" + upper + "_"
         var result: ProviderPreset?

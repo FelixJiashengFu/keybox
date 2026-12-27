@@ -308,6 +308,22 @@ try
     Check("EntryFilter.All matches all", testableEntry.Matches("", EntryFilter.All) && customEntry.Matches("", EntryFilter.All));
     Check("EntryFilter.Pinned matches pinned only", testableEntry.Matches("", EntryFilter.Pinned) && !customEntry.Matches("", EntryFilter.Pinned));
     Check("EntryFilter.Testable matches testable only", testableEntry.Matches("", EntryFilter.Testable) && !customEntry.Matches("", EntryFilter.Testable));
+    var terms = ApiEntry.SearchTerms("  DEEPSEEK\u3000主账号\tAPI_KEY  ");
+    Check("pre-split search terms work across fields and filters",
+        terms.SequenceEqual(["DEEPSEEK", "主账号", "API_KEY"])
+        && testableEntry.MatchesTerms(terms, EntryFilter.Testable, now)
+        && testableEntry.MatchesTerms(terms, EntryFilter.Pinned, now)
+        && !testableEntry.MatchesTerms(terms, EntryFilter.Stale, now)
+        && !testableEntry.MatchesTerms(terms, EntryFilter.MissingEnvVar, now)
+        && !testableEntry.MatchesTerms(ApiEntry.SearchTerms("0123456789"))
+        && customEntry.MatchesTerms(ApiEntry.SearchTerms(" \t\u3000"), EntryFilter.Stale, now));
+    var sidebarEntries = new[] { testableEntry, customEntry, recentEntry };
+    var sidebar = VaultStats.SidebarCounts(sidebarEntries, now);
+    var summary = VaultStats.Compute(sidebarEntries, now);
+    Check("sidebar badges agree with full stats", sidebar == (1, 1) && sidebar == (summary.Stale, summary.MissingEnvVar));
+    Check("sidebar badges count calendar days and replaced rows",
+        VaultStats.SidebarCounts(sidebarEntries, now.AddDays(135)) == (2, 1)
+        && VaultStats.SidebarCounts([testableEntry, recentEntry], now) == (0, 0));
     Check("EntryFilterInfo detects active filters and search",
         !EntryFilterInfo.IsFiltered("", EntryFilter.All)
         && !EntryFilterInfo.IsFiltered("   ", EntryFilter.All)

@@ -406,6 +406,23 @@ static partial class Program
             Invoke(w, "FilterAllButton");
             Check("pinned demo entry can be selected", SelectListItem(w, "DeepSeek 主账号"));
             Shot(w, "12-showcase", clean: true);
+
+            Set(w, "SearchBox", "GITHUB\u3000发布");
+            Check("search narrows the list but leaves both vault-wide counts intact",
+                WaitText(w, "CountText", t => t == "1 / 6")
+                && WaitText(w, "FilterStaleButton", t => t == "待轮换 1")
+                && WaitText(w, "FilterMissingEnvButton", t => t == "缺变量名 1"));
+            Set(w, "SearchBox", "");
+            Invoke(w, "FilterMissingEnvButton");
+            Check("only the old key has no variable", WaitText(w, "CountText", t => t == "1 / 6")
+                && WaitText(w, "RotationBannerText", t => t.Contains("200 天")));
+            Invoke(w, "EditButton");
+            Set(w, "EnvInput", "KEYBOX_UI_TEST_OPENAI_API_KEY");
+            Invoke(w, "SaveButton");
+            Check("editing the variable refreshes the badges and preserves rotation age",
+                WaitText(w, "CountText", t => t == "6 个")
+                && Find(w, "FilterMissingEnvButton", 300) is null
+                && WaitText(w, "FilterStaleButton", t => t == "待轮换 1"));
         }
         finally
         {

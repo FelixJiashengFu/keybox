@@ -62,6 +62,20 @@ final class ProvidersTests: XCTestCase {
         }
     }
 
+    func testSearchPreservesUnicodeBoundariesAndExcludesSecrets() {
+        let entry = ApiEntry(name: "工作👩‍💻", provider: "OpenAI", key: "hidden-credential",
+                             baseUrl: "https://example.test/v1", envVar: "PROJECT_TOKEN",
+                             consoleUrl: "https://console-only.test", notes: "Cafe\u{301} · Straße")
+        let fields = [entry.name, entry.provider, entry.baseUrl, entry.envVar, entry.notes]
+        for query in ["PROJECT　v1", "café", "STRASSE", "👩", "👩‍💻", "\u{301}", "工作 openai",
+                      "hidden-credential", "console-only", "EXAMPLE.TEST\tproj", "", " \n"] {
+            let expected = ApiEntry.searchTerms(for: query).allSatisfy { term in
+                fields.contains { $0.range(of: term, options: .caseInsensitive) != nil }
+            }
+            XCTAssertEqual(entry.matches(query), expected, query)
+        }
+    }
+
     func testEntryFilterCacheOrderingAndCachingRegression() {
         var pinned = ApiEntry(name: "张伟", provider: "OpenAI", key: "sk-1")
         pinned.pinned = true
@@ -81,12 +95,59 @@ final class ProvidersTests: XCTestCase {
         }
         XCTAssertEqual(cache.sortCount, 1, "Unchanged entries/query must not trigger re-sorting")
 
-        // Each search keystroke triggers exactly one sort pass.
-        _ = cache.update(entries: entries, query: "a")
+        // Typing, backspacing and switching filters preserve the same stable order.
+        XCTAssertEqual(cache.update(entries: entries, query: "a"), first)
+        XCTAssertEqual(cache.update(entries: entries, query: "al"), [alpha])
+        XCTAssertEqual(cache.update(entries: entries, query: "", filter: .pinned), [pinned])
+        XCTAssertEqual(cache.update(entries: entries, query: ""), first)
+        XCTAssertEqual(cache.sortCount, 1)
+
+        var edited = entries
+        edited[0].name = "Aardvark"
+        XCTAssertEqual(cache.update(entries: edited, query: ""), [pinned, edited[0], alpha])
         XCTAssertEqual(cache.sortCount, 2)
-        _ = cache.update(entries: entries, query: "al")
+        edited[2].pinned = true
+        let bothPinned = cache.update(entries: edited, query: "", filter: .pinned)
+        XCTAssertEqual(Set(bothPinned.map(\.id)), Set([pinned.id, alpha.id]))
+        XCTAssertEqual(cache.update(entries: edited, query: "").last, edited[0])
         XCTAssertEqual(cache.sortCount, 3)
-        XCTAssertEqual(cache.filtered.map(\.id), [alpha.id])
+        XCTAssertEqual(cache.update(entries: [], query: ""), [])
+        XCTAssertTrue(cache.filtered.isEmpty)
+    }
+
+    func testFilteredRowsAndStatsFollowCopyAndRollbackWithoutRebuilding() {
+        var entries = [ApiEntry(name: "工作", provider: "OpenAI", key: "sample", notes: "Project"),
+                       ApiEntry(name: "Home", provider: "Custom", key: "other")]
+        var cache = EntryFilterCache()
+        var stats = VaultStatsCache()
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let initial = stats.update(entries: entries, now: now)
+        for stamp in [nil, now, nil] as [Date?] {
+            entries[0].lastCopied = stamp
+            entries[1].lastCopied = stamp
+            XCTAssertEqual(cache.update(entries: entries, query: "工作　PROJ", filter: .testable, now: now), [entries[0]])
+            XCTAssertEqual(stats.update(entries: entries, now: now), initial)
+        }
+        XCTAssertEqual(cache.sortCount, 1)
+        XCTAssertEqual(stats.computeCount, 1)
+
+        entries[0].key = "invalid key"
+        XCTAssertTrue(cache.update(entries: entries, query: "工作　PROJ", filter: .testable, now: now).isEmpty)
+        XCTAssertEqual(stats.update(entries: entries, now: now).testable, 0)
+        XCTAssertEqual(stats.computeCount, 2)
+    }
+
+    func testStaleFilterCrossesMidnightAndKeepsOrder() throws {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: Date())
+        let tomorrow = try XCTUnwrap(calendar.date(byAdding: .day, value: 1, to: today))
+        var entry = ApiEntry(name: "Project")
+        entry.secretRotatedAt = try XCTUnwrap(calendar.date(byAdding: .day, value: -179, to: today))
+        var cache = EntryFilterCache()
+        XCTAssertTrue(cache.update(entries: [entry], query: "pro", filter: .stale, now: today).isEmpty)
+        XCTAssertEqual(cache.update(entries: [entry], query: "pro", filter: .stale, now: tomorrow), [entry])
+        XCTAssertTrue(cache.update(entries: [entry], query: "pro", filter: .stale, now: today).isEmpty)
+        XCTAssertEqual(cache.sortCount, 1)
     }
 
     func testEntryFilterCache500EntriesPerformance() {
@@ -106,13 +167,20 @@ final class ProvidersTests: XCTestCase {
         var cache = EntryFilterCache()
         _ = cache.update(entries: entries, query: "deepseek 2")
         XCTAssertEqual(cache.sortCount, 1)
-        let expected = EntryFilterCache.filterAndSort(entries, query: "deepseek 2")
+        let expected = entries.filter { $0.matches("deepseek 2") }.sorted {
+            if $0.pinned != $1.pinned { return $0.pinned }
+            return $0.displayName.compare($1.displayName, locale: EntryFilterCache.sortLocale) == .orderedAscending
+        }
         XCTAssertEqual(cache.filtered, expected)
 
         // Simulate 20 unrelated UI updates reading cached filtered state.
         for _ in 0..<20 {
             XCTAssertEqual(cache.filtered.count, expected.count)
         }
+        for query in ["", "d", "de", "deep", "deepseek", "deepseek　2", "deepseek 2"] {
+            _ = cache.update(entries: entries, query: query)
+        }
+        XCTAssertEqual(cache.filtered, expected)
         XCTAssertEqual(cache.sortCount, 1)
     }
 

@@ -149,13 +149,19 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
     }
 
     public func matches<S: StringProtocol>(terms: [S]) -> Bool {
-        guard !terms.isEmpty else { return true }
-        return terms.allSatisfy { t in
-            name.range(of: t, options: [.caseInsensitive]) != nil
-                || provider.range(of: t, options: [.caseInsensitive]) != nil
-                || envVar.range(of: t, options: [.caseInsensitive]) != nil
-                || baseUrl.range(of: t, options: [.caseInsensitive]) != nil
-                || notes.range(of: t, options: [.caseInsensitive]) != nil
+        terms.allSatisfy { t in
+            let term = String(t)
+            let ascii = term.utf8.allSatisfy { $0 < 128 }
+            func contains(_ field: String) -> Bool {
+                guard !field.isEmpty else { return false }
+                // NSString is faster on ASCII. Keep Swift's grapheme boundaries and
+                // Unicode case folding for both non-ASCII queries and non-ASCII fields.
+                if ascii && field.utf8.allSatisfy({ $0 < 128 }) {
+                    return (field as NSString).range(of: term, options: .caseInsensitive).location != NSNotFound
+                }
+                return field.range(of: term, options: .caseInsensitive) != nil
+            }
+            return contains(name) || contains(provider) || contains(envVar) || contains(baseUrl) || contains(notes)
         }
     }
 
@@ -212,14 +218,17 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
     }
 
     public func matches(_ query: String, filter: EntryFilter, now: Date = Date()) -> Bool {
+        matches(filter: filter, now: now) && matches(query)
+    }
+
+    fileprivate func matches(filter: EntryFilter, now: Date) -> Bool {
         switch filter {
-        case .all: break
-        case .pinned: if !pinned { return false }
-        case .testable: if !KeyTester.canTest(self) { return false }
-        case .stale: if !isStale(now: now) { return false }
-        case .missingEnvVar: if !isMissingEnvVar { return false }
+        case .all: return true
+        case .pinned: return pinned
+        case .testable: return KeyTester.canTest(self)
+        case .stale: return isStale(now: now)
+        case .missingEnvVar: return isMissingEnvVar
         }
-        return matches(query)
     }
 
     public func matches(_ query: String) -> Bool {
@@ -306,6 +315,18 @@ public struct VaultStats: Equatable, Sendable {
     }
 }
 
+// A copy (or rolling its timestamp back after a failed save) updates the detail view,
+// but cannot change the order, filter membership, search results or counts.
+private extension Array where Element == ApiEntry {
+    func matchesIgnoringCopyTimes(_ other: Self) -> Bool {
+        count == other.count && elementsEqual(other) { old, new in
+            var adjusted = old
+            adjusted.lastCopied = new.lastCopied
+            return adjusted == new
+        }
+    }
+}
+
 /// Caches aggregate vault statistics so unrelated UI updates do not re-scan every entry.
 public struct VaultStatsCache {
     public private(set) var stats: VaultStats = .empty
@@ -320,7 +341,9 @@ public struct VaultStatsCache {
     @discardableResult
     public mutating func update(entries: [ApiEntry], now: Date = Date(), calendar: Calendar = .current) -> VaultStats {
         let day = calendar.startOfDay(for: now)
-        if hasComputed && cachedDay == day && cachedEntries == entries {
+        if hasComputed && cachedDay == day &&
+            (cachedEntries == entries || cachedEntries.matchesIgnoringCopyTimes(entries)) {
+            cachedEntries = entries
             return stats
         }
         cachedEntries = entries
@@ -332,7 +355,8 @@ public struct VaultStatsCache {
     }
 }
 
-/// Caches the filtered and locale-sorted entry list so unrelated UI updates do not re-sort.
+/// A filter or search only removes rows from the pinned, locale-sorted order.
+/// Keep indices into the current snapshot, not extra copies of the secrets.
 public struct EntryFilterCache {
     public static let sortLocale = Locale(identifier: "zh_CN")
 
@@ -340,6 +364,9 @@ public struct EntryFilterCache {
     public private(set) var sortCount = 0
 
     private var cachedEntries: [ApiEntry] = []
+    private var order: [Int] = []
+    private var candidates: [Int] = []
+    private var visible: [Int] = []
     private var cachedQuery = ""
     private var cachedFilter: EntryFilter = .all
     private var cachedStaleDay: Date?
@@ -348,36 +375,44 @@ public struct EntryFilterCache {
     public init() {}
 
     public static func filterAndSort(_ entries: [ApiEntry], query: String, filter: EntryFilter = .all, now: Date = Date()) -> [ApiEntry] {
-        let terms = ApiEntry.searchTerms(for: query)
-        let matched = entries.filter { entry in
-            switch filter {
-            case .all: break
-            case .pinned: if !entry.pinned { return false }
-            case .testable: if !KeyTester.canTest(entry) { return false }
-            case .stale: if !entry.isStale(now: now) { return false }
-            case .missingEnvVar: if !entry.isMissingEnvVar { return false }
-            }
-            return terms.isEmpty || entry.matches(terms: terms)
-        }
-        return matched.sorted {
-            if $0.pinned != $1.pinned { return $0.pinned }
-            return $0.displayName.compare($1.displayName, locale: sortLocale) == .orderedAscending
+        var cache = EntryFilterCache()
+        return cache.update(entries: entries, query: query, filter: filter, now: now)
+    }
+
+    private static func sortedIndices(_ entries: [ApiEntry]) -> [Int] {
+        let names = entries.map(\.displayName)
+        return entries.indices.sorted {
+            if entries[$0].pinned != entries[$1].pinned { return entries[$0].pinned }
+            return names[$0].compare(names[$1], locale: sortLocale) == .orderedAscending
         }
     }
 
     @discardableResult
     public mutating func update(entries: [ApiEntry], query: String, filter: EntryFilter = .all, now: Date = Date()) -> [ApiEntry] {
         let staleDay = filter == .stale ? Calendar.current.startOfDay(for: now) : nil
-        if hasComputed && cachedQuery == query && cachedFilter == filter && cachedStaleDay == staleDay && cachedEntries == entries {
-            return filtered
+        let changed = cachedEntries != entries
+        let rebuild = !hasComputed || (changed && !cachedEntries.matchesIgnoringCopyTimes(entries))
+        let refilter = rebuild || cachedFilter != filter || cachedStaleDay != staleDay
+        let search = refilter || cachedQuery != query
+        guard changed || search else { return filtered }
+
+        if rebuild {
+            order = Self.sortedIndices(entries)
+            sortCount += 1
+        }
+        if refilter {
+            candidates = filter == .all ? order : order.filter { entries[$0].matches(filter: filter, now: now) }
+        }
+        if search {
+            let terms = ApiEntry.searchTerms(for: query).map(String.init)
+            visible = terms.isEmpty ? candidates : candidates.filter { entries[$0].matches(terms: terms) }
         }
         cachedEntries = entries
         cachedQuery = query
         cachedFilter = filter
         cachedStaleDay = staleDay
         hasComputed = true
-        sortCount += 1
-        filtered = Self.filterAndSort(entries, query: query, filter: filter, now: now)
+        filtered = visible.map { entries[$0] }
         return filtered
     }
 }

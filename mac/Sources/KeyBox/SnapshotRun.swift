@@ -367,7 +367,10 @@ private final class Runner {
 
         if skipClipboard { print("  --   skipping clipboard copy, expiry and smart paste") }
         if let e = model.selected, !skipClipboard {
+            let generation = model.rowGeneration
             model.copyKey(e)
+            check("copy updates the visible timestamp without replacing the rows",
+                  model.selected?.id == e.id && model.selected?.lastCopied != nil && model.rowGeneration == generation)
             let pb = NSPasteboard.general
             check("copy puts the key on the clipboard", pb.string(forType: .string) == deepseekKey)
             check("copy marks it concealed", pb.types?.contains(SecureClipboard.concealed) == true)

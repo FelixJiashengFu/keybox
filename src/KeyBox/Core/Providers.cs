@@ -85,9 +85,17 @@ public static class Providers
 
     static readonly string[] Palette = ["#0F766E", "#B45309", "#7C3AED", "#BE185D", "#1D4ED8", "#15803D", "#9333EA", "#C2410C"];
 
+    // Only public preset data is indexed. Keys and guesses never enter these tables.
+    static readonly Dictionary<string, ProviderPreset> ByName =
+        All.ToDictionary(p => p.Name, StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, ProviderPreset> ByVariable =
+        All.ToDictionary(p => p.EnvVar, StringComparer.Ordinal);
+    static readonly (ProviderPreset Preset, string Prefix)[] KeyPrefixes = All
+        .SelectMany(p => p.KeyPrefixes.Select(prefix => (Preset: p, Prefix: prefix)))
+        .OrderByDescending(x => x.Prefix.Length).ToArray();
+
     public static ProviderPreset? Find(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? null
-        : All.FirstOrDefault(p => p.Name.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase));
+        string.IsNullOrWhiteSpace(name) ? null : ByName.GetValueOrDefault(name.Trim());
 
     public static string ColorFor(string provider, string fallbackSeed)
     {
@@ -102,33 +110,30 @@ public static class Providers
     public static ProviderPreset? GuessFromKey(string key)
     {
         key = key.Trim();
-        return All
-            .SelectMany(p => p.KeyPrefixes.Select(prefix => (p, prefix)))
-            .Where(x => key.StartsWith(x.prefix, StringComparison.Ordinal))
-            .OrderByDescending(x => x.prefix.Length)
-            .Select(x => x.p)
-            .FirstOrDefault();
+        foreach (var (preset, prefix) in KeyPrefixes)
+            if (key.StartsWith(prefix, StringComparison.Ordinal)) return preset;
+        return null;
     }
 
     // An underscore at the end anchors short aliases (GH_, HF_, …) to the start.
     // Consume compound names first so AZURE_OPENAI cannot fall back to OPENAI.
-    static readonly (ProviderPreset Preset, string Hint)[] EnvHints = All
+    static readonly (ProviderPreset Preset, string Hint, string Token)[] EnvHints = All
         .SelectMany(p => p.EnvHints.Select(h => (Preset: p, Hint: h)))
-        .OrderByDescending(x => x.Hint.Length).ToArray();
+        .OrderByDescending(x => x.Hint.Length)
+        .Select(x => (x.Preset, x.Hint, "_" + x.Hint.TrimEnd('_') + "_")).ToArray();
 
     public static ProviderPreset? GuessFromEnvVar(string name)
     {
         name = name.Trim();
         if (!Snippets.IsValidName(name)) return null;
         var upper = name.ToUpperInvariant();
-        if (All.FirstOrDefault(p => p.EnvVar == upper) is { } exact) return exact;
+        if (ByVariable.TryGetValue(upper, out var exact)) return exact;
 
         var remaining = "_" + upper + "_";
         ProviderPreset? result = null;
-        foreach (var (preset, hint) in EnvHints)
+        foreach (var (preset, hint, token) in EnvHints)
         {
             bool anchored = hint.EndsWith('_');
-            var token = "_" + hint.TrimEnd('_') + "_";
             if (!(anchored ? upper.StartsWith(hint, StringComparison.Ordinal) : remaining.Contains(token, StringComparison.Ordinal))) continue;
             if (result != null && result != preset) return null; // conflicting vendors
             result = preset;
