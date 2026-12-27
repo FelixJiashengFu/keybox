@@ -73,6 +73,8 @@ public partial class MainWindow : Window
     Task closingTask = Task.CompletedTask;
 
     DateTime agesShownFor;
+    (int Stale, int MissingEnvVar) sidebarCounts;
+    string[] searchTerms = [];
     bool keyRevealed;
     EntryFilter activeFilter = EntryFilter.All;
     int revealSecondsRemaining;
@@ -104,8 +106,10 @@ public partial class MainWindow : Window
         this.paths = paths;
         settings = AppSettings.Load(paths.Settings);
 
+        // Saved edits replace a row. In-place pin and copy changes affect neither badge.
+        entries.CollectionChanged += (_, _) => agesShownFor = default;
         view = (ListCollectionView)CollectionViewSource.GetDefaultView(entries);
-        view.Filter = o => ((ApiEntry)o).Matches(SearchBox.Text, activeFilter);
+        view.Filter = o => ((ApiEntry)o).MatchesTerms(searchTerms, activeFilter);
         view.Culture = CultureInfo.GetCultureInfo("zh-CN");
         view.SortDescriptions.Add(new SortDescription(nameof(ApiEntry.Pinned), ListSortDirection.Descending));
         view.SortDescriptions.Add(new SortDescription(nameof(ApiEntry.DisplayName), ListSortDirection.Ascending));
@@ -703,8 +707,13 @@ public partial class MainWindow : Window
 
     void UpdateListStatus()
     {
-        agesShownFor = DateTime.Today;
-        var stats = VaultStats.Compute(entries, DateTime.Now);
+        var now = DateTime.Now;
+        if (agesShownFor != now.Date)
+        {
+            sidebarCounts = VaultStats.SidebarCounts(entries, now);
+            agesShownFor = now.Date;
+        }
+        var stats = sidebarCounts;
         FilterBar.Visibility = Shown(entries.Count > 0);
         FilterStaleButton.Visibility = Shown(stats.Stale > 0 || activeFilter == EntryFilter.Stale);
         FilterStaleButton.Content = stats.Stale > 0 ? $"待轮换 {stats.Stale}" : "待轮换";
@@ -786,6 +795,7 @@ public partial class MainWindow : Window
 
     void SearchChanged(object sender, TextChangedEventArgs e)
     {
+        searchTerms = ApiEntry.SearchTerms(((TextBox)sender).Text);
         if (vault is null) return;
         RefreshList();
         EnsureSelection();

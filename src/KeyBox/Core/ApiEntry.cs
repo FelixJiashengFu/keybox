@@ -49,6 +49,18 @@ public sealed record VaultStats(int Total, int Pinned, int Testable, int Missing
 {
     public const int StaleDaysThreshold = 180;
 
+    // The two sidebar badges don't need the full settings summary or endpoint eligibility.
+    public static (int Stale, int MissingEnvVar) SidebarCounts(IEnumerable<ApiEntry> entries, DateTime now)
+    {
+        int stale = 0, missing = 0;
+        foreach (var entry in entries)
+        {
+            if (entry.IsStale(now)) stale++;
+            if (entry.IsMissingEnvVar) missing++;
+        }
+        return (stale, missing);
+    }
+
     public static VaultStats Compute(IEnumerable<ApiEntry> entries, DateTime now)
     {
         int total = 0, pinned = 0, testable = 0, missingEnv = 0, stale = 0;
@@ -242,20 +254,21 @@ public sealed partial class ApiEntry : INotifyPropertyChanged, IJsonOnDeserializ
     public static string FormatRelativeAge(ApiEntry entry, DateTime now) =>
         FormatRelativeAge(entry.EffectiveSecretRotatedAt, now);
 
-    public bool Matches(string query, EntryFilter filter = EntryFilter.All, DateTime? now = null)
+    // Split once per edit, including the full-width space a Chinese IME types.
+    public static string[] SearchTerms(string query) => string.IsNullOrWhiteSpace(query)
+        ? [] : query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+    public bool Matches(string query, EntryFilter filter = EntryFilter.All, DateTime? now = null) =>
+        MatchesTerms(SearchTerms(query), filter, now);
+
+    public bool Matches(string query) => MatchesTerms(SearchTerms(query));
+
+    public bool MatchesTerms(ReadOnlySpan<string> terms, EntryFilter filter = EntryFilter.All, DateTime? now = null)
     {
         if (filter == EntryFilter.Pinned && !Pinned) return false;
-        if (filter == EntryFilter.Testable && !KeyTester.CanTest(this)) return false;
         if (filter == EntryFilter.Stale && !IsStale(now ?? DateTime.Now)) return false;
         if (filter == EntryFilter.MissingEnvVar && !IsMissingEnvVar) return false;
-        return Matches(query);
-    }
-
-    public bool Matches(string query)
-    {
-        if (string.IsNullOrWhiteSpace(query)) return true;
-        // Any whitespace separates terms, including the full-width space a Chinese IME types.
-        foreach (var term in query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var term in terms)
         {
             bool hit = Name.Contains(term, StringComparison.OrdinalIgnoreCase)
                 || Provider.Contains(term, StringComparison.OrdinalIgnoreCase)
@@ -264,7 +277,7 @@ public sealed partial class ApiEntry : INotifyPropertyChanged, IJsonOnDeserializ
                 || Notes.Contains(term, StringComparison.OrdinalIgnoreCase);
             if (!hit) return false;
         }
-        return true;
+        return filter != EntryFilter.Testable || KeyTester.CanTest(this);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;

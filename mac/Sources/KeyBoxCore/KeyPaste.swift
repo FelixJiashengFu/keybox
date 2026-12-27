@@ -101,8 +101,9 @@ public enum KeyPaste {
             // A raw base64 token can end in "=" or "==".
             let name = String(assignment[..<eq]).trimmed
             if line.utf8.count < 8 && rhs.allSatisfy({ $0 == "=" }) { return nil }
-            if bash || powershell || EnvScanner.isSecretName(name) || !rhs.allSatisfy({ $0 == "=" }) {
-                guard EnvScanner.isSecretName(name) else { return nil }
+            // literal() validates every assignment name. Only a possible padded
+            // raw token needs a name check here to decide which path to take.
+            if bash || powershell || !rhs.allSatisfy({ $0 == "=" }) || EnvScanner.isSecretName(name) {
                 if let first = rhs.first, first == "'" || first == "\"" {
                     guard let end = rhs.dropFirst().firstIndex(of: first) else { return nil }
                     let tail = String(rhs[rhs.index(after: end)...]).trimmed
