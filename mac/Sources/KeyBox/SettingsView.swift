@@ -143,6 +143,11 @@ struct SettingsView: View {
 
             Section("关于") {
                 Text(about).font(.caption).foregroundStyle(.secondary)
+                if let repository = URL(string: "https://github.com/FelixJiashengFu/keybox") {
+                    Link(destination: repository) {
+                        Label("在 GitHub 上点星", systemImage: "star")
+                    }
+                }
             }
         }
         .formStyle(.grouped)

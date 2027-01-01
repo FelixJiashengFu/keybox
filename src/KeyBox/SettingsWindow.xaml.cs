@@ -338,6 +338,18 @@ public partial class SettingsWindow : Window
         }
     }
 
+    void OpenProjectClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            using var browser = Process.Start(new ProcessStartInfo("https://github.com/FelixJiashengFu/keybox") { UseShellExecute = true });
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show(this, "无法打开 GitHub，请检查默认浏览器。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
     void OpenFolderClick(object sender, RoutedEventArgs e) =>
         Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
         {

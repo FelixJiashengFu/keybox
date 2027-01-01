@@ -112,6 +112,8 @@
                 <StackPanel>
                     <TextBlock Text="关于" Style="{StaticResource Heading}" />
                     <TextBlock x:Name="AboutText" Style="{StaticResource Note}" />
+                    <Button Style="{StaticResource GlassButton}" Content="☆ 在 GitHub 上点星"
+                            HorizontalAlignment="Left" Margin="0,10,0,0" Padding="18,7" Click="OpenProjectClick" />
                 </StackPanel>
             </Border>
         </StackPanel>

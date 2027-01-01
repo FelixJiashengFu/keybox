@@ -5,6 +5,8 @@
 [![mac](https://github.com/FelixJiashengFu/keybox/actions/workflows/mac.yml/badge.svg?branch=main)](https://github.com/FelixJiashengFu/keybox/actions/workflows/mac.yml)
 [![MIT](https://img.shields.io/github/license/FelixJiashengFu/keybox?label=%E8%AE%B8%E5%8F%AF%E8%AF%81)](LICENSE)
 
+<a href="https://github.com/FelixJiashengFu/keybox#start-of-content" title="打开仓库后，点击右上角的 Star"><img src=".github/star-zh.svg" width="182" height="36" alt="在 GitHub 点星 · keybox"></a>
+
 Windows 和 macOS 上的本地 API 密钥库。粘贴一个 Key 或一段配置，核对识别结果，再加密保存在自己的电脑上。两端使用相同的 `vault.json` 格式，用同一个主密码就能打开。
 
 <picture>
