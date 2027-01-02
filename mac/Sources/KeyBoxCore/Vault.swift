@@ -346,8 +346,8 @@ public final class Vault {
             case .wrongPassword:
                 return "主密码不对，再试一次。"
             case .corrupt(let why):
-                if why.contains("16 MiB") || why.contains("为空") {
-                    return "密钥库文件为空或超过 16 MiB 大小限制。"
+                if why.contains("16 MB") || why.contains("16 MiB") || why.contains("大小限制") || why.contains("为空") {
+                    return "密钥库文件为空或超过 16 MB 大小限制。"
                 }
                 if why.contains("不认识") || why.contains("格式") {
                     return "无法识别密钥库文件格式，文件可能已被修改或版本不兼容。"
@@ -396,8 +396,8 @@ public final class Vault {
             case .locked:
                 return "密钥库已锁定，请先解锁后再导出。"
             case .corrupt(let why):
-                if why.contains("16 MiB") || why.contains("为空") {
-                    return "当前密钥库文件为空或超过 16 MiB 大小限制，无法导出。"
+                if why.contains("16 MB") || why.contains("16 MiB") || why.contains("大小限制") || why.contains("为空") {
+                    return "当前密钥库文件为空或超过 16 MB 大小限制，无法导出。"
                 }
                 if why.contains("不认识") || why.contains("格式") {
                     return "当前密钥库文件格式异常，无法导出。"
@@ -440,6 +440,56 @@ public final class Vault {
         return "导出失败，请检查目标路径权限与磁盘空间。"
     }
 
+    /// Maps password rekey errors to plain-language Chinese guidance without raw OS error strings.
+    public static func describeRekeyError(_ error: Error) -> String {
+        if let vaultError = error as? VaultError {
+            switch vaultError {
+            case .locked:
+                return "密钥匣已锁定。"
+            case .wrongPassword:
+                return "当前主密码不对。"
+            case .corrupt(let why):
+                if why.contains("16 MB") || why.contains("16 MiB") || why.contains("大小限制") || why.contains("为空") {
+                    return "修改主密码失败：密钥库超过 16 MB 大小限制，主文件仍用原密码。"
+                }
+                return "修改主密码失败：密钥库数据异常，主文件仍用原密码。"
+            case .alreadyExists:
+                return "修改主密码失败：文件冲突，主文件仍用原密码，请稍后重试。"
+            case .invalidDestination(let why):
+                return why
+            }
+        }
+        if let cocoa = error as? CocoaError {
+            switch cocoa.code {
+            case .fileWriteNoPermission, .fileReadNoPermission:
+                return "修改主密码失败：没有权限写入密钥库，主文件仍用原密码，请检查文件权限。"
+            case .fileWriteOutOfSpace:
+                return "修改主密码失败：磁盘空间不足，主文件仍用原密码，请清理空间后重试。"
+            case .fileWriteVolumeReadOnly:
+                return "修改主密码失败：磁盘为只读，主文件仍用原密码。"
+            case .fileNoSuchFile, .fileReadNoSuchFile, .fileWriteInvalidFileName:
+                return "修改主密码失败：找不到密钥库目录或路径无效，主文件仍用原密码。"
+            default:
+                break
+            }
+        }
+        if let posix = error as? POSIXError {
+            switch posix.code {
+            case .EACCES, .EPERM:
+                return "修改主密码失败：没有权限写入密钥库，主文件仍用原密码，请检查文件权限。"
+            case .ENOSPC, .EDQUOT:
+                return "修改主密码失败：磁盘空间不足，主文件仍用原密码，请清理空间后重试。"
+            case .EROFS:
+                return "修改主密码失败：磁盘为只读，主文件仍用原密码。"
+            case .ENOENT, .ENOTDIR, .EISDIR, .ENAMETOOLONG:
+                return "修改主密码失败：找不到密钥库目录或路径无效，主文件仍用原密码。"
+            default:
+                break
+            }
+        }
+        return "修改主密码失败，主文件仍用原密码，请检查磁盘空间和文件权限。"
+    }
+
     private static func nextCorruptArchiveURL(for url: URL, timestamp: Date) -> URL {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -473,7 +523,7 @@ public final class Vault {
     private static func encrypt(entries: [ApiEntry], key: Data, salt: Data, iterations: Int) throws -> Data {
         var plaintext = try Vault.jsonEncoder().encode(VaultData(entries: entries))
         defer { plaintext.resetBytes(in: 0..<plaintext.count) }
-        guard plaintext.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MiB") }
+        guard plaintext.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MB") }
         let nonce = Vault.randomBytes(Vault.nonceSize)
         let sealed = try AES.GCM.seal(plaintext, using: SymmetricKey(data: key),
                                       nonce: AES.GCM.Nonce(data: nonce),
@@ -484,7 +534,7 @@ public final class Vault {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
         let encoded = try encoder.encode(header)
-        guard encoded.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MiB") }
+        guard encoded.count <= Vault.maxFileSize else { throw VaultError.corrupt("密钥库超过 16 MB") }
         return encoded
     }
 
@@ -594,7 +644,7 @@ public final class Vault {
             bytes.append(chunk)
         }
         guard !bytes.isEmpty, bytes.count <= maxFileSize else {
-            throw VaultError.corrupt("文件为空或超过 16 MiB")
+            throw VaultError.corrupt("文件为空或超过 16 MB")
         }
         return bytes
     }

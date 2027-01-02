@@ -192,6 +192,43 @@ public enum ShellProfile {
         try writeProfile(text, to: target)
     }
 
+    /// Maps shell profile write errors to plain-language Chinese guidance without raw OS text.
+    public static func describeWriteError(_ error: Error) -> String {
+        if let cocoa = error as? CocoaError {
+            switch cocoa.code {
+            case .fileWriteInvalidFileName:
+                return "写入失败：环境变量名或 Key 格式不支持写入 ~/.zshrc。"
+            case .fileWriteNoPermission, .fileReadNoPermission:
+                return "写入失败：没有权限访问 ~/.zshrc，请检查文件权限和所有者。"
+            case .fileWriteOutOfSpace:
+                return "写入失败：磁盘空间不足，请清理空间后重试。"
+            case .fileWriteVolumeReadOnly:
+                return "写入失败：主目录所在磁盘为只读，无法更新 ~/.zshrc。"
+            case .fileReadInapplicableStringEncoding:
+                return "写入失败：~/.zshrc 不是有效的 UTF-8 文本，请手动检查文件编码。"
+            case .fileNoSuchFile, .fileReadNoSuchFile:
+                return "写入失败：找不到主目录或目标路径无效，请检查 ~/.zshrc 路径。"
+            default:
+                break
+            }
+        }
+        if let posix = error as? POSIXError {
+            switch posix.code {
+            case .EACCES, .EPERM:
+                return "写入失败：没有权限访问 ~/.zshrc，请检查文件权限和所有者。"
+            case .ENOSPC, .EDQUOT:
+                return "写入失败：磁盘空间不足，请清理空间后重试。"
+            case .EROFS:
+                return "写入失败：主目录所在磁盘为只读，无法更新 ~/.zshrc。"
+            case .ENOENT, .ENOTDIR, .EISDIR, .ENAMETOOLONG:
+                return "写入失败：找不到主目录或目标路径无效，请检查 ~/.zshrc 路径。"
+            default:
+                break
+            }
+        }
+        return "写入 ~/.zshrc 失败，请检查文件权限和磁盘空间后重试。"
+    }
+
     private static func writeProfile(_ text: String, to url: URL) throws {
         do {
             try AtomicPrivateFile.write(Data(text.utf8), to: url)

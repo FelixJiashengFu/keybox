@@ -322,8 +322,8 @@ public sealed class Vault
     {
         UnauthorizedAccessException => "没有权限读取密钥库文件，请检查文件访问权限。",
         FileNotFoundException or DirectoryNotFoundException => "找不到密钥库文件 vault.json。",
-        InvalidDataException data when data.Message.Contains("大小限制") || data.Message.Contains("16 MiB") || data.Message.Contains("文件为空")
-            => "密钥库文件为空或超过 16 MiB 大小限制。",
+        InvalidDataException data when data.Message.Contains("大小限制") || data.Message.Contains("16 MB") || data.Message.Contains("16 MiB") || data.Message.Contains("文件为空")
+            => "密钥库文件为空或超过 16 MB 大小限制。",
         InvalidDataException data when data.Message.Contains("不认识的密钥库格式")
             => "无法识别密钥库文件格式，文件可能已被修改或版本不兼容。",
         InvalidDataException or JsonException or FormatException
@@ -337,8 +337,8 @@ public sealed class Vault
     {
         InvalidOperationException => "密钥库已锁定，请先解锁后再导出。",
         InvalidDataException data when data.Message.Contains("不能覆盖") => data.Message,
-        InvalidDataException data when data.Message.Contains("大小限制") || data.Message.Contains("16 MiB") || data.Message.Contains("文件为空")
-            => "当前密钥库文件为空或超过 16 MiB 大小限制，无法导出。",
+        InvalidDataException data when data.Message.Contains("大小限制") || data.Message.Contains("16 MB") || data.Message.Contains("16 MiB") || data.Message.Contains("文件为空")
+            => "当前密钥库文件为空或超过 16 MB 大小限制，无法导出。",
         InvalidDataException or JsonException or FormatException
             => "当前密钥库文件格式异常，无法导出。",
         UnauthorizedAccessException => "没有权限写入目标位置，请换一个文件夹或检查权限。",
@@ -426,7 +426,7 @@ public sealed class Vault
         try
         {
             // Base64 adds at least a third, plus the JSON envelope. Check the exact size below.
-            if (plaintext.Length > MaxFileSize * 3 / 4 - TagSize) throw new InvalidDataException("密钥库超过 16 MiB");
+            if (plaintext.Length > MaxFileSize * 3 / 4 - TagSize) throw new InvalidDataException("密钥库超过 16 MB");
             var nonce = RandomNumberGenerator.GetBytes(NonceSize);
             var blob = new byte[plaintext.Length + TagSize];
             using var aes = new AesGcm(encryptionKey, TagSize);
@@ -438,7 +438,7 @@ public sealed class Vault
                 Data = blob,
             };
             var encoded = JsonSerializer.SerializeToUtf8Bytes(header, Json);
-            if (encoded.Length > MaxFileSize) throw new InvalidDataException("密钥库超过 16 MiB");
+            if (encoded.Length > MaxFileSize) throw new InvalidDataException("密钥库超过 16 MB");
             return encoded;
         }
         finally { CryptographicOperations.ZeroMemory(plaintext); }

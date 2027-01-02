@@ -26,7 +26,7 @@ public sealed partial class SmartPaste
     {
         var result = new SmartPaste();
         if (text.Length > MaxBytes || Encoding.UTF8.GetByteCount(text) > MaxBytes)
-            return new() { Error = "内容超过 256 KiB，请分批粘贴。" };
+            return new() { Error = "内容超过 256 KB，请分批粘贴。" };
         text = text.Trim().TrimStart('\uFEFF').TrimStart();
         var values = new List<(string Name, string Value)>();
         int rows = 0;

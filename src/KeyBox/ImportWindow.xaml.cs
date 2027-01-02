@@ -187,7 +187,7 @@ public partial class ImportWindow : Window
                 DialogResult = true;
                 return;
             }
-            ShowImportError(result.ErrorMessage ?? "保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。");
+            ShowImportError(result.ErrorMessage ?? "保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MB 大小限制后重试。");
         }
         finally
         {

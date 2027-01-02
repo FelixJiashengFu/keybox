@@ -188,7 +188,7 @@ public partial class BackupRestoreWindow : Window
             try { await liveVault.SaveAsync(merged.Merged, rotateBackup: true); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                if (IsVisible) ShowError("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。");
+                if (IsVisible) ShowError("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MB 大小限制。");
                 return;
             }
             if (!IsVisible || !liveVault.IsOpen) return;

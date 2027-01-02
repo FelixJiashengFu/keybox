@@ -471,7 +471,7 @@ final class VaultModel: ObservableObject {
                 if inlineEditError {
                     editError = "保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限和大小限制后重试。"
                 } else if inlineImportError {
-                    importError = "保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。"
+                    importError = "保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MB 大小限制后重试。"
                 } else if showErrorToast {
                     showToast("保存失败，已撤回本次更改。请检查密钥库大小和文件权限。", severity: .error)
                 }
@@ -732,7 +732,7 @@ final class VaultModel: ObservableObject {
             refreshShellCache(force: true)
             showToast("已写入 ~/.zshrc，新开的终端生效", severity: .success)
         } catch {
-            showToast("写入失败：" + error.localizedDescription, severity: .error)
+            showToast(ShellProfile.describeWriteError(error), severity: .error)
         }
     }
 
@@ -898,7 +898,7 @@ final class VaultModel: ObservableObject {
     func validate(_ d: ApiEntry) -> String? {
         let key = d.key.trimmed
         if key.isEmpty { return "API Key 不能为空。" }
-        if !Snippets.isKey(key) { return "Key 仅支持非空格的可见 ASCII 字符，最长 16 KiB。" }
+        if !Snippets.isKey(key) { return "Key 仅支持非空格的可见 ASCII 字符，最长 16 KB。" }
         if !d.baseUrl.trimmed.isEmpty && !Self.isWebURL(d.baseUrl) { return "请使用 HTTPS Base URL 或本机地址，去掉账号、查询参数和片段。" }
         if !d.consoleUrl.trimmed.isEmpty && !Self.isWebURL(d.consoleUrl) { return "请使用 HTTPS 控制台网址，去掉账号、查询参数和片段。" }
         if !d.envVar.trimmed.isEmpty && !Snippets.isValidName(d.envVar.trimmed) {
@@ -1045,7 +1045,7 @@ final class VaultModel: ObservableObject {
     func setQuickUnlock(_ on: Bool) -> String? {
         guard let v = vault else { return "先解锁密钥匣" }
         if on {
-            do { try KeychainUnlock.store(v, paths: paths) } catch { return "存进钥匙串失败：" + error.localizedDescription }
+            do { try KeychainUnlock.store(v, paths: paths) } catch { return KeychainUnlock.describeStoreError(error) }
         } else {
             KeychainUnlock.remove(paths)
         }
@@ -1080,7 +1080,7 @@ final class VaultModel: ObservableObject {
         } catch VaultError.locked {
             return ("密钥匣已锁定。", false)
         } catch {
-            return ("保存失败：" + error.localizedDescription, false)
+            return (Vault.describeRekeyError(error), false)
         }
     }
 
@@ -1128,7 +1128,7 @@ final class VaultModel: ObservableObject {
             } catch VaultError.locked {
                 return ("密钥匣已锁定。", false)
             } catch {
-                return ("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", false)
+                return ("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MB 大小限制。", false)
             }
             guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
             failedAttempts = 0
