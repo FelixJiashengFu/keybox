@@ -60,10 +60,10 @@
             </Grid.ColumnDefinitions>
             <ProgressBar x:Name="BusyProgress" IsIndeterminate="True" Width="72" Height="4"
                          HorizontalAlignment="Left" VerticalAlignment="Center" Visibility="Collapsed" />
-            <Button x:Name="CancelButton" Grid.Column="1" Style="{StaticResource GlassButton}" Content="取消"
-                    Padding="18,7" Margin="0,0,8,0" IsCancel="True" />
-            <Button x:Name="ConfirmButton" Grid.Column="2" Style="{StaticResource GlassPrimary}" Content="恢复并解锁"
-                    Padding="20,7" Click="ConfirmClick" />
+            <Button x:Name="ConfirmButton" Grid.Column="1" Style="{StaticResource GlassPrimary}" Content="恢复并解锁"
+                    Padding="20,7" Margin="0,0,8,0" IsDefault="True" Click="ConfirmClick" />
+            <Button x:Name="CancelButton" Grid.Column="2" Style="{StaticResource GlassButton}" Content="取消"
+                    Padding="18,7" IsCancel="True" />
         </Grid>
     </StackPanel>
 </Window>

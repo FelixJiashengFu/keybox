@@ -877,7 +877,7 @@ public partial class MainWindow : Window
         bool canReset = !none && view.Count == 0 && EntryFilterInfo.IsFiltered(SearchBox.Text, activeFilter);
         EmptyTitle.Text = none ? "还没有保存任何 API Key" : "没有选中的 Key";
         EmptyText.Text = EntryFilterInfo.DetailEmptyDescription(entries.Count, view.Count, SearchBox.Text, activeFilter);
-        EmptyPasteButton.Visibility = Shown(none);
+        EmptyActionPanel.Visibility = Shown(none);
         EmptyResetFilterButton.Visibility = Shown(canReset);
     }
 

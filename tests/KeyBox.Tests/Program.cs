@@ -343,6 +343,12 @@ try
         && EntryFilterInfo.DetailEmptyDescription(3, 0, "", EntryFilter.Pinned).Contains("置顶")
         && EntryFilterInfo.DetailEmptyDescription(3, 0, "", EntryFilter.Testable).Contains("可测")
         && EntryFilterInfo.DetailEmptyDescription(3, 0, "xyz", EntryFilter.Testable).Contains("可测"));
+    var emptyVaultCopy = EntryFilterInfo.DetailEmptyDescription(0, 0, "", EntryFilter.All);
+    Check("EntryFilterInfo empty vault copy mentions add, smart paste, and environment import",
+        emptyVaultCopy.Contains("新增")
+        && emptyVaultCopy.Contains("Ctrl+Shift+V")
+        && emptyVaultCopy.Contains("智能粘贴")
+        && emptyVaultCopy.Contains("环境变量"));
     Check("FormatRelativeAge today", ApiEntry.FormatRelativeAge(now, now) == "今天");
     Check("FormatRelativeAge days", ApiEntry.FormatRelativeAge(now.AddDays(-5), now) == "5 天前");
     Check("FormatRelativeAge months", ApiEntry.FormatRelativeAge(now.AddDays(-45), now) == "1 个月前");
