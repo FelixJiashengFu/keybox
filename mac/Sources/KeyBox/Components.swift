@@ -375,3 +375,72 @@ struct ProviderField: View {
         }
     }
 }
+
+/// Reusable masked/plain password input with an eye reveal toggle, privacy protection, and localized accessibility labels.
+struct RevealablePasswordField<Focus: Hashable>: View {
+    @Binding var text: String
+    @Binding var revealed: Bool
+    let accessibilityLabel: String
+    var controlSize: ControlSize = .regular
+    var disabled: Bool = false
+    var focus: FocusState<Focus>.Binding
+    var focusValue: Focus
+    var onSubmit: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Group {
+                if revealed {
+                    TextField("", text: $text)
+                } else {
+                    SecureField("", text: $text)
+                }
+            }
+            .accessibilityLabel(accessibilityLabel)
+            .textFieldStyle(.roundedBorder)
+            .controlSize(controlSize)
+            .privacySensitive()
+            .focused(focus, equals: focusValue)
+            .disabled(disabled)
+            .onSubmit(onSubmit)
+
+            Button { revealed.toggle() } label: {
+                Image(systemName: revealed ? "eye.slash" : "eye")
+            }
+            .controlSize(controlSize)
+            .modifier(VaultAction(prominent: false, round: true))
+            .disabled(disabled)
+            .help(revealed ? "隐藏" : "显示")
+            .accessibilityLabel(revealed ? "隐藏\(accessibilityLabel)" : "显示\(accessibilityLabel)")
+        }
+    }
+}
+
+/// Live 8-character minimum and confirmation-match cues shared by master password creation and change forms.
+struct PasswordValidationCues: View {
+    let password: String
+    let confirm: String
+
+    private var lengthOK: Bool { password.count >= 8 }
+    private var matchOK: Bool { !confirm.isEmpty && password == confirm }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label(
+                lengthOK
+                    ? "已满足至少 8 位（\(password.count) 位）"
+                    : (password.isEmpty ? "至少 8 位字符" : "至少 8 位字符（还差 \(8 - password.count) 位）"),
+                systemImage: lengthOK ? "checkmark.circle.fill" : "circle"
+            )
+            .font(.caption)
+            .foregroundStyle(lengthOK ? .green : Color.secondary)
+
+            Label(
+                confirm.isEmpty ? "两次输入一致" : (matchOK ? "两次输入一致" : "两次输入不一致"),
+                systemImage: confirm.isEmpty ? "circle" : (matchOK ? "checkmark.circle.fill" : "xmark.circle.fill")
+            )
+            .font(.caption)
+            .foregroundStyle(confirm.isEmpty ? Color.secondary : (matchOK ? .green : .red))
+        }
+    }
+}

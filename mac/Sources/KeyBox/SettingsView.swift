@@ -22,6 +22,10 @@ struct SettingsView: View {
         !model.isUnlocked || model.saving || model.backupBusy || working
     }
 
+    private var closeBlocked: Bool {
+        model.isUnlocked && (working || model.backupBusy)
+    }
+
     var body: some View {
         Form {
             Section("安全") {
@@ -70,15 +74,43 @@ struct SettingsView: View {
             }
 
             Section("修改主密码") {
-                SecureField("当前主密码", text: $current)
-                    .focused($passwordFocus, equals: .current)
-                    .onSubmit { handlePasswordSubmit(from: .current) }
-                SecureField("新主密码（至少 8 位）", text: $newPassword)
-                    .focused($passwordFocus, equals: .new)
-                    .onSubmit { handlePasswordSubmit(from: .new) }
-                SecureField("再输入一次", text: $again)
-                    .focused($passwordFocus, equals: .again)
-                    .onSubmit { handlePasswordSubmit(from: .again) }
+                LabeledContent("当前主密码") {
+                    RevealablePasswordField(
+                        text: $current,
+                        revealed: $model.settingsCurrentPasswordRevealed,
+                        accessibilityLabel: "当前主密码",
+                        disabled: dataActionsDisabled,
+                        focus: $passwordFocus,
+                        focusValue: .current
+                    ) {
+                        handlePasswordSubmit(from: .current)
+                    }
+                }
+                LabeledContent("新主密码（至少 8 位）") {
+                    RevealablePasswordField(
+                        text: $newPassword,
+                        revealed: $model.settingsNewPasswordRevealed,
+                        accessibilityLabel: "新主密码",
+                        disabled: dataActionsDisabled,
+                        focus: $passwordFocus,
+                        focusValue: .new
+                    ) {
+                        handlePasswordSubmit(from: .new)
+                    }
+                }
+                LabeledContent("再输入一次") {
+                    RevealablePasswordField(
+                        text: $again,
+                        revealed: $model.settingsAgainPasswordRevealed,
+                        accessibilityLabel: "确认新主密码",
+                        disabled: dataActionsDisabled,
+                        focus: $passwordFocus,
+                        focusValue: .again
+                    ) {
+                        handlePasswordSubmit(from: .again)
+                    }
+                }
+                PasswordValidationCues(password: newPassword, confirm: again)
                 HStack {
                     Button(working ? "正在修改…" : "修改主密码", action: submitPasswordChange)
                         .modifier(VaultAction())
@@ -151,7 +183,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear { model.refreshVaultStats() }
+        .onAppear {
+            resetPasswordReveal()
+            model.refreshVaultStats()
+        }
         .onChangeCompat(of: model.isUnlocked) { unlocked in
             if unlocked {
                 model.refreshVaultStats()
@@ -165,6 +200,7 @@ struct SettingsView: View {
             }
         }
         .onDisappear { clearPasswords() }
+        .background { SettingsWindowCloseGuard(isBlocked: closeBlocked) }
         .sheet(isPresented: Binding(
             get: { backupImportURL != nil },
             set: { if !$0 { backupImportURL = nil } }
@@ -179,21 +215,26 @@ struct SettingsView: View {
                 }
             }
         }
-        .onExitCommand { if !working { NSApp.keyWindow?.performClose(nil) } }
+        .onExitCommand { if !closeBlocked { NSApp.keyWindow?.performClose(nil) } }
         .frame(width: 560, height: 650)
     }
 
     private func handlePasswordSubmit(from field: PasswordField) {
-        guard model.isUnlocked, !working else { return }
+        guard !dataActionsDisabled else { return }
+        let active: PasswordBoxTarget
         switch field {
+        case .current: active = .current
+        case .new: active = .new
+        case .again: active = .again
+        }
+        switch PasswordChangePolicy.nextFocusOrSubmit(active: active, newEmpty: newPassword.isEmpty, repeatEmpty: again.isEmpty) {
         case .current:
-            if newPassword.isEmpty { passwordFocus = .new }
-            else if again.isEmpty { passwordFocus = .again }
-            else { submitPasswordChange() }
+            passwordFocus = .current
         case .new:
-            if again.isEmpty { passwordFocus = .again }
-            else { submitPasswordChange() }
+            passwordFocus = .new
         case .again:
+            passwordFocus = .again
+        case .submit:
             submitPasswordChange()
         }
     }
@@ -205,15 +246,47 @@ struct SettingsView: View {
         Task {
             let result = await model.changePassword(current: current, new: newPassword, again: again)
             working = false
-            status = result
-            if result.ok || !model.isUnlocked { clearPasswords() }
+            status = (result.message, result.ok)
+            let outcome: PasswordChangeOutcome = model.isUnlocked ? result.outcome : .vaultLockedOrClosed
+            applyPasswordFieldAction(PasswordChangePolicy.decideFieldAction(for: outcome))
         }
+    }
+
+    private func applyPasswordFieldAction(_ action: PasswordFieldAction) {
+        let currentWasRevealed = model.settingsCurrentPasswordRevealed
+        if action.clearCurrent {
+            current = ""
+            model.settingsCurrentPasswordRevealed = false
+        }
+        if action.clearNew {
+            newPassword = ""
+            model.settingsNewPasswordRevealed = false
+        }
+        if action.clearRepeat {
+            again = ""
+            model.settingsAgainPasswordRevealed = false
+        }
+        if action.focusCurrent && model.isUnlocked {
+            passwordFocus = .current
+            if currentWasRevealed {
+                Task { @MainActor in
+                    if model.isUnlocked { passwordFocus = .current }
+                }
+            }
+        }
+    }
+
+    private func resetPasswordReveal() {
+        model.settingsCurrentPasswordRevealed = false
+        model.settingsNewPasswordRevealed = false
+        model.settingsAgainPasswordRevealed = false
     }
 
     private func clearPasswords() {
         current = ""
         newPassword = ""
         again = ""
+        resetPasswordReveal()
     }
 
     private func exportEncryptedBackup() {
@@ -270,5 +343,72 @@ struct SettingsView: View {
     private var about: String {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         return "密钥匣 KeyBox \(version)\n加密：AES-256-GCM，密钥由主密码经 PBKDF2-HMAC-SHA256（\(Vault.defaultIterations) 次迭代）派生。\n密钥库保存在本机。点击测试时会向目标地址发送 Key。请核对地址和服务商。"
+    }
+}
+
+/// Blocks Settings window close clicks (red button / ⌘W) while a rekey or backup operation is active.
+private struct SettingsWindowCloseGuard: NSViewRepresentable {
+    let isBlocked: Bool
+
+    func makeCoordinator() -> Coordinator { Coordinator(isBlocked: isBlocked) }
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        DispatchQueue.main.async { context.coordinator.attach(to: view.window) }
+        return view
+    }
+
+    func updateNSView(_ nsView: NSView, context: Context) {
+        context.coordinator.delegate.isBlocked = isBlocked
+        DispatchQueue.main.async { context.coordinator.attach(to: nsView.window) }
+    }
+
+    @MainActor
+    final class Coordinator {
+        let delegate: SettingsWindowCloseDelegate
+        private weak var attachedWindow: NSWindow?
+
+        init(isBlocked: Bool) {
+            delegate = SettingsWindowCloseDelegate(isBlocked: isBlocked)
+        }
+
+        func attach(to window: NSWindow?) {
+            guard let window, attachedWindow !== window else { return }
+            attachedWindow = window
+            if window.delegate !== delegate {
+                delegate.original = window.delegate
+                window.delegate = delegate
+            }
+        }
+    }
+}
+
+private final class SettingsWindowCloseDelegate: NSObject, NSWindowDelegate {
+    var isBlocked: Bool
+    weak var original: NSWindowDelegate?
+
+    init(isBlocked: Bool) {
+        self.isBlocked = isBlocked
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        MainActor.assumeIsolated {
+            if isBlocked { return false }
+            return original?.windowShouldClose?(sender) ?? true
+        }
+    }
+
+    override func responds(to aSelector: Selector!) -> Bool {
+        if aSelector == #selector(NSWindowDelegate.windowShouldClose(_:)) { return true }
+        if let original, original.responds(to: aSelector) { return true }
+        return super.responds(to: aSelector)
+    }
+
+    override func forwardingTarget(for aSelector: Selector!) -> Any? {
+        if aSelector != #selector(NSWindowDelegate.windowShouldClose(_:)),
+           let original, original.responds(to: aSelector) {
+            return original
+        }
+        return super.forwardingTarget(for: aSelector)
     }
 }

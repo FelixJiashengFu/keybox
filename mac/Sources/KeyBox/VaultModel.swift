@@ -90,6 +90,9 @@ final class VaultModel: ObservableObject {
     @Published var editKeyRevealed = false
     @Published var lockPasswordRevealed = false
     @Published var lockConfirmRevealed = false
+    @Published var settingsCurrentPasswordRevealed = false
+    @Published var settingsNewPasswordRevealed = false
+    @Published var settingsAgainPasswordRevealed = false
     @Published private(set) var testing = false
     @Published private(set) var testResult: TestResult?
     @Published var importRequest: ImportRequest?
@@ -375,6 +378,9 @@ final class VaultModel: ObservableObject {
         editKeyRevealed = false
         lockPasswordRevealed = false
         lockConfirmRevealed = false
+        settingsCurrentPasswordRevealed = false
+        settingsNewPasswordRevealed = false
+        settingsAgainPasswordRevealed = false
     }
 
     func lock(_ reason: String? = nil, stashDirtyDraft: Bool = false) {
@@ -384,6 +390,9 @@ final class VaultModel: ObservableObject {
         restoringBackup = false
         lockPasswordRevealed = false
         lockConfirmRevealed = false
+        settingsCurrentPasswordRevealed = false
+        settingsNewPasswordRevealed = false
+        settingsAgainPasswordRevealed = false
         if case .quit = pendingEditAction {
             NSApp.reply(toApplicationShouldTerminate: false)
         }
@@ -414,6 +423,9 @@ final class VaultModel: ObservableObject {
         draftStash.clear()
         lockPasswordRevealed = false
         lockConfirmRevealed = false
+        settingsCurrentPasswordRevealed = false
+        settingsNewPasswordRevealed = false
+        settingsAgainPasswordRevealed = false
         let active = vault
         if active != nil { clearUnlockedState(reason) }
         let pending = closingVault
@@ -1056,31 +1068,53 @@ final class VaultModel: ObservableObject {
         return nil
     }
 
-    func changePassword(current: String, new: String, again: String) async -> (message: String, ok: Bool) {
-        guard let v = vault else { return ("先解锁密钥匣", false) }
-        guard !saving, !exportingBackup, !restoringBackup else { return ("正在保存或处理备份，请稍候。", false) }
-        if new.count < 8 { return ("新主密码至少 8 位。", false) }
-        if new != again { return ("两次输入的新主密码不一样。", false) }
-        if new == current { return ("新主密码和当前的一样。", false) }
+    func changePassword(current: String, new: String, again: String) async -> PasswordChangeResult {
+        guard let v = vault else {
+            return PasswordChangeResult(outcome: .vaultLockedOrClosed, message: "先解锁密钥匣")
+        }
+        guard !saving, !exportingBackup, !restoringBackup else {
+            return PasswordChangeResult(outcome: .validationFailed, message: "正在保存或处理备份，请稍候。")
+        }
+        if new.count < 8 {
+            return PasswordChangeResult(outcome: .validationFailed, message: "新主密码至少 8 位。")
+        }
+        if new != again {
+            return PasswordChangeResult(outcome: .validationFailed, message: "两次输入的新主密码不一样。")
+        }
+        if new.precomposedStringWithCanonicalMapping == current.precomposedStringWithCanonicalMapping {
+            return PasswordChangeResult(outcome: .sameAsCurrent, message: "新主密码和当前的一样。")
+        }
         let generation = lockGeneration
         let pending = await v.prepareChange(current: current, new: new).value
-        guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
-        guard let pending else { return ("当前主密码不对。", false) }
+        guard generation == lockGeneration, vault === v, v.isOpen else {
+            return PasswordChangeResult(outcome: .vaultLockedOrClosed, message: "密钥匣已锁定。")
+        }
+        guard let pending else {
+            return PasswordChangeResult(outcome: .wrongCurrentPassword, message: "当前主密码不对。")
+        }
         do {
             try await v.rekeyAsync(pending)
-            guard generation == lockGeneration, vault === v, v.isOpen else { return ("密钥匣已锁定。", false) }
+            guard generation == lockGeneration, vault === v, v.isOpen else {
+                return PasswordChangeResult(outcome: .vaultLockedOrClosed, message: "密钥匣已锁定。")
+            }
             if settings.quickUnlock {
                 do { try KeychainUnlock.store(v, paths: paths) } catch {
                     _ = updateSettings { $0.quickUnlock = false }
                     KeychainUnlock.remove(paths)
-                    return ("主密码已修改。钥匙串更新失败，已关闭免密解锁。", true)
+                    return PasswordChangeResult(
+                        outcome: .failedAfterRekey,
+                        message: PasswordChangePolicy.describeRekeyError(error, afterRekey: true)
+                    )
                 }
             }
-            return ("主密码已修改。下次解锁请用新密码。", true)
+            return PasswordChangeResult(outcome: .succeeded, message: "主密码已修改。下次解锁请用新密码。")
         } catch VaultError.locked {
-            return ("密钥匣已锁定。", false)
+            return PasswordChangeResult(outcome: .vaultLockedOrClosed, message: "密钥匣已锁定。")
         } catch {
-            return ("保存失败：" + error.localizedDescription, false)
+            return PasswordChangeResult(
+                outcome: .failedBeforeRekey,
+                message: PasswordChangePolicy.describeRekeyError(error)
+            )
         }
     }
 
