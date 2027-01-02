@@ -549,9 +549,13 @@ public partial class MainWindow : Window
 
     void CheckIdle()
     {
-        if (vault is null || settings.AutoLockMinutes <= 0) return;
-        if (Environment.TickCount64 - lastActivity >= settings.AutoLockMinutes * 60_000L)
+        if (vault is null) return;
+        if (settings.AutoLockMinutes > 0 && Environment.TickCount64 - lastActivity >= settings.AutoLockMinutes * 60_000L)
+        {
             Lock($"空闲 {settings.AutoLockMinutes} 分钟，已自动锁定", stashDirtyDraft: true);
+            return;
+        }
+        RefreshAges();
     }
 
     void OnSessionSwitch(object sender, SessionSwitchEventArgs e)
@@ -1248,6 +1252,7 @@ public partial class MainWindow : Window
 
     void AddClick(object sender, RoutedEventArgs e) => BeginEdit(null);
     void EditClick(object sender, RoutedEventArgs e) { if (Current is { } x) BeginEdit(x); }
+    void RotateKeyClick(object sender, RoutedEventArgs e) { if (Current is { } x) BeginEdit(x, focusKey: true); }
     void DuplicateClick(object sender, RoutedEventArgs e) { if (Current is { } x) BeginDuplicate(x); }
     void BeginDuplicate(ApiEntry entry)
     {
@@ -1256,7 +1261,7 @@ public partial class MainWindow : Window
         BeginEdit(null, restoredDraft: copy, restoredBaseline: copy);
     }
 
-    void BeginEdit(ApiEntry? entry, ApiEntry? restoredDraft = null, ApiEntry? restoredBaseline = null, bool recovered = false)
+    void BeginEdit(ApiEntry? entry, ApiEntry? restoredDraft = null, ApiEntry? restoredBaseline = null, bool recovered = false, bool focusKey = false)
     {
         if (vault is null || saving) return;
         CancelTest();
@@ -1277,7 +1282,7 @@ public partial class MainWindow : Window
         EmptyView.Visibility = DetailView.Visibility = Visibility.Collapsed;
         EditView.Visibility = Visibility.Visible;
         EditView.ScrollToTop();
-        Dispatcher.BeginInvoke(() => { if (entry is null) editKeyField.Focus(); else NameInput.Focus(); }, DispatcherPriority.Input);
+        Dispatcher.BeginInvoke(() => { if (entry is null || focusKey) editKeyField.Focus(); else NameInput.Focus(); }, DispatcherPriority.Input);
     }
 
     void DismissRecoveryClick(object sender, RoutedEventArgs e) => RecoveryBanner.Visibility = Visibility.Collapsed;
@@ -1438,6 +1443,7 @@ public partial class MainWindow : Window
         if (draft is not null)
         {
             EndEdit();
+            RefreshAges();
             if (EntryList.SelectedItem is ApiEntry entry) ShowDetail(entry);
             else ShowEmpty();
             FocusSelectedRow();

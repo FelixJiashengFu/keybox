@@ -150,6 +150,47 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(cache.sortCount, 1)
     }
 
+    func testStaleRolloverAcrossMidnightAndTimezoneUpdatesStatsAndFilter() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 0))
+        var tokyo = Calendar(identifier: .gregorian)
+        tokyo.timeZone = try XCTUnwrap(TimeZone(secondsFromGMT: 9 * 3600))
+
+        // Rotated at 2026-01-01 12:00 UTC. At 2026-06-29 23:59 UTC it is 179 calendar days old in UTC,
+        // 180 calendar days old at 2026-06-30 00:00 UTC, and already 180 calendar days old at 2026-06-29 23:59 UTC in UTC+9.
+        let rotatedAt = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 12)))
+        let beforeMidnight = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 6, day: 29, hour: 23, minute: 59)))
+        let afterMidnight = try XCTUnwrap(utc.date(from: DateComponents(year: 2026, month: 6, day: 30, hour: 0, minute: 0)))
+
+        var entry = ApiEntry(name: "Rollover", provider: "OpenAI", key: "sk-proj-rollover", envVar: "OPENAI_API_KEY")
+        entry.secretRotatedAt = rotatedAt
+
+        XCTAssertEqual(entry.secretAgeDays(now: beforeMidnight, calendar: utc), 179)
+        XCTAssertFalse(entry.isStale(now: beforeMidnight, calendar: utc))
+        XCTAssertEqual(entry.secretAgeDays(now: afterMidnight, calendar: utc), 180)
+        XCTAssertTrue(entry.isStale(now: afterMidnight, calendar: utc))
+        XCTAssertEqual(entry.secretAgeDays(now: beforeMidnight, calendar: tokyo), 180)
+        XCTAssertTrue(entry.isStale(now: beforeMidnight, calendar: tokyo))
+
+        var statsCache = VaultStatsCache()
+        var filterCache = EntryFilterCache()
+        XCTAssertEqual(statsCache.update(entries: [entry], now: beforeMidnight, calendar: utc).stale, 0)
+        XCTAssertTrue(filterCache.update(entries: [entry], query: "", filter: .stale, now: beforeMidnight, calendar: utc).isEmpty)
+
+        // Crossing midnight invalidates both caches without changing the entry value.
+        XCTAssertEqual(statsCache.update(entries: [entry], now: afterMidnight, calendar: utc).stale, 1)
+        XCTAssertEqual(filterCache.update(entries: [entry], query: "", filter: .stale, now: afterMidnight, calendar: utc), [entry])
+        XCTAssertEqual(statsCache.computeCount, 2)
+
+        // Timezone shift at the same instant also invalidates the cached day token.
+        var tzStats = VaultStatsCache()
+        var tzFilter = EntryFilterCache()
+        XCTAssertEqual(tzStats.update(entries: [entry], now: beforeMidnight, calendar: utc).stale, 0)
+        XCTAssertTrue(tzFilter.update(entries: [entry], query: "", filter: .stale, now: beforeMidnight, calendar: utc).isEmpty)
+        XCTAssertEqual(tzStats.update(entries: [entry], now: beforeMidnight, calendar: tokyo).stale, 1)
+        XCTAssertEqual(tzFilter.update(entries: [entry], query: "", filter: .stale, now: beforeMidnight, calendar: tokyo), [entry])
+    }
+
     func testEntryFilterCache500EntriesPerformance() {
         let entries: [ApiEntry] = (0..<500).map { i in
             var entry = ApiEntry(

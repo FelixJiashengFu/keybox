@@ -564,7 +564,7 @@ struct SidebarView: View {
         let rows = items.map { SidebarRow(id: .init(generation: model.rowGeneration, entry: $0.id), entry: $0) }
         ScrollViewReader { proxy in
             List(rows, selection: $model.selection) { row in
-                EntryRow(entry: row.entry).tag(row.entry.id)
+                EntryRow(entry: row.entry, referenceDay: model.ageReferenceDay).tag(row.entry.id)
             }
             .contextMenu(forSelectionType: String.self) { ids in
                 if let id = ids.first, let e = model.entry(id) {
@@ -702,6 +702,7 @@ private extension View {
 
 struct EntryRow: View {
     let entry: ApiEntry
+    let referenceDay: Date
 
     var body: some View {
         HStack(spacing: 10) {
@@ -713,11 +714,11 @@ struct EntryRow: View {
                 }
             }
             Spacer(minLength: 4)
-            if entry.isStale() {
+            if entry.isStale(now: referenceDay, calendar: .autoupdatingCurrent) {
                 Image(systemName: "clock.badge.exclamationmark")
                     .font(.caption)
                     .rowIcon(.orange)
-                    .help("密钥已 \(entry.secretAgeDays()) 天未轮换，建议检查轮换")
+                    .help("密钥已 \(entry.secretAgeDays(now: referenceDay, calendar: .autoupdatingCurrent)) 天未轮换，建议检查轮换")
             }
             if entry.pinned {
                 Image(systemName: "pin.fill")
