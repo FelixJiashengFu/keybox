@@ -117,6 +117,16 @@ static class VaultGuardChecks
                 && !m.Contains("base64", StringComparison.OrdinalIgnoreCase)));
         check("size, permission, and format errors map to distinct guidance",
             sizeErr.Contains("16 MiB") && permErr.Contains("权限") && fmtErr.Contains("格式"));
+        var primaryMissingErr = Vault.DescribeOpenError(new FileNotFoundException("missing"));
+        var backupMissingErr = Vault.DescribeOpenError(new FileNotFoundException("missing"), isBackupFile: true);
+        var backupDirMissingErr = Vault.DescribeOpenError(new DirectoryNotFoundException("missing"), isBackupFile: true);
+        var backupPermErr = Vault.DescribeOpenError(new UnauthorizedAccessException("denied"), isBackupFile: true);
+        check("primary missing error names vault.json while backup missing error names selected backup file",
+            primaryMissingErr.Contains("vault.json")
+            && !backupMissingErr.Contains("vault.json", StringComparison.OrdinalIgnoreCase)
+            && backupMissingErr.Contains("备份文件")
+            && backupMissingErr == backupDirMissingErr
+            && backupPermErr.Contains("备份文件"));
 
         var stamp = new DateTime(2026, 12, 19, 16, 30, 45);
         check("RestoreFromBackup rejects wrong password without touching files",

@@ -18,15 +18,17 @@ struct CapsuleButtonStyle: ButtonStyle {
     var prominent: Bool
     /// Icon-only buttons are circles, not short ovals.
     var round = false
+    var destructive = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Face(configuration: configuration, prominent: prominent, round: round)
+        Face(configuration: configuration, prominent: prominent, round: round, destructive: destructive)
     }
 
     private struct Face: View {
         let configuration: Configuration
         let prominent: Bool
         let round: Bool
+        let destructive: Bool
         @Environment(\.isEnabled) private var enabled
         @Environment(\.controlSize) private var size
         @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -34,6 +36,8 @@ struct CapsuleButtonStyle: ButtonStyle {
         private var small: Bool { size == .small || size == .mini }
         private var font: Font { (small ? Font.caption : Font.body).weight(prominent ? .semibold : .regular) }
         private var height: CGFloat { small ? 24 : size == .regular ? 30 : 36 }
+        // #C42B1C maintains >5.5:1 contrast with white text across light, dark, and reduced-transparency appearances.
+        private var prominentFill: Color { destructive ? Color(hex: "C42B1C") : Color.accentColor }
 
         var body: some View {
             let shape = Capsule()
@@ -43,12 +47,12 @@ struct CapsuleButtonStyle: ButtonStyle {
                 .padding(.horizontal, round ? 0 : height / 2)
                 .frame(width: round ? height : nil)
                 .frame(height: height)
-                .foregroundStyle(prominent ? Color.white : Color.primary)
+                .foregroundStyle(prominent ? Color.white : (destructive ? Color.red : Color.primary))
                 .background {
                     if prominent {
-                        shape.fill(Color.accentColor)
-                            .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.24), .clear], startPoint: .top, endPoint: .center)))
-                            .shadow(color: Color.accentColor.opacity(enabled ? 0.32 : 0), radius: 5, y: 2)
+                        shape.fill(prominentFill)
+                            .overlay(shape.fill(LinearGradient(colors: [.white.opacity(0.20), .clear], startPoint: .top, endPoint: .center)))
+                            .shadow(color: prominentFill.opacity(enabled ? 0.32 : 0), radius: 5, y: 2)
                     } else {
                         shape.fill(Color(nsColor: .controlColor))
                             .shadow(color: .black.opacity(enabled ? 0.08 : 0), radius: 3, y: 1)
@@ -72,20 +76,27 @@ struct VaultAction: ViewModifier {
     var prominent: Bool = true
     /// For icon-only buttons.
     var round = false
+    var destructive = false
 
     @ViewBuilder func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(macOS 26.0, *), !opaque {
             if prominent {
-                content.buttonStyle(.glassProminent).buttonBorderShape(round ? .circle : .capsule)
+                content
+                    .buttonStyle(.glassProminent)
+                    .buttonBorderShape(round ? .circle : .capsule)
+                    .tint(destructive ? Color(hex: "C42B1C") : nil)
             } else {
-                content.buttonStyle(.glass).buttonBorderShape(round ? .circle : .capsule)
+                content
+                    .buttonStyle(.glass)
+                    .buttonBorderShape(round ? .circle : .capsule)
+                    .tint(destructive ? .red : nil)
             }
         } else {
-            content.buttonStyle(CapsuleButtonStyle(prominent: prominent, round: round))
+            content.buttonStyle(CapsuleButtonStyle(prominent: prominent, round: round, destructive: destructive))
         }
         #else
-        content.buttonStyle(CapsuleButtonStyle(prominent: prominent, round: round))
+        content.buttonStyle(CapsuleButtonStyle(prominent: prominent, round: round, destructive: destructive))
         #endif
     }
 }

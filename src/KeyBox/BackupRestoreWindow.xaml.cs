@@ -19,6 +19,7 @@ public partial class BackupRestoreWindow : Window
     readonly bool unlockedMode;
     readonly RevealableSecretField passwordField;
     bool busy;
+    bool allowClose;
     int failedAttempts;
 
     public Vault? RestoredVault { get; private set; }
@@ -65,10 +66,16 @@ public partial class BackupRestoreWindow : Window
     public static BackupRestoreWindow ForUnlockedImport(string backupFilePath, Vault liveVault) =>
         new(backupFilePath, targetVaultPath: null, liveVault, replacingExisting: false);
 
-    // Installing the backup can't be interrupted halfway. Closing the owner (a lock) still closes this window.
+    public void ForceClose()
+    {
+        allowClose = true;
+        Close();
+    }
+
+    // Installing the backup can't be interrupted halfway, except when system lock forces teardown.
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (busy && DialogResult is null) e.Cancel = true;
+        if (busy && !allowClose && DialogResult is null) e.Cancel = true;
         base.OnClosing(e);
     }
 
@@ -84,11 +91,13 @@ public partial class BackupRestoreWindow : Window
         {
             ModeNoteText.Text = "将用备份中的全部条目替换当前密钥库，并切换到备份文件的主密码。替换前会把当前 vault.json 备存为 vault.json.bak，那份仍用现在的主密码打开。";
             ConfirmButton.Content = "替换密钥库";
+            ConfirmButton.Style = (Style)FindResource("GlassDanger");
         }
         else
         {
             ModeNoteText.Text = "仅导入当前密钥库中尚未存在的条目；保留现有条目与当前主密码。";
             ConfirmButton.Content = "合并条目";
+            ConfirmButton.Style = (Style)FindResource("GlassPrimary");
         }
     }
 
@@ -139,7 +148,7 @@ public partial class BackupRestoreWindow : Window
             if (!unlockedMode)
             {
                 var opened = await Task.Run(() => Vault.RestoreFromFile(backupFilePath, targetVaultPath!, password));
-                if (!IsVisible) { opened.Close(); return; }
+                if (allowClose || !IsVisible) { opened.Close(); return; }
                 RestoredVault = opened;
                 DialogResult = true;
                 return;
@@ -154,7 +163,7 @@ public partial class BackupRestoreWindow : Window
             if (replaceMode)
             {
                 var result = await liveVault.ReplaceFromFileAsync(backupFilePath, password);
-                if (!IsVisible) return;
+                if (allowClose || !IsVisible) return;
                 ImportOutcome = new BackupImportOutcome(
                     Replaced: true,
                     AddedCount: 0,
@@ -172,7 +181,7 @@ public partial class BackupRestoreWindow : Window
                 try { return opened.Data.Entries.Select(entry => entry.Clone()).ToList(); }
                 finally { opened.Close(); }
             });
-            if (!IsVisible || !liveVault.IsOpen) return;
+            if (allowClose || !IsVisible || !liveVault.IsOpen) return;
 
             var merged = Vault.MergeEntries(liveVault.Data.Entries, incomingEntries);
             if (merged.AddedCount == 0)
@@ -188,10 +197,10 @@ public partial class BackupRestoreWindow : Window
             try { await liveVault.SaveAsync(merged.Merged, rotateBackup: true); }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
             {
-                if (IsVisible) ShowError("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。");
+                if (!allowClose && IsVisible) ShowError("保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。");
                 return;
             }
-            if (!IsVisible || !liveVault.IsOpen) return;
+            if (allowClose || !IsVisible || !liveVault.IsOpen) return;
             var summary = merged.SkippedCount > 0
                 ? $"已从备份合并 {merged.AddedCount} 个条目（跳过 {merged.SkippedCount} 个已存在条目）。"
                 : $"已从备份合并 {merged.AddedCount} 个条目。";
@@ -202,23 +211,23 @@ public partial class BackupRestoreWindow : Window
         {
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300);
-            if (!IsVisible) return;
+            if (allowClose || !IsVisible) return;
             ShowError("备份主密码不对，再试一次。");
             passwordField.SelectAllAndFocus();
         }
         catch (InvalidOperationException)
         {
-            if (!IsVisible) return;
+            if (allowClose || !IsVisible) return;
             ShowError("密钥库已锁定，请先重新解锁。");
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
-            if (!IsVisible) return;
-            ShowError(Vault.DescribeOpenError(ex));
+            if (allowClose || !IsVisible) return;
+            ShowError(Vault.DescribeOpenError(ex, isBackupFile: true));
         }
         finally
         {
-            if (IsVisible) SetBusy(false);
+            if (!allowClose && IsVisible) SetBusy(false);
         }
     }
 }

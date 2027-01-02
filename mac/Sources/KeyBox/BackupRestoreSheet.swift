@@ -29,6 +29,10 @@ struct BackupRestoreSheet: View {
         return false
     }
 
+    private var isDestructive: Bool {
+        isUnlockedMode && replaceVault
+    }
+
     private var heading: String {
         isUnlockedMode ? "从加密备份导入/恢复" : "从加密备份恢复"
     }
@@ -144,8 +148,8 @@ struct BackupRestoreSheet: View {
                     .modifier(VaultAction(prominent: false))
                     .keyboardShortcut(.cancelAction)
                     .disabled(working)
-                Button(confirmTitle, action: submit)
-                    .modifier(VaultAction())
+                Button(confirmTitle, role: isDestructive ? .destructive : nil, action: submit)
+                    .modifier(VaultAction(destructive: isDestructive))
                     .keyboardShortcut(.defaultAction)
                     .disabled(working)
             }

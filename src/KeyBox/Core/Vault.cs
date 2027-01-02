@@ -318,18 +318,32 @@ public sealed class Vault
     }
 
     /// <summary>Maps vault open/recovery exceptions to plain-language user messages without internal tokens.</summary>
-    public static string DescribeOpenError(Exception ex) => ex switch
+    public static string DescribeOpenError(Exception ex, bool isBackupFile = false) => ex switch
     {
-        UnauthorizedAccessException => "没有权限读取密钥库文件，请检查文件访问权限。",
-        FileNotFoundException or DirectoryNotFoundException => "找不到密钥库文件 vault.json。",
+        UnauthorizedAccessException => isBackupFile
+            ? "没有权限读取所选备份文件，请检查文件访问权限。"
+            : "没有权限读取密钥库文件，请检查文件访问权限。",
+        FileNotFoundException or DirectoryNotFoundException => isBackupFile
+            ? "找不到所选的备份文件，可能已被移动或删除。"
+            : "找不到密钥库文件 vault.json。",
         InvalidDataException data when data.Message.Contains("大小限制") || data.Message.Contains("16 MiB") || data.Message.Contains("文件为空")
-            => "密钥库文件为空或超过 16 MiB 大小限制。",
+            => isBackupFile
+                ? "所选备份文件为空或超过 16 MiB 大小限制。"
+                : "密钥库文件为空或超过 16 MiB 大小限制。",
         InvalidDataException data when data.Message.Contains("不认识的密钥库格式")
-            => "无法识别密钥库文件格式，文件可能已被修改或版本不兼容。",
+            => isBackupFile
+                ? "无法识别所选备份文件的格式，文件可能已被修改或版本不兼容。"
+                : "无法识别密钥库文件格式，文件可能已被修改或版本不兼容。",
         InvalidDataException or JsonException or FormatException
-            => "密钥库文件可能已损坏，无法读取。",
-        IOException => "无法读取密钥库文件，请检查文件是否损坏或被占用。",
-        _ => "无法读取密钥库文件，请检查文件状态和访问权限。",
+            => isBackupFile
+                ? "所选备份文件可能已损坏，无法读取。"
+                : "密钥库文件可能已损坏，无法读取。",
+        IOException => isBackupFile
+            ? "无法读取所选备份文件，请检查文件是否损坏或被占用。"
+            : "无法读取密钥库文件，请检查文件是否损坏或被占用。",
+        _ => isBackupFile
+            ? "无法读取所选备份文件，请检查文件状态和访问权限。"
+            : "无法读取密钥库文件，请检查文件状态和访问权限。",
     };
 
     /// <summary>Maps backup export exceptions to plain-language Chinese guidance.</summary>

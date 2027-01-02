@@ -495,6 +495,24 @@ final class VaultTests: XCTestCase {
         for error in unrecognizedErrors {
             XCTAssertEqual(Vault.describeOpenError(error), expectedGeneric)
         }
+
+        let expectedBackupMissing = "找不到所选的备份文件，可能已被移动或删除。"
+        let expectedBackupPermission = "没有权限读取所选备份文件，请检查文件访问权限。"
+        let expectedBackupCorrupt = "所选备份文件可能已损坏，无法读取。"
+        let expectedBackupGeneric = "无法读取所选备份文件，请检查文件是否损坏或被占用。"
+
+        for error in bridgedMissingErrors {
+            let message = Vault.describeOpenError(error, isBackupFile: true)
+            XCTAssertEqual(message, expectedBackupMissing)
+            XCTAssertFalse(message.contains("vault.json"))
+        }
+        for error in bridgedPermissionErrors {
+            XCTAssertEqual(Vault.describeOpenError(error, isBackupFile: true), expectedBackupPermission)
+        }
+        XCTAssertEqual(Vault.describeOpenError(decodingError, isBackupFile: true), expectedBackupCorrupt)
+        for error in unrecognizedErrors {
+            XCTAssertEqual(Vault.describeOpenError(error, isBackupFile: true), expectedBackupGeneric)
+        }
     }
 
     func testRestoreFromBackupArchivesCorruptAndUnlocks() throws {

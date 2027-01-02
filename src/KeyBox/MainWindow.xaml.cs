@@ -358,7 +358,7 @@ public partial class MainWindow : Window
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = "选择加密备份文件",
-            Filter = "KeyBox 加密密钥库 (*.json)|*.json|所有文件 (*.*)|*.*",
+            Filter = "KeyBox 加密密钥库 (*.json;*.bak)|*.json;*.bak|所有文件 (*.*)|*.*",
             CheckFileExists = true,
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -482,11 +482,7 @@ public partial class MainWindow : Window
         if (vault is not { } closing) { ClearLockInputs(); return; }
         vault = null;
         CancelTest();
-        foreach (var w in OwnedWindows.Cast<Window>().ToList())
-        {
-            if (w is ImportWindow importWindow) importWindow.ForceClose();
-            else w.Close();
-        }
+        CloseOwnedWindows(this);
         _ = SecureClipboard.ClearIfOursAsync();
         DismissClipboardBanner();
         if (stashDirtyDraft && IsDraftDirty && draft is not null && editBaseline is not null)
@@ -508,6 +504,17 @@ public partial class MainWindow : Window
         UpdateInteractionState();
         ShowLockScreen(reason);
         closingTask = DrainCloseAsync(closingTask, closing);
+    }
+
+    static void CloseOwnedWindows(Window owner)
+    {
+        foreach (var child in owner.OwnedWindows.Cast<Window>().ToList())
+        {
+            CloseOwnedWindows(child);
+            if (child is ImportWindow importWindow) importWindow.ForceClose();
+            else if (child is BackupRestoreWindow backupRestoreWindow) backupRestoreWindow.ForceClose();
+            else child.Close();
+        }
     }
 
     static async Task DrainCloseAsync(Task previous, Vault closing)
@@ -1523,17 +1530,34 @@ public partial class MainWindow : Window
         if (requestedFilter is { } filter) ApplyFilterFromSettings(filter);
     }
 
-    void ReloadFromVault()
+    void ReloadFromVault(BackupImportOutcome outcome)
     {
         if (vault is null) return;
-        CancelTest();
-        HideKey();
-        if (draft is not null) EndEdit();
-        SearchBox.Text = "";
-        SetActiveFilter(EntryFilter.All, refresh: false);
+        if (outcome.Replaced)
+        {
+            CancelTest();
+            HideKey();
+            if (draft is not null) EndEdit();
+            SearchBox.Text = "";
+            SetActiveFilter(EntryFilter.All, refresh: false);
+            entries.ReplaceAll(vault.Data.Entries);
+            UpdateListStatus();
+            EnsureSelection();
+            ShowToast("已从加密备份替换密钥库");
+            return;
+        }
+
+        var selectedId = (EntryList.SelectedItem as ApiEntry)?.Id;
         entries.ReplaceAll(vault.Data.Entries);
+        if (selectedId is not null)
+        {
+            var match = entries.FirstOrDefault(e => e.Id == selectedId);
+            if (match is not null && view.Contains(match))
+                EntryList.SelectedItem = match;
+        }
         UpdateListStatus();
         EnsureSelection();
+        ShowToast($"已从备份合并 {outcome.AddedCount} 个条目");
     }
 
     void ShowToast(string text, ToastSeverity severity = ToastSeverity.Success)

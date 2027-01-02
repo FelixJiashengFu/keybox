@@ -340,19 +340,25 @@ public final class Vault {
     }
 
     /// Maps vault open/recovery errors to plain-language user messages without raw internal tokens.
-    public static func describeOpenError(_ error: Error) -> String {
+    public static func describeOpenError(_ error: Error, isBackupFile: Bool = false) -> String {
         if let vaultError = error as? VaultError {
             switch vaultError {
             case .wrongPassword:
-                return "主密码不对，再试一次。"
+                return isBackupFile ? "备份主密码不对，再试一次。" : "主密码不对，再试一次。"
             case .corrupt(let why):
                 if why.contains("16 MiB") || why.contains("为空") {
-                    return "密钥库文件为空或超过 16 MiB 大小限制。"
+                    return isBackupFile
+                        ? "所选备份文件为空或超过 16 MiB 大小限制。"
+                        : "密钥库文件为空或超过 16 MiB 大小限制。"
                 }
                 if why.contains("不认识") || why.contains("格式") {
-                    return "无法识别密钥库文件格式，文件可能已被修改或版本不兼容。"
+                    return isBackupFile
+                        ? "无法识别所选备份文件的格式，文件可能已被修改或版本不兼容。"
+                        : "无法识别密钥库文件格式，文件可能已被修改或版本不兼容。"
                 }
-                return "密钥库文件可能已损坏，无法读取。"
+                return isBackupFile
+                    ? "所选备份文件可能已损坏，无法读取。"
+                    : "密钥库文件可能已损坏，无法读取。"
             case .invalidDestination(let why):
                 return why
             case .alreadyExists:
@@ -364,9 +370,13 @@ public final class Vault {
         if let cocoa = error as? CocoaError {
             switch cocoa.code {
             case .fileReadNoPermission, .fileWriteNoPermission:
-                return "没有权限读取密钥库文件，请检查文件访问权限。"
+                return isBackupFile
+                    ? "没有权限读取所选备份文件，请检查文件访问权限。"
+                    : "没有权限读取密钥库文件，请检查文件访问权限。"
             case .fileReadNoSuchFile, .fileNoSuchFile:
-                return "找不到密钥库文件 vault.json。"
+                return isBackupFile
+                    ? "找不到所选的备份文件，可能已被移动或删除。"
+                    : "找不到密钥库文件 vault.json。"
             default:
                 break
             }
@@ -374,17 +384,25 @@ public final class Vault {
         if let posix = error as? POSIXError {
             switch posix.code {
             case .EACCES, .EPERM:
-                return "没有权限读取密钥库文件，请检查文件访问权限。"
+                return isBackupFile
+                    ? "没有权限读取所选备份文件，请检查文件访问权限。"
+                    : "没有权限读取密钥库文件，请检查文件访问权限。"
             case .ENOENT:
-                return "找不到密钥库文件 vault.json。"
+                return isBackupFile
+                    ? "找不到所选的备份文件，可能已被移动或删除。"
+                    : "找不到密钥库文件 vault.json。"
             default:
                 break
             }
         }
         if error is DecodingError {
-            return "密钥库文件可能已损坏，无法读取。"
+            return isBackupFile
+                ? "所选备份文件可能已损坏，无法读取。"
+                : "密钥库文件可能已损坏，无法读取。"
         }
-        return "无法读取密钥库文件，请检查文件是否损坏或被占用。"
+        return isBackupFile
+            ? "无法读取所选备份文件，请检查文件是否损坏或被占用。"
+            : "无法读取密钥库文件，请检查文件是否损坏或被占用。"
     }
 
     /// Maps backup export errors to plain-language Chinese guidance without raw OS error strings.

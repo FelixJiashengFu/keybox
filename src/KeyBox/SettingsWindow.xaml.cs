@@ -15,7 +15,7 @@ public partial class SettingsWindow : Window
     readonly DataPaths paths;
     readonly AppSettings settings;
     readonly Vault vault;
-    readonly Action? onVaultChanged;
+    readonly Action<BackupImportOutcome>? onVaultChanged;
     readonly Action<EntryFilter>? onSelectFilter;
     bool loading = true;
     bool changingPassword;
@@ -24,7 +24,7 @@ public partial class SettingsWindow : Window
 
     bool IsBusy => changingPassword || exportingBackup || restoringBackup;
 
-    public SettingsWindow(DataPaths paths, AppSettings settings, Vault vault, Action? onVaultChanged = null, Action<EntryFilter>? onSelectFilter = null)
+    public SettingsWindow(DataPaths paths, AppSettings settings, Vault vault, Action<BackupImportOutcome>? onVaultChanged = null, Action<EntryFilter>? onSelectFilter = null)
     {
         InitializeComponent();
         this.paths = paths;
@@ -293,7 +293,7 @@ public partial class SettingsWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "选择加密备份文件",
-            Filter = "KeyBox 加密密钥库 (*.json)|*.json|所有文件 (*.*)|*.*",
+            Filter = "KeyBox 加密密钥库 (*.json;*.bak)|*.json;*.bak|所有文件 (*.*)|*.*",
             CheckFileExists = true,
         };
         if (dialog.ShowDialog(this) != true) return;
@@ -328,7 +328,7 @@ public partial class SettingsWindow : Window
 
             RefreshStats();
             if (outcome.Replaced || outcome.AddedCount > 0)
-                onVaultChanged?.Invoke();
+                onVaultChanged?.Invoke(outcome);
             SetDataStatus(statusMessage, true);
         }
         finally
