@@ -235,20 +235,35 @@ struct EditView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HStack {
+                HStack(spacing: 12) {
                     Text(model.editingID == nil ? "新增 API Key" : "编辑「\(draft.displayName)」")
                         .font(.system(size: 24, weight: .semibold))
                         .lineLimit(1)
-                    Spacer()
-                    Button("取消") { model.requestCancelEdit() }
-                        .modifier(VaultAction(prominent: false))
-                        .keyboardShortcut(.cancelAction)
-                        .disabled(model.saving)
-                    Button { Task { await model.saveDraft() } } label: { Label("保存", systemImage: "checkmark") }
+                    Spacer(minLength: 8)
+                    if model.saving {
+                        HStack(spacing: 8) {
+                            ProgressView().controlSize(.small)
+                            Text("正在保存到密钥库…")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                        .fixedSize()
+                    }
+                    HStack(spacing: 8) {
+                        Button("取消") { model.requestCancelEdit() }
+                            .modifier(VaultAction(prominent: false))
+                            .keyboardShortcut(.cancelAction)
+                            .disabled(model.saving)
+                        Button { Task { await model.saveDraft() } } label: {
+                            Label(model.saving ? "正在保存…" : "保存", systemImage: "checkmark")
+                        }
                         .modifier(VaultAction())
                         .keyboardShortcut("s")
                         .disabled(model.saving)
                         .help("保存（⌘S）")
+                    }
+                    .layoutPriority(1)
                 }
                 if model.draftRecovered {
                     HStack(spacing: 8) {
@@ -264,6 +279,7 @@ struct EditView: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(.secondary)
+                        .disabled(model.saving)
                         .help("关闭提示")
                         .accessibilityLabel("关闭恢复提示")
                     }
@@ -274,65 +290,68 @@ struct EditView: View {
                     ErrorNotice(message: error).padding(.top, 10)
                 }
 
-                Field("API Key（必填）") {
-                    HStack {
-                        Group {
-                            if model.editKeyRevealed {
-                                TextField("Key、变量赋值或请求头", text: field(\.key, .key))
-                            } else {
-                                SecureField("Key、变量赋值或请求头", text: field(\.key, .key))
+                VStack(alignment: .leading, spacing: 0) {
+                    Field("API Key（必填）") {
+                        HStack {
+                            Group {
+                                if model.editKeyRevealed {
+                                    TextField("Key、变量赋值或请求头", text: field(\.key, .key))
+                                } else {
+                                    SecureField("Key、变量赋值或请求头", text: field(\.key, .key))
+                                }
                             }
+                            .font(monoFont)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($focus, equals: .key)
+                            .privacySensitive()
+                            .onPasteCommand(of: [UTType.plainText]) { _ in model.pasteKey() }
+                            Button { model.editKeyRevealed.toggle() } label: {
+                                Image(systemName: model.editKeyRevealed ? "eye.slash" : "eye")
+                            }
+                            .modifier(VaultAction(prominent: false, round: true))
+                            .help(model.editKeyRevealed ? "隐藏" : "显示")
+                            .accessibilityLabel(model.editKeyRevealed ? "隐藏 API Key" : "显示 API Key")
+                            Button { model.pasteKey() } label: { Label("粘贴识别", systemImage: "doc.on.clipboard") }
+                                .modifier(VaultAction(prominent: false))
+                                .help("读取剪贴板里的一个 Key。多项内容请使用「智能粘贴」。")
                         }
-                        .font(monoFont)
-                        .textFieldStyle(.roundedBorder)
-                        .focused($focus, equals: .key)
-                        .privacySensitive()
-                        .onPasteCommand(of: [UTType.plainText]) { _ in model.pasteKey() }
-                        Button { model.editKeyRevealed.toggle() } label: {
-                            Image(systemName: model.editKeyRevealed ? "eye.slash" : "eye")
+                    }
+                    if let hint = model.keyGuessHint {
+                        Text(hint).font(.caption).foregroundStyle(model.draftConflict ? .red : Color.accentColor).padding(.top, 5)
+                    }
+
+                    HStack(alignment: .top, spacing: 16) {
+                        Field("服务商") { ProviderField(text: field(\.provider, .provider)) }
+                        Field("名称（如「DeepSeek 主账号」）") {
+                            TextField("", text: field(\.name, .name)).textFieldStyle(.roundedBorder).focused($focus, equals: .name)
                         }
-                        .modifier(VaultAction(prominent: false, round: true))
-                        .help(model.editKeyRevealed ? "隐藏" : "显示")
-                        .accessibilityLabel(model.editKeyRevealed ? "隐藏 API Key" : "显示 API Key")
-                        Button { model.pasteKey() } label: { Label("粘贴识别", systemImage: "doc.on.clipboard") }
-                            .modifier(VaultAction(prominent: false))
-                            .help("读取剪贴板里的一个 Key。多项内容请使用「智能粘贴」。")
+                    }
+
+                    Field("Base URL（可选）") {
+                        TextField("", text: field(\.baseUrl, .baseUrl)).font(monoFont).textFieldStyle(.roundedBorder)
+                    }
+
+                    HStack(alignment: .top, spacing: 16) {
+                        Field("环境变量名（可选）") {
+                            TextField("", text: field(\.envVar, .envVar)).font(monoFont).textFieldStyle(.roundedBorder)
+                        }
+                        Field("控制台网址（可选）") {
+                            TextField("", text: field(\.consoleUrl, .consoleUrl)).textFieldStyle(.roundedBorder)
+                        }
+                    }
+
+                    Field("备注（账号、额度、用在哪个项目…）") {
+                        TextEditor(text: $draft.notes)
+                            .font(.body)
+                            .frame(minHeight: 80)
+                            .scrollContentBackground(.hidden)
+                            .padding(4)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
+                            .onChangeCompat(of: draft.notes) { _ in model.editError = nil }
                     }
                 }
-                if let hint = model.keyGuessHint {
-                    Text(hint).font(.caption).foregroundStyle(model.draftConflict ? .red : Color.accentColor).padding(.top, 5)
-                }
-
-                HStack(alignment: .top, spacing: 16) {
-                    Field("服务商") { ProviderField(text: field(\.provider, .provider)) }
-                    Field("名称（如「DeepSeek 主账号」）") {
-                        TextField("", text: field(\.name, .name)).textFieldStyle(.roundedBorder).focused($focus, equals: .name)
-                    }
-                }
-
-                Field("Base URL（可选）") {
-                    TextField("", text: field(\.baseUrl, .baseUrl)).font(monoFont).textFieldStyle(.roundedBorder)
-                }
-
-                HStack(alignment: .top, spacing: 16) {
-                    Field("环境变量名（可选）") {
-                        TextField("", text: field(\.envVar, .envVar)).font(monoFont).textFieldStyle(.roundedBorder)
-                    }
-                    Field("控制台网址（可选）") {
-                        TextField("", text: field(\.consoleUrl, .consoleUrl)).textFieldStyle(.roundedBorder)
-                    }
-                }
-
-                Field("备注（账号、额度、用在哪个项目…）") {
-                    TextEditor(text: $draft.notes)
-                        .font(.body)
-                        .frame(minHeight: 80)
-                        .scrollContentBackground(.hidden)
-                        .padding(4)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor)))
-                        .onChangeCompat(of: draft.notes) { _ in model.editError = nil }
-                }
+                .disabled(model.saving)
             }
             .padding(.horizontal, 28)
             .padding(.vertical, 20)

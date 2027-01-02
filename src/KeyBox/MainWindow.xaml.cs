@@ -68,7 +68,7 @@ public partial class MainWindow : Window
     readonly DraftStash draftStash = new();
     bool saving;
     int lockGeneration;
-    bool quickUnlocking;
+    bool lockBusy;
     bool allowClose;
     Task closingTask = Task.CompletedTask;
 
@@ -212,8 +212,8 @@ public partial class MainWindow : Window
         bool creating = IsCreating;
         ConfirmPanel.Visibility = CreateHint.Visibility = RestoreFromFileButton.Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
         LockSubtitle.Text = message ?? (creating ? "第一次使用：先设置一个主密码" : "输入主密码解锁");
-        UnlockButton.Content = creating ? "创建密钥匣" : "解锁";
         QuickUnlockButton.Visibility = !creating && DeviceUnlock.IsEnabled(paths) ? Visibility.Visible : Visibility.Collapsed;
+        SetLockBusy(false);
         HideRecoveryPanel();
         LockError.Visibility = Visibility.Collapsed;
         Dispatcher.BeginInvoke(() => masterField.Focus(), DispatcherPriority.Input);
@@ -245,17 +245,23 @@ public partial class MainWindow : Window
         RecoveryMessage.Text = "";
     }
 
-    void SetLockBusy(bool busy, string? buttonText = null)
+    void SetLockBusy(bool busy, string? buttonText = null, string? quickUnlockText = null)
     {
+        lockBusy = busy;
+        masterField.SetEnabled(!busy);
+        confirmField.SetEnabled(!busy);
         UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = RestoreBackupButton.IsEnabled
             = RestoreFromFileButton.IsEnabled = RecoveryRestoreFileButton.IsEnabled = !busy;
+        LockBusyProgress.Visibility = Shown(busy);
         UnlockButton.Content = buttonText ?? (IsCreating ? "创建密钥匣" : "解锁");
+        QuickUnlockButton.Content = quickUnlockText ?? "用本机 Windows 账户解锁";
     }
 
     void PasswordKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter) return;
         e.Handled = true;
+        if (lockBusy) return;
         if (masterField.Owns(sender) && ConfirmPanel.Visibility == Visibility.Visible && confirmField.Value.Length == 0)
             confirmField.Focus();
         else
@@ -264,7 +270,7 @@ public partial class MainWindow : Window
 
     async void UnlockClick(object sender, RoutedEventArgs e)
     {
-        if (!UnlockButton.IsEnabled) return;
+        if (lockBusy || !UnlockButton.IsEnabled || vault is not null) return;
         var password = masterField.Value;
         bool creating = IsCreating;
         if (creating)
@@ -277,6 +283,7 @@ public partial class MainWindow : Window
         SetLockBusy(true, creating ? "正在创建…" : "正在解锁…");
         LockError.Visibility = Visibility.Collapsed;
         var generation = lockGeneration;
+        bool refocusMaster = false;
         try
         {
             await closingTask;
@@ -293,7 +300,7 @@ public partial class MainWindow : Window
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            masterField.SelectAllAndFocus();
+            refocusMaster = true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -305,12 +312,13 @@ public partial class MainWindow : Window
         finally
         {
             SetLockBusy(false);
+            if (refocusMaster && vault is null) masterField.SelectAllAndFocus();
         }
     }
 
     async void RestoreBackupClick(object sender, RoutedEventArgs e)
     {
-        if (!RestoreBackupButton.IsEnabled || IsCreating) return;
+        if (lockBusy || !RestoreBackupButton.IsEnabled || IsCreating || vault is not null) return;
         var password = masterField.Value;
         if (password.Length == 0)
         {
@@ -322,6 +330,7 @@ public partial class MainWindow : Window
         SetLockBusy(true, "正在恢复…");
         LockError.Visibility = Visibility.Collapsed;
         var generation = lockGeneration;
+        bool refocusMaster = false;
         try
         {
             if (!closingTask.IsCompleted)
@@ -340,7 +349,7 @@ public partial class MainWindow : Window
             failedAttempts++;
             await Task.Delay(Math.Min(failedAttempts, 6) * 300); // slow down guessing
             ShowLockError("主密码不对，再试一次。");
-            masterField.SelectAllAndFocus();
+            refocusMaster = true;
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or FormatException or UnauthorizedAccessException)
         {
@@ -349,12 +358,13 @@ public partial class MainWindow : Window
         finally
         {
             SetLockBusy(false);
+            if (refocusMaster && vault is null) masterField.SelectAllAndFocus();
         }
     }
 
     async void RestoreFromFileClick(object sender, RoutedEventArgs e)
     {
-        if (!UnlockButton.IsEnabled || vault is not null) return;
+        if (lockBusy || !UnlockButton.IsEnabled || vault is not null) return;
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = "选择加密备份文件",
@@ -411,12 +421,11 @@ public partial class MainWindow : Window
 
     async Task QuickUnlockAsync()
     {
-        if (quickUnlocking || !UnlockButton.IsEnabled || vault is not null) return;
-        quickUnlocking = true;
-        UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = false;
-        QuickUnlockButton.Content = "正在解锁…";
+        if (lockBusy || !UnlockButton.IsEnabled || vault is not null) return;
+        SetLockBusy(true, quickUnlockText: "正在解锁…");
         LockError.Visibility = Visibility.Collapsed;
         var generation = lockGeneration;
+        bool refocusMaster = false;
         try
         {
             if (!closingTask.IsCompleted)
@@ -434,15 +443,15 @@ public partial class MainWindow : Window
             {
                 QuickUnlockButton.Visibility = Visibility.Collapsed;
                 ShowLockError("本机免密解锁已失效（主密码可能改过），请输入主密码。");
+                refocusMaster = true;
                 return;
             }
             OnUnlocked(opened);
         }
         finally
         {
-            quickUnlocking = false;
-            UnlockButton.IsEnabled = QuickUnlockButton.IsEnabled = true;
-            QuickUnlockButton.Content = "用本机 Windows 账户解锁";
+            SetLockBusy(false);
+            if (refocusMaster && vault is null) masterField.Focus();
         }
     }
 
@@ -1308,7 +1317,7 @@ public partial class MainWindow : Window
 
     void OnEditKeyChanged(string value)
     {
-        if (fill is null) return;
+        if (fill is null || saving) return;
         fill.SetKey(value);
         ShowEditError(null);
         UpdateFillHint();
@@ -1326,7 +1335,7 @@ public partial class MainWindow : Window
     void KeyPasting(object sender, DataObjectPastingEventArgs e)
     {
         e.CancelCommand(); // PasswordBox must never silently truncate a batch at its first newline.
-        if (vault is null || draft is null) return;
+        if (vault is null || draft is null || saving) return;
         var text = e.DataObject.GetData(DataFormats.UnicodeText, autoConvert: false) as string ?? "";
         var paste = SmartPaste.Parse(text, entries);
         if (paste.Error == null && paste.Candidates.Count == 1 && paste.Skipped + paste.Repeated == 0)
@@ -1464,9 +1473,15 @@ public partial class MainWindow : Window
     void UpdateInteractionState()
     {
         bool inEdit = draft is not null;
+        bool editSaving = inEdit && saving;
         SetListEnabled(!inEdit && !saving);
         PinButton.IsEnabled = EditButton.IsEnabled = DuplicateButton.IsEnabled = DeleteButton.IsEnabled = RotationEditButton.IsEnabled = !saving;
         SaveButton.IsEnabled = CancelButton.IsEnabled = !saving;
+        SaveButton.Content = editSaving ? "正在保存…" : "保存";
+        EditSavingPanel.Visibility = Shown(editSaving);
+        editKeyField.SetEnabled(!saving);
+        ProviderBox.IsEnabled = NameInput.IsEnabled = BaseInput.IsEnabled = EnvInput.IsEnabled
+            = ConsoleInput.IsEnabled = NotesInput.IsEnabled = DismissRecoveryButton.IsEnabled = !saving;
     }
 
     void SetListEnabled(bool enabled) =>

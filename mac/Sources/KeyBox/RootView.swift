@@ -187,6 +187,7 @@ struct LockView: View {
                     .controlSize(.large)
                     .privacySensitive()
                     .focused($focused, equals: .password)
+                    .disabled(model.busy)
                     .onSubmit {
                         if creating && confirm.isEmpty {
                             focused = .confirm
@@ -199,6 +200,7 @@ struct LockView: View {
                     }
                     .controlSize(.large)
                     .modifier(VaultAction(prominent: false, round: true))
+                    .disabled(model.busy)
                     .help(model.lockPasswordRevealed ? "隐藏" : "显示")
                     .accessibilityLabel(model.lockPasswordRevealed ? "隐藏主密码" : "显示主密码")
                 }
@@ -216,12 +218,14 @@ struct LockView: View {
                         .controlSize(.large)
                         .privacySensitive()
                         .focused($focused, equals: .confirm)
+                        .disabled(model.busy)
                         .onSubmit(submit)
                         Button { model.lockConfirmRevealed.toggle() } label: {
                             Image(systemName: model.lockConfirmRevealed ? "eye.slash" : "eye")
                         }
                         .controlSize(.large)
                         .modifier(VaultAction(prominent: false, round: true))
+                        .disabled(model.busy)
                         .help(model.lockConfirmRevealed ? "隐藏" : "显示")
                         .accessibilityLabel(model.lockConfirmRevealed ? "隐藏确认主密码" : "显示确认主密码")
                     }
@@ -310,8 +314,13 @@ struct LockView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Button(action: submit) {
-                    Text(model.busy ? (creating ? "正在创建…" : "正在解锁…") : (creating ? "创建密钥匣" : "解锁"))
-                        .frame(maxWidth: .infinity)
+                    HStack(spacing: 8) {
+                        if model.busy {
+                            ProgressView().controlSize(.small)
+                        }
+                        Text(model.busy ? (creating ? "正在创建…" : "正在解锁…") : (creating ? "创建密钥匣" : "解锁"))
+                    }
+                    .frame(maxWidth: .infinity)
                 }
                 .modifier(VaultAction())
                 .controlSize(.large)
@@ -392,6 +401,7 @@ struct LockView: View {
     }
 
     private func submit() {
+        guard !model.busy else { return }
         Task {
             if creating {
                 await model.create(password: password, confirm: confirm)
@@ -406,6 +416,7 @@ struct LockView: View {
     }
 
     private func restoreBackup() {
+        guard !model.busy else { return }
         Task {
             await model.restoreFromBackup(password: password)
             if model.isUnlocked || model.lockError != nil { password = "" }
@@ -427,7 +438,7 @@ struct MainView: View {
                     // Not Binding($model.draft): that binding force-unwraps, and the edit view still reads it
                     // once more in the update that sets draft to nil (Save / Cancel), which crashed.
                     EditView(draft: Binding(get: { model.draft ?? ApiEntry() },
-                                            set: { if model.draft != nil { model.draft = $0 } }))
+                                            set: { if model.draft != nil && !model.saving { model.draft = $0 } }))
                 } else if let entry = model.selected {
                     DetailView(entry: entry).id(entry.id)
                 } else {

@@ -36,6 +36,13 @@ sealed class RevealableSecretField
 
     public bool Owns(object sender) => sender == passwordBox || sender == plainBox;
 
+    public void SetEnabled(bool enabled)
+    {
+        passwordBox.IsEnabled = enabled;
+        plainBox.IsEnabled = enabled;
+        revealButton.IsEnabled = enabled;
+    }
+
     public void SetValue(string value)
     {
         syncing = true;
