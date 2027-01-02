@@ -46,7 +46,7 @@ public static class KeyTester
         if (kind == TestKind.None || url.Length == 0)
             return "此服务商没有内置测试，或缺少 Base URL。";
         if (!Snippets.IsKey(e.Key))
-            return "测试只接受单行、无空格的 ASCII Key（最多 16 KiB）。";
+            return "测试只接受单行、无空格的 ASCII Key（最多 16 KB）。";
 
         // Keep a single, unambiguous ASCII authority. No user info, queries, percent escapes,
         // fragments, alternate IPv4 spellings, backslashes or silent path normalization.

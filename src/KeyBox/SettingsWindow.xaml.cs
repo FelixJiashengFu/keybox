@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -350,10 +351,20 @@ public partial class SettingsWindow : Window
         }
     }
 
-    void OpenFolderClick(object sender, RoutedEventArgs e) =>
-        Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+    void OpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        try
         {
-            UseShellExecute = false,
-            ArgumentList = { paths.Dir },
-        });
+            Directory.CreateDirectory(paths.Dir);
+            using var explorer = Process.Start(new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"))
+            {
+                UseShellExecute = false,
+                ArgumentList = { paths.Dir },
+            });
+        }
+        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            SetDataStatus("无法打开数据文件夹，请手动检查文件权限。", false);
+        }
+    }
 }

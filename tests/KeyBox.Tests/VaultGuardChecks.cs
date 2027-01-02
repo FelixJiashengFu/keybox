@@ -115,8 +115,16 @@ static class VaultGuardChecks
                 m.Length > 0
                 && !m.Contains("salt", StringComparison.OrdinalIgnoreCase)
                 && !m.Contains("base64", StringComparison.OrdinalIgnoreCase)));
+        var legacySizeErr = Vault.DescribeOpenError(new InvalidDataException("密钥库超过 16 MiB"));
+        var exportSizeErr = Vault.DescribeExportError(new InvalidDataException("密钥库超过 16 MB"));
+        var exportLegacySizeErr = Vault.DescribeExportError(new InvalidDataException("密钥库超过 16 MiB"));
         check("size, permission, and format errors map to distinct guidance",
-            sizeErr.Contains("16 MiB") && permErr.Contains("权限") && fmtErr.Contains("格式"));
+            sizeErr.Contains("16 MB")
+            && legacySizeErr.Contains("16 MB")
+            && exportSizeErr.Contains("16 MB")
+            && exportLegacySizeErr.Contains("16 MB")
+            && permErr.Contains("权限")
+            && fmtErr.Contains("格式"));
 
         var stamp = new DateTime(2026, 12, 19, 16, 30, 45);
         check("RestoreFromBackup rejects wrong password without touching files",

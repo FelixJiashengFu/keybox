@@ -686,7 +686,7 @@ public partial class MainWindow : Window
     }
 
     void ShowSaveError() =>
-        MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MiB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
+        MessageBox.Show(this, "保存失败，未更改密钥库。请检查磁盘空间、文件权限及 16 MB 大小限制。", "密钥匣", MessageBoxButton.OK, MessageBoxImage.Error);
 
     void RefreshList()
     {
@@ -1169,8 +1169,15 @@ public partial class MainWindow : Window
 
     void ConsoleLinkClick(object sender, RoutedEventArgs e)
     {
-        if (Current is { } x && IsWebUrl(x.ConsoleUrl))
-            Process.Start(new ProcessStartInfo(x.ConsoleUrl.Trim()) { UseShellExecute = true });
+        if (Current is not { } x || !IsWebUrl(x.ConsoleUrl)) return;
+        try
+        {
+            using var browser = Process.Start(new ProcessStartInfo(x.ConsoleUrl.Trim()) { UseShellExecute = true });
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException)
+        {
+            ShowToast("无法打开控制台网址，请检查默认浏览器。", ToastSeverity.Error);
+        }
     }
 
     async void TestClick(object sender, RoutedEventArgs e)
@@ -1372,7 +1379,7 @@ public partial class MainWindow : Window
     {
         var key = d.Key.Trim();
         if (key.Length == 0) return "API Key 不能为空。";
-        if (!Snippets.IsKey(key)) return "Key 须为单行 ASCII 字符，不能含空格，最长 16 KiB。";
+        if (!Snippets.IsKey(key)) return "Key 须为单行 ASCII 字符，不能含空格，最长 16 KB。";
         if (d.BaseUrl.Trim().Length > 0 && !IsWebUrl(d.BaseUrl)) return "请使用 HTTPS Base URL 或本机地址，去掉账号、查询参数和片段。";
         if (d.ConsoleUrl.Trim().Length > 0 && !IsWebUrl(d.ConsoleUrl)) return "请使用 HTTPS 控制台网址，去掉账号、查询参数和片段。";
         if (d.EnvVar.Trim().Length > 0 && !Snippets.IsValidName(d.EnvVar.Trim())) return "环境变量名只能包含英文字母、数字和下划线，且不能以数字开头。";
@@ -1409,7 +1416,7 @@ public partial class MainWindow : Window
             Select(saved);
             FocusSelectedRow();
             ShowToast(isNew ? "已保存「" + saved.DisplayName + "」" : "已更新「" + saved.DisplayName + "」");
-        }, onError: () => ShowEditError("保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。"));
+        }, onError: () => ShowEditError("保存失败：无法写入密钥库，您的修改已保留，请检查磁盘空间、文件权限及 16 MB 大小限制后重试。"));
     }
 
     async Task<bool> ConfirmLeaveDirtyEditAsync()
@@ -1511,7 +1518,7 @@ public partial class MainWindow : Window
             ShowToast($"已导入 {added.Count} 个 Key");
         }, onError: () => failed = true);
         return saved ? ImportSaveResult.Ok
-            : failed ? ImportSaveResult.Fail("保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MiB 大小限制后重试。")
+            : failed ? ImportSaveResult.Fail("保存失败：无法写入密钥库，您的勾选已保留，请检查磁盘空间、文件权限及 16 MB 大小限制后重试。")
             : ImportSaveResult.Abort; // locked meanwhile
     }
 

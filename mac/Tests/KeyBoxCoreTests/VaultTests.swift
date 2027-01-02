@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import XCTest
 @testable import KeyBoxCore
 
@@ -445,12 +446,105 @@ final class VaultTests: XCTestCase {
             XCTAssertFalse(userDesc.contains("base64"))
         }
 
-        let sizeMsg = Vault.describeOpenError(VaultError.corrupt("文件为空或超过 16 MiB"))
+        let sizeMsg = Vault.describeOpenError(VaultError.corrupt("文件为空或超过 16 MB"))
+        let legacySizeMsg = Vault.describeOpenError(VaultError.corrupt("文件为空或超过 16 MiB"))
+        let exportSizeMsg = Vault.describeExportError(VaultError.corrupt("密钥库超过 16 MB"))
+        let exportLegacySizeMsg = Vault.describeExportError(VaultError.corrupt("密钥库超过 16 MiB"))
         let formatMsg = Vault.describeOpenError(VaultError.corrupt("不认识的密钥库格式"))
         let permMsg = Vault.describeOpenError(CocoaError(.fileReadNoPermission))
-        XCTAssertTrue(sizeMsg.contains("16 MiB"))
+        XCTAssertTrue(sizeMsg.contains("16 MB"))
+        XCTAssertTrue(legacySizeMsg.contains("16 MB"))
+        XCTAssertTrue(exportSizeMsg.contains("16 MB"))
+        XCTAssertTrue(exportLegacySizeMsg.contains("16 MB"))
         XCTAssertTrue(formatMsg.contains("格式"))
         XCTAssertTrue(permMsg.contains("权限"))
+    }
+
+    func testDescribeShellProfileWriteErrorsUsePlainChinese() {
+        let invalidName = ShellProfile.describeWriteError(CocoaError(.fileWriteInvalidFileName))
+        let noPerm = ShellProfile.describeWriteError(CocoaError(.fileWriteNoPermission))
+        let posixPerm = ShellProfile.describeWriteError(POSIXError(.EACCES))
+        let bridgedPerm = ShellProfile.describeWriteError(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError))
+        let outOfSpace = ShellProfile.describeWriteError(CocoaError(.fileWriteOutOfSpace))
+        let posixSpace = ShellProfile.describeWriteError(POSIXError(.ENOSPC))
+        let readOnly = ShellProfile.describeWriteError(CocoaError(.fileWriteVolumeReadOnly))
+        let badEncoding = ShellProfile.describeWriteError(CocoaError(.fileReadInapplicableStringEncoding))
+        let missing = ShellProfile.describeWriteError(POSIXError(.ENOENT))
+        let fallback = ShellProfile.describeWriteError(NSError(domain: "TestDomain", code: 999))
+
+        XCTAssertTrue(invalidName.contains("格式"))
+        XCTAssertEqual(noPerm, posixPerm)
+        XCTAssertEqual(noPerm, bridgedPerm)
+        XCTAssertTrue(noPerm.contains("权限"))
+        XCTAssertEqual(outOfSpace, posixSpace)
+        XCTAssertTrue(outOfSpace.contains("空间"))
+        XCTAssertTrue(readOnly.contains("只读"))
+        XCTAssertTrue(badEncoding.contains("UTF-8"))
+        XCTAssertTrue(missing.contains("路径"))
+        XCTAssertTrue(fallback.contains("~/.zshrc"))
+
+        for msg in [invalidName, noPerm, outOfSpace, readOnly, badEncoding, missing, fallback] {
+            XCTAssertFalse(msg.contains("NSCocoaErrorDomain"))
+            XCTAssertFalse(msg.contains("NSPOSIXErrorDomain"))
+            XCTAssertFalse(msg.contains("TestDomain"))
+        }
+    }
+
+    func testDescribeKeychainStoreErrorsUsePlainChinese() {
+        let canceled = KeychainUnlock.describeStoreError(KeychainError(status: errSecUserCanceled))
+        let authFailed = KeychainUnlock.describeStoreError(KeychainError(status: errSecAuthFailed))
+        let noInteract = KeychainUnlock.describeStoreError(KeychainError(status: errSecInteractionNotAllowed))
+        let unavailable = KeychainUnlock.describeStoreError(KeychainError(status: errSecNotAvailable))
+        let readOnly = KeychainUnlock.describeStoreError(KeychainError(status: errSecReadOnly))
+        let duplicate = KeychainUnlock.describeStoreError(KeychainError(status: errSecDuplicateItem))
+        let unknownStatus = KeychainUnlock.describeStoreError(KeychainError(status: -99999))
+        let nonKeychain = KeychainUnlock.describeStoreError(NSError(domain: "TestDomain", code: 1))
+
+        XCTAssertTrue(canceled.contains("取消"))
+        XCTAssertEqual(authFailed, noInteract)
+        XCTAssertTrue(authFailed.contains("访问"))
+        XCTAssertTrue(unavailable.contains("钥匙串"))
+        XCTAssertTrue(readOnly.contains("不可写"))
+        XCTAssertTrue(duplicate.contains("已存在"))
+        XCTAssertEqual(unknownStatus, nonKeychain)
+        XCTAssertFalse(unknownStatus.contains("-99999"))
+        XCTAssertFalse(nonKeychain.contains("TestDomain"))
+    }
+
+    func testDescribeRekeyErrorsUsePlainChinese() {
+        let locked = Vault.describeRekeyError(VaultError.locked)
+        let wrongPwd = Vault.describeRekeyError(VaultError.wrongPassword)
+        let sizeMB = Vault.describeRekeyError(VaultError.corrupt("密钥库超过 16 MB"))
+        let sizeLegacy = Vault.describeRekeyError(VaultError.corrupt("密钥库超过 16 MiB"))
+        let corrupt = Vault.describeRekeyError(VaultError.corrupt("数据异常"))
+        let exists = Vault.describeRekeyError(VaultError.alreadyExists)
+        let noPerm = Vault.describeRekeyError(CocoaError(.fileWriteNoPermission))
+        let posixPerm = Vault.describeRekeyError(POSIXError(.EPERM))
+        let outOfSpace = Vault.describeRekeyError(CocoaError(.fileWriteOutOfSpace))
+        let posixSpace = Vault.describeRekeyError(POSIXError(.ENOSPC))
+        let readOnly = Vault.describeRekeyError(POSIXError(.EROFS))
+        let missing = Vault.describeRekeyError(CocoaError(.fileNoSuchFile))
+        let fallback = Vault.describeRekeyError(NSError(domain: "TestDomain", code: 42))
+
+        XCTAssertTrue(locked.contains("已锁定"))
+        XCTAssertTrue(wrongPwd.contains("主密码"))
+        XCTAssertEqual(sizeMB, sizeLegacy)
+        XCTAssertTrue(sizeMB.contains("16 MB"))
+        XCTAssertTrue(corrupt.contains("原密码"))
+        XCTAssertTrue(exists.contains("原密码"))
+        XCTAssertEqual(noPerm, posixPerm)
+        XCTAssertTrue(noPerm.contains("权限"))
+        XCTAssertEqual(outOfSpace, posixSpace)
+        XCTAssertTrue(outOfSpace.contains("空间"))
+        XCTAssertTrue(readOnly.contains("只读"))
+        XCTAssertTrue(missing.contains("路径"))
+        XCTAssertTrue(fallback.contains("原密码"))
+
+        for msg in [locked, wrongPwd, sizeMB, corrupt, exists, noPerm, outOfSpace, readOnly, missing, fallback] {
+            XCTAssertFalse(msg.contains("NSCocoaErrorDomain"))
+            XCTAssertFalse(msg.contains("NSPOSIXErrorDomain"))
+            XCTAssertFalse(msg.contains("TestDomain"))
+        }
     }
 
     func testDescribeOpenErrorMapsBridgedNSErrorsAndFallbacks() {

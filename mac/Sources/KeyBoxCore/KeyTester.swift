@@ -74,7 +74,7 @@ public enum KeyTester {
         while base.hasSuffix("/") { base.removeLast() }
         guard kind != .none, !base.isEmpty else { return (nil, "此服务商没有内置测试，或缺少 Base URL。") }
         guard Snippets.isKey(e.key) else {
-            return (nil, "测试只接受单行、无空格的 ASCII Key（最多 16 KiB）。")
+            return (nil, "测试只接受单行、无空格的 ASCII Key（最多 16 KB）。")
         }
 
         // Only a literal ASCII authority and a plain path. Do not silently reinterpret a URL.
