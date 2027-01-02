@@ -236,6 +236,7 @@ private final class Runner {
         for (form, open, field) in [
             ("a new key", { self.model.beginAdd() }, \.key),
             ("an edit", { self.model.beginEdit(entry) }, \.name),
+            ("a key rotation", { self.model.beginEdit(entry, focusKey: true) }, \.key),
             ("a copy", { self.model.beginDuplicate(entry) }, \.key),
         ] as [(String, () -> Void, KeyPath<ApiEntry, String>)] {
             await focusSearch()

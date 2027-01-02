@@ -15,11 +15,11 @@ struct DetailView: View {
             VStack(alignment: .leading, spacing: 12) {
                 header
 
-                if entry.isStale() {
+                if entry.isStale(now: model.ageReferenceDay, calendar: .autoupdatingCurrent) {
                     HStack(spacing: 10) {
                         Image(systemName: "clock.badge.exclamationmark")
                             .foregroundStyle(.orange)
-                        Text("该密钥已 \(entry.secretAgeDays()) 天未轮换（超过 \(VaultStats.staleDaysThreshold) 天），建议前往控制台轮换后更新。")
+                        Text("该密钥已 \(entry.secretAgeDays(now: model.ageReferenceDay, calendar: .autoupdatingCurrent)) 天未轮换（超过 \(VaultStats.staleDaysThreshold) 天），建议前往控制台轮换后更新。")
                             .font(.callout)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 8)
@@ -28,7 +28,7 @@ struct DetailView: View {
                                 .modifier(VaultAction(prominent: false))
                                 .controlSize(.small)
                         }
-                        Button("更新密钥") { model.beginEdit(entry) }
+                        Button("更新密钥") { model.beginEdit(entry, focusKey: true) }
                             .modifier(VaultAction(prominent: false))
                             .controlSize(.small)
                             .disabled(model.saving)
@@ -204,7 +204,7 @@ struct DetailView: View {
     private var meta: String {
         let f = Self.metaDateFormatter
         let copied = entry.lastCopied.map { f.string(from: $0) } ?? "从未"
-        let age = ApiEntry.relativeAge(for: entry)
+        let age = ApiEntry.relativeAge(for: entry, now: model.ageReferenceDay, calendar: .autoupdatingCurrent)
         return "创建于 \(f.string(from: entry.created))　·　修改于 \(f.string(from: entry.updated))　·　密钥轮换 \(age)　·　上次复制 \(copied)"
     }
 }
@@ -224,9 +224,7 @@ private struct RevealCountdownLabel: View {
 struct EditView: View {
     @EnvironmentObject var model: VaultModel
     @Binding var draft: ApiEntry
-    @FocusState private var focus: Focus?
-
-    enum Focus { case key, name }
+    @FocusState private var focus: EditFocusTarget?
 
     private func field(_ path: KeyPath<ApiEntry, String>, _ changed: DraftFill.Field) -> Binding<String> {
         Binding(get: { draft[keyPath: path] }, set: { model.draftChanged(changed, value: $0) })
@@ -339,6 +337,6 @@ struct EditView: View {
             .frame(maxWidth: 720)
             .frame(maxWidth: .infinity)
         }
-        .onAppear { focus = model.editingID == nil ? .key : .name }
+        .onAppear { focus = model.editFocusTarget }
     }
 }

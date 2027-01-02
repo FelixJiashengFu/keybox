@@ -213,20 +213,20 @@ public struct ApiEntry: Codable, Identifiable, Hashable, Sendable {
         return "\(days) 天前 · 建议检查轮换"
     }
 
-    public static func relativeAge(for entry: ApiEntry, now: Date = Date()) -> String {
-        relativeAge(from: entry.effectiveSecretRotatedAt, now: now)
+    public static func relativeAge(for entry: ApiEntry, now: Date = Date(), calendar: Calendar = .current) -> String {
+        relativeAge(from: entry.effectiveSecretRotatedAt, now: now, calendar: calendar)
     }
 
-    public func matches(_ query: String, filter: EntryFilter, now: Date = Date()) -> Bool {
-        matches(filter: filter, now: now) && matches(query)
+    public func matches(_ query: String, filter: EntryFilter, now: Date = Date(), calendar: Calendar = .current) -> Bool {
+        matches(filter: filter, now: now, calendar: calendar) && matches(query)
     }
 
-    fileprivate func matches(filter: EntryFilter, now: Date) -> Bool {
+    fileprivate func matches(filter: EntryFilter, now: Date, calendar: Calendar = .current) -> Bool {
         switch filter {
         case .all: return true
         case .pinned: return pinned
         case .testable: return KeyTester.canTest(self)
-        case .stale: return isStale(now: now)
+        case .stale: return isStale(now: now, calendar: calendar)
         case .missingEnvVar: return isMissingEnvVar
         }
     }
@@ -388,8 +388,8 @@ public struct EntryFilterCache {
     }
 
     @discardableResult
-    public mutating func update(entries: [ApiEntry], query: String, filter: EntryFilter = .all, now: Date = Date()) -> [ApiEntry] {
-        let staleDay = filter == .stale ? Calendar.current.startOfDay(for: now) : nil
+    public mutating func update(entries: [ApiEntry], query: String, filter: EntryFilter = .all, now: Date = Date(), calendar: Calendar = .current) -> [ApiEntry] {
+        let staleDay = filter == .stale ? calendar.startOfDay(for: now) : nil
         let changed = cachedEntries != entries
         let rebuild = !hasComputed || (changed && !cachedEntries.matchesIgnoringCopyTimes(entries))
         let refilter = rebuild || cachedFilter != filter || cachedStaleDay != staleDay
@@ -401,7 +401,7 @@ public struct EntryFilterCache {
             sortCount += 1
         }
         if refilter {
-            candidates = filter == .all ? order : order.filter { entries[$0].matches(filter: filter, now: now) }
+            candidates = filter == .all ? order : order.filter { entries[$0].matches(filter: filter, now: now, calendar: calendar) }
         }
         if search {
             let terms = ApiEntry.searchTerms(for: query).map(String.init)

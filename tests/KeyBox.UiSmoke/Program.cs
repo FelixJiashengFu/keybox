@@ -403,6 +403,10 @@ static partial class Program
             Check("rotation banner text wraps instead of running under its buttons",
                 banner.Right <= Must(w, "RotationConsoleButton").Current.BoundingRectangle.Left);
             Shot(w, "11-rotation", clean: true);
+            Invoke(w, "RotationEditButton");
+            Check("update key banner focuses the API key field",
+                WaitFor(() => Find(w, "KeyInput", 100) is { Current.HasKeyboardFocus: true } k ? k : null, 3000) is not null);
+            Invoke(w, "CancelButton");
             Invoke(w, "FilterAllButton");
             Check("pinned demo entry can be selected", SelectListItem(w, "DeepSeek 主账号"));
             Shot(w, "12-showcase", clean: true);
@@ -417,6 +421,8 @@ static partial class Program
             Check("only the old key has no variable", WaitText(w, "CountText", t => t == "1 / 6")
                 && WaitText(w, "RotationBannerText", t => t.Contains("200 天")));
             Invoke(w, "EditButton");
+            Check("standard edit button still focuses the name field",
+                WaitFor(() => Find(w, "NameInput", 100) is { Current.HasKeyboardFocus: true } n ? n : null, 3000) is not null);
             Set(w, "EnvInput", "KEYBOX_UI_TEST_OPENAI_API_KEY");
             Invoke(w, "SaveButton");
             Check("editing the variable refreshes the badges and preserves rotation age",

@@ -353,6 +353,20 @@ try
         && ApiEntry.FormatRelativeAge(morning.AddHours(-7), morning) == "今天"
         && new ApiEntry { SecretRotatedAt = morning.Date.AddDays(-180).AddHours(23) }.IsStale(morning)
         && !new ApiEntry { SecretRotatedAt = morning.Date.AddDays(-179) }.IsStale(morning.AddHours(15)));
+    var beforeMidnight = new DateTime(2026, 12, 23, 23, 59, 59);
+    var afterMidnight = new DateTime(2026, 12, 24, 0, 0, 0);
+    var rolloverEntry = new ApiEntry { Name = "Rollover", Provider = "OpenAI", Key = "sk-proj-rollover-1234", EnvVar = "OPENAI_API_KEY", SecretRotatedAt = beforeMidnight.Date.AddDays(-179).AddHours(12) };
+    Check("180-day midnight rollover flips stale status, filter, sidebar counts and stats",
+        rolloverEntry.SecretAgeDays(beforeMidnight) == 179
+        && !rolloverEntry.IsStale(beforeMidnight)
+        && !rolloverEntry.Matches("", EntryFilter.Stale, beforeMidnight)
+        && VaultStats.SidebarCounts([rolloverEntry], beforeMidnight) == (0, 0)
+        && VaultStats.Compute([rolloverEntry], beforeMidnight).Stale == 0
+        && rolloverEntry.SecretAgeDays(afterMidnight) == 180
+        && rolloverEntry.IsStale(afterMidnight)
+        && rolloverEntry.Matches("", EntryFilter.Stale, afterMidnight)
+        && VaultStats.SidebarCounts([rolloverEntry], afterMidnight) == (1, 0)
+        && VaultStats.Compute([rolloverEntry], afterMidnight).Stale == 1);
     var utcStamp = new DateTime(2026, 12, 23, 1, 0, 0, DateTimeKind.Utc);
     Check("UTC timestamps from a Mac are shown in local time", ApiEntry.FormatTime(utcStamp) == utcStamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
     Check("copies are numbered instead of stacking suffixes",

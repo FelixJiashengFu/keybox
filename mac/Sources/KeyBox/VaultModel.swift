@@ -22,6 +22,11 @@ enum PendingEditAction {
     case quit
 }
 
+enum EditFocusTarget: Hashable {
+    case key
+    case name
+}
+
 /// Ephemeral 1 Hz countdown state observed only by leaf views so ticks do not invalidate the whole window.
 @MainActor
 final class CountdownState: ObservableObject {
@@ -69,6 +74,7 @@ final class VaultModel: ObservableObject {
 
     @Published var draft: ApiEntry?
     @Published private(set) var editingID: String?
+    @Published private(set) var editFocusTarget: EditFocusTarget = .key
     @Published var editError: String?
     @Published var keyGuessHint: String?
     @Published var draftRecovered = false
@@ -98,6 +104,7 @@ final class VaultModel: ObservableObject {
     @Published var importError: String?
     @Published private(set) var shellRevision = 0
     @Published private(set) var vaultStats: VaultStats = .empty
+    @Published private(set) var ageReferenceDay: Date = Calendar.autoupdatingCurrent.startOfDay(for: Date())
 
     private var fill = DraftFill(ApiEntry())
     private var editBaseline: ApiEntry?
@@ -123,7 +130,10 @@ final class VaultModel: ObservableObject {
         self.paths = paths
         settings = AppSettings.load(from: paths.settings)
         idleTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in self?.checkIdle() }
+            Task { @MainActor [weak self] in
+                self?.checkIdle()
+                self?.checkDayRollover()
+            }
         }
     }
 
@@ -153,24 +163,25 @@ final class VaultModel: ObservableObject {
     /// Only the rows change, not the list: it holds the keyboard focus and, on macOS 15, the search field.
     private(set) var rowGeneration = 0
 
-    private func rebuildFiltered() {
+    private func rebuildFiltered(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) {
         let shown = Set(filtered.map(\.id))
-        filtered = filterCache.update(entries: entries, query: search, filter: entryFilter)
+        filtered = filterCache.update(entries: entries, query: search, filter: entryFilter, now: now, calendar: calendar)
         if filtered.contains(where: { !shown.contains($0.id) }) { rowGeneration &+= 1 }
     }
 
     /// The app may stay open for days; ages and the 180-day filter move on at midnight.
-    func refreshAges() {
-        refreshVaultStats()
+    func refreshAges(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) {
+        ageReferenceDay = calendar.startOfDay(for: now)
+        refreshVaultStats(now: now, calendar: calendar)
         if entryFilter == .stale {
-            rebuildFiltered()
+            rebuildFiltered(now: now, calendar: calendar)
             keepSelectionVisible()
         }
         objectWillChange.send()
     }
 
-    func refreshVaultStats(now: Date = Date()) {
-        let next = statsCache.update(entries: entries, now: now)
+    func refreshVaultStats(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) {
+        let next = statsCache.update(entries: entries, now: now, calendar: calendar)
         if vaultStats != next {
             vaultStats = next
         }
@@ -348,6 +359,7 @@ final class VaultModel: ObservableObject {
     }
 
     private func didUnlock(_ opened: Vault) {
+        ageReferenceDay = Calendar.autoupdatingCurrent.startOfDay(for: Date())
         vault = opened
         entries = opened.data.entries
         search = ""
@@ -456,6 +468,13 @@ final class VaultModel: ObservableObject {
         guard limit > 0, lastActivity.duration(to: .now) >= .seconds(limit) else { return }
         lock(settings.autoLockMinutes > 0 ? "空闲 \(settings.autoLockMinutes) 分钟，已自动锁定" : "已自动锁定",
              stashDirtyDraft: true)
+    }
+
+    private func checkDayRollover(now: Date = Date(), calendar: Calendar = .autoupdatingCurrent) {
+        guard isUnlocked else { return }
+        let today = calendar.startOfDay(for: now)
+        guard today != ageReferenceDay else { return }
+        refreshAges(now: now, calendar: calendar)
     }
 
     // MARK: list
@@ -743,10 +762,10 @@ final class VaultModel: ObservableObject {
         startEdit(ApiEntry(), editing: nil)
     }
 
-    func beginEdit(_ e: ApiEntry) {
+    func beginEdit(_ e: ApiEntry, focusKey: Bool = false) {
         guard isUnlocked, draft == nil, !saving else { return }
         selection = e.id
-        startEdit(e, editing: e.id)
+        startEdit(e, editing: e.id, focusKey: focusKey)
     }
 
     func beginDuplicate(_ e: ApiEntry) {
@@ -757,12 +776,13 @@ final class VaultModel: ObservableObject {
         startEdit(copy, editing: nil, baseline: copy)
     }
 
-    private func startEdit(_ e: ApiEntry, editing id: String?, baseline: ApiEntry? = nil, recovered: Bool = false) {
+    private func startEdit(_ e: ApiEntry, editing id: String?, baseline: ApiEntry? = nil, recovered: Bool = false, focusKey: Bool = false) {
         cancelTest()
         hideReveal()
         pendingDelete = nil
         editKeyRevealed = false
         editingID = id
+        editFocusTarget = (id == nil || focusKey) ? .key : .name
         editBaseline = baseline ?? e
         fill = DraftFill(e)
         editError = nil
@@ -777,6 +797,7 @@ final class VaultModel: ObservableObject {
         draft = nil
         editBaseline = nil
         editingID = nil
+        editFocusTarget = .key
         editError = nil
         keyGuessHint = nil
         draftRecovered = false
