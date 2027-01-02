@@ -57,10 +57,17 @@ static partial class Program
             Invoke(w, "UnlockButton");
             Check("vault is created and opened", Find(w, "AddButton", 15000) is not null);
             Check("vault.json written", File.Exists(Path.Combine(data, "vault.json")));
-            Check("empty vault shows smart paste button", Find(w, "EmptyPasteButton") is not null);
+            var emptyAdd = Find(w, "EmptyAddButton");
+            var emptyPaste = Find(w, "EmptyPasteButton");
+            var emptyImport = Find(w, "EmptyImportButton");
+            Check("empty vault shows all three onboarding buttons side by side",
+                emptyAdd is not null && emptyPaste is not null && emptyImport is not null
+                && emptyAdd.Current.BoundingRectangle.Right <= emptyPaste.Current.BoundingRectangle.Left
+                && emptyPaste.Current.BoundingRectangle.Right <= emptyImport.Current.BoundingRectangle.Left
+                && emptyImport.Current.BoundingRectangle.Right <= w.Current.BoundingRectangle.Right);
             Shot(w, "02-empty");
 
-            Invoke(w, "AddButton");
+            Invoke(w, "EmptyAddButton");
             Set(w, "KeyInput", claudeKey);
             Check("key editor is a password field", Must(w, "KeyInput").Current.IsPassword);
             Check("provider guessed from sk-ant- prefix", WaitValue(w, "ProviderBox", v => v == "Anthropic"));
@@ -149,9 +156,12 @@ static partial class Program
             Set(w, "SearchBox", "deep");
             Check("search filters the list", WaitText(w, "CountText", t => t == $"1 / {total}"));
             Set(w, "SearchBox", "no-such-key-xyz");
-            Check("search-empty state hides smart paste button",
+            Check("search-empty state hides onboarding buttons and shows reset filter",
                 WaitText(w, "EmptyTitle", t => t.Contains("没有选中"))
-                && Find(w, "EmptyPasteButton", 300) is null);
+                && Find(w, "EmptyAddButton", 300) is null
+                && Find(w, "EmptyPasteButton", 300) is null
+                && Find(w, "EmptyImportButton", 300) is null
+                && Find(w, "EmptyResetFilterButton", 500) is not null);
             SendChord(w, 0x45 /* E */);
             Check("Ctrl+E is inactive when no entry is selected", Find(w, "KeyInput", 300) is null);
             Set(w, "SearchBox", "");
@@ -386,14 +396,18 @@ static partial class Program
             Invoke(picker, "1"); // IDOK
             var restore = WaitFor(() => OtherWindow(app, w) is { } o && Find(o, "ConfirmButton", 200) is not null ? o : null, 8000)
                 ?? throw new InvalidOperationException("no restore window");
+            var confirmRect = Must(restore, "ConfirmButton").Current.BoundingRectangle;
+            var cancelRect = Must(restore, "CancelButton").Current.BoundingRectangle;
+            Check("restore dialog places ConfirmButton left of CancelButton", confirmRect.Right <= cancelRect.Left);
             Set(restore, "PasswordBox", "wrong-password");
             Invoke(restore, "ConfirmButton");
             Check("restore refuses a wrong backup password", WaitText(restore, "ErrorText", t => t.Contains("不对"), 8000)
                 && !File.Exists(Path.Combine(data, "vault.json")));
             Shot(restore, "10-restore");
             Set(restore, "PasswordBox", backupPassword);
-            Invoke(restore, "ConfirmButton");
-            Check("restore unlocks the backup on a new PC", WaitText(w, "CountText", t => t == "6 个", 15000)
+            Must(restore, "PasswordBox").SetFocus();
+            SendKey(restore, 0x0D /* VK_RETURN */);
+            Check("restore unlocks the backup on a new PC via Enter", WaitText(w, "CountText", t => t == "6 个", 15000)
                 && File.Exists(Path.Combine(data, "vault.json")) && File.Exists(backup));
 
             Invoke(w, "FilterStaleButton");

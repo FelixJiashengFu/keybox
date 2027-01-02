@@ -349,15 +349,21 @@
 
                 <!-- empty -->
                 <StackPanel x:Name="EmptyView" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center"
-                            Margin="40,0,40,60" MaxWidth="390">
+                            Margin="40,0,40,60" MaxWidth="440">
                     <TextBlock Style="{StaticResource Glyph}" Text="&#xE8D7;" FontSize="44" HorizontalAlignment="Center"
                                Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
                     <TextBlock x:Name="EmptyTitle" Text="还没有保存任何 API Key" FontSize="18" FontWeight="SemiBold"
                                HorizontalAlignment="Center" Margin="0,16,0,6" />
-                    <TextBlock x:Name="EmptyText" Style="{StaticResource Secondary}" TextAlignment="Center"
-                               Text="按 Ctrl+Shift+V 粘贴 Key 或整段配置，预览后再保存。" />
-                    <Button x:Name="EmptyPasteButton" Style="{StaticResource AccentIconButton}" Tag="&#xE77F;" Content="智能粘贴"
-                            Click="PasteClick" HorizontalAlignment="Center" Padding="20,9" Margin="0,22,0,0" />
+                    <TextBlock x:Name="EmptyText" Style="{StaticResource Secondary}" TextAlignment="Center" MaxWidth="390"
+                               Text="可以手动新增、按 Ctrl+Shift+V 智能粘贴，或从环境变量导入，确认后保存到本机加密库。" />
+                    <StackPanel x:Name="EmptyActionPanel" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,22,0,0">
+                        <Button x:Name="EmptyAddButton" Style="{StaticResource AccentIconButton}" Tag="&#xE710;" Content="新增"
+                                Click="AddClick" Padding="18,9" Margin="0,0,10,0" ToolTip="新增一个 API Key（Ctrl+N）" />
+                        <Button x:Name="EmptyPasteButton" Style="{StaticResource IconButton}" Tag="&#xE77F;" Content="智能粘贴"
+                                Click="PasteClick" Padding="18,9" Margin="0,0,10,0" ToolTip="从剪贴板解析一个或多个 Key，确认后才会保存（Ctrl+Shift+V）" />
+                        <Button x:Name="EmptyImportButton" Style="{StaticResource IconButton}" Tag="&#xE896;" Content="环境变量"
+                                Click="ImportClick" Padding="18,9" ToolTip="把 Windows 用户环境变量里已有的 Key 收进来（Ctrl+Shift+I）" />
+                    </StackPanel>
                     <Button x:Name="EmptyResetFilterButton" Style="{StaticResource GlassButton}" Content="重置筛选"
                             Click="ResetFiltersClick" HorizontalAlignment="Center" Padding="20,9" Margin="0,18,0,0" Visibility="Collapsed" />
                 </StackPanel>

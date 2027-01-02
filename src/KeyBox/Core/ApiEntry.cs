@@ -33,7 +33,7 @@ public static class EntryFilterInfo
     public static string DetailEmptyDescription(int totalEntries, int visibleEntries, string query, EntryFilter filter)
     {
         if (totalEntries == 0)
-            return "按 Ctrl+Shift+V 粘贴 Key 或整段配置。先预览，再保存到本机加密库。";
+            return "可以手动新增、按 Ctrl+Shift+V 智能粘贴，或从环境变量导入，确认后保存到本机加密库。";
         if (visibleEntries > 0)
             return "在左边选一个，或者换个搜索词。";
         bool hasQuery = !string.IsNullOrWhiteSpace(query);

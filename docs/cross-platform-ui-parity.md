@@ -42,7 +42,7 @@ All unlocked-mode shortcuts require the vault to be unlocked. Shortcuts marked *
 
 ## 4. Empty States & Terminology
 - [ ] **Standardized terminology**: Smart Paste is consistently labeled `"智能粘贴"` across toolbars, menus, empty states, import preview titles, and edit hints on both platforms.
-- [ ] **Empty vault state**: Shows `"还没有保存任何 API Key"` with onboarding copy and primary creation / `"智能粘贴"` action buttons.
+- [ ] **Empty vault state**: Shows `"还没有保存任何 API Key"` with onboarding copy and side-by-side `"新增"`, `"智能粘贴"`, and `"环境变量"` action buttons.
 - [ ] **Filtered / search-empty state (`entries > 0`, no selection)**: Shows `"没有选中的 Key"` and filter-aware copy that explains whether search and/or the active filter pill (`"置顶"` / `"可测"` / `"待轮换"` / `"缺变量名"`) hid all keys, hides creation and `"智能粘贴"` buttons, and offers a one-click `"重置筛选"` button in both the sidebar overlay and detail empty view (disabled while editing or saving) that clears search, restores `"全部"`, and selects the first visible entry.
 
 ## 5. Detail Header & Pin State
@@ -70,6 +70,7 @@ Keep these native conventions distinct rather than forcing artificial uniformity
 - Device quick unlock: Windows DPAPI vs macOS Touch ID / Keychain.
 - Environment integration: Windows User Environment (`HKCU\Environment`) and temporary PowerShell vs macOS `~/.zshrc` (with `.zshrc.keybox.bak` backup).
 - Visual surfaces: WPF glass styling vs macOS SwiftUI Liquid Glass / system materials.
+- Dialog & form footers: Windows places the primary action on the left (with `IsDefault="True"` in modal dialogs) and Cancel on the right (`IsCancel="True"`) across `BackupRestoreWindow`, `ImportWindow`, and `EditView`; macOS places Cancel on the left and the primary action (`.defaultAction`) on the right across `BackupRestoreSheet`, `ImportSheet`, and `DetailView`.
 
 ## 9. Buttons
 - [ ] **Shape**: Labelled buttons are capsules with true half-circle ends; icon-only buttons are circles (Windows: `Pill` and the `RoundButton` style, macOS: `VaultAction(round: true)`). Do not set a large fixed `CornerRadius` in WPF: it draws pointed, elliptical ends.
