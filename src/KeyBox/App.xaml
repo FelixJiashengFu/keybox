@@ -70,6 +70,13 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="local:Pill.Glow" Value="{DynamicResource PrimaryGlow}" />
         </Style>
+        <Style x:Key="GlassDanger" TargetType="Button" BasedOn="{StaticResource GlassButton}">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource DangerText}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlLine}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="local:Pill.Glow" Value="{DynamicResource DangerGlow}" />
+        </Style>
         <!-- Icon-only buttons are circles, not short ovals. -->
         <Style x:Key="RoundButton" TargetType="Button" BasedOn="{StaticResource GlassButton}">
             <Setter Property="Width" Value="38" />

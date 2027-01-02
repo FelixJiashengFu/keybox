@@ -50,6 +50,9 @@ static class Glass
         resources["PrimaryTint"] = highContrast ? SystemColors.HighlightBrush : Wash(0, "5AA9FF", "266FDE", "2269D8", "1F62CF"); // light on top only: white text needs 4.5:1
         resources["PrimaryGlow"] = solid ? null : Solid(dark ? "664A9BFF" : "593B8BF2");
         resources["PrimaryText"] = highContrast ? SystemColors.HighlightTextBrush : Brushes.White;
+        // SystemFillColorCriticalBrush is dark red (#C42B1C) in light mode and light red (#FF99A4) in dark mode.
+        resources["DangerText"] = highContrast ? SystemColors.HighlightTextBrush : dark ? Solid("1A0A0C") : Brushes.White;
+        resources["DangerGlow"] = solid ? null : Solid(dark ? "55FF99A4" : "55C42B1C");
         resources["HoverSheen"] = solid ? Brushes.Transparent :
             Wash(.4, "79FFFFFF", "0DF2FAFF", "22B4EDFF");
         resources["FocusLine"] = highContrast ? SystemColors.HighlightBrush :

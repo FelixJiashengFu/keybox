@@ -310,7 +310,7 @@ final class VaultModel: ObservableObject {
             try? await Task.sleep(for: .milliseconds(min(failedAttempts, 6) * 300)) // slow down guessing
             return ("备份主密码不对，再试一次。", false)
         } catch {
-            return (Vault.describeOpenError(error), false)
+            return (Vault.describeOpenError(error, isBackupFile: true), false)
         }
     }
 
@@ -1146,7 +1146,7 @@ final class VaultModel: ObservableObject {
         } catch VaultError.locked {
             return ("密钥匣已锁定。", false)
         } catch {
-            return (Vault.describeOpenError(error), false)
+            return (Vault.describeOpenError(error, isBackupFile: true), false)
         }
     }
 
@@ -1188,7 +1188,7 @@ final class VaultModel: ObservableObject {
         } catch VaultError.locked {
             return ("密钥匣已锁定。", false)
         } catch {
-            return (Vault.describeOpenError(error), false)
+            return (Vault.describeOpenError(error, isBackupFile: true), false)
         }
     }
 
