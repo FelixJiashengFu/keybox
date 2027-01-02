@@ -862,7 +862,7 @@ final class VaultModel: ObservableObject {
 
     /// Called only by field setters. Filling other fields must not mark them as manual edits.
     func draftChanged(_ field: DraftFill.Field, value: String, paste: Bool = false) {
-        guard var d = draft, isUnlocked else { return }
+        guard var d = draft, isUnlocked, !saving else { return }
         editError = nil
         var variable: String?
         switch field {
@@ -890,7 +890,7 @@ final class VaultModel: ObservableObject {
     }
 
     func pasteKey() {
-        guard isUnlocked, draft != nil else { return }
+        guard isUnlocked, draft != nil, !saving else { return }
         guard let text = NSPasteboard.general.string(forType: .string) else { editError = "剪贴板里没有文本。"; return }
         draftChanged(.key, value: text, paste: true)
     }
