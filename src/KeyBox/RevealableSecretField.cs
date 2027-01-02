@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 
 namespace KeyBox;
@@ -11,6 +12,7 @@ sealed class RevealableSecretField
     readonly Button revealButton;
     readonly TextBlock revealGlyph;
     readonly Action<string>? onChanged;
+    readonly string? secretLabel;
     bool syncing;
 
     public bool IsRevealed { get; private set; }
@@ -21,20 +23,30 @@ sealed class RevealableSecretField
         TextBox plainBox,
         Button revealButton,
         TextBlock revealGlyph,
-        Action<string>? onChanged = null)
+        Action<string>? onChanged = null,
+        string? secretLabel = null)
     {
         this.passwordBox = passwordBox;
         this.plainBox = plainBox;
         this.revealButton = revealButton;
         this.revealGlyph = revealGlyph;
         this.onChanged = onChanged;
+        this.secretLabel = secretLabel;
 
         passwordBox.PasswordChanged += OnPasswordChanged;
         plainBox.TextChanged += OnPlainTextChanged;
         revealButton.Click += OnRevealClick;
+        UpdateRevealMetadata(revealed: false);
     }
 
     public bool Owns(object sender) => sender == passwordBox || sender == plainBox;
+
+    public void SetEnabled(bool enabled)
+    {
+        passwordBox.IsEnabled = enabled;
+        plainBox.IsEnabled = enabled;
+        revealButton.IsEnabled = enabled;
+    }
 
     public void SetValue(string value)
     {
@@ -79,8 +91,15 @@ sealed class RevealableSecretField
             IsRevealed = revealed;
         }
         finally { syncing = false; }
+        UpdateRevealMetadata(revealed);
+    }
+
+    void UpdateRevealMetadata(bool revealed)
+    {
         revealGlyph.Text = revealed ? "\uED1A" : "\uE890";
         revealButton.ToolTip = revealed ? "隐藏" : "显示";
+        if (!string.IsNullOrEmpty(secretLabel))
+            AutomationProperties.SetName(revealButton, revealed ? $"隐藏{secretLabel}" : $"显示{secretLabel}");
     }
 
     public void Toggle()
@@ -133,4 +152,38 @@ sealed class RevealableSecretField
     }
 
     void OnRevealClick(object sender, RoutedEventArgs e) => Toggle();
+}
+
+/// <summary>Updates the shared 8-character minimum and confirmation-match cues for password creation and change forms.</summary>
+static class PasswordValidationCues
+{
+    public static void Update(TextBlock lengthCue, TextBlock matchCue, string password, string confirm)
+    {
+        if (password.Length >= 8)
+        {
+            lengthCue.Text = $"✓ 已满足至少 8 位（{password.Length} 位）";
+            lengthCue.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorSuccessBrush");
+        }
+        else
+        {
+            lengthCue.Text = password.Length == 0 ? "○ 至少 8 位字符" : $"○ 至少 8 位字符（还差 {8 - password.Length} 位）";
+            lengthCue.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        }
+
+        if (confirm.Length == 0)
+        {
+            matchCue.Text = "○ 两次输入一致";
+            matchCue.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorSecondaryBrush");
+        }
+        else if (password == confirm)
+        {
+            matchCue.Text = "✓ 两次输入一致";
+            matchCue.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorSuccessBrush");
+        }
+        else
+        {
+            matchCue.Text = "✗ 两次输入不一致";
+            matchCue.SetResourceReference(TextBlock.ForegroundProperty, "SystemFillColorCriticalBrush");
+        }
+    }
 }

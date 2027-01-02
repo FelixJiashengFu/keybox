@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Reflection;
@@ -17,16 +18,23 @@ public partial class SettingsWindow : Window
     readonly Vault vault;
     readonly Action? onVaultChanged;
     readonly Action<EntryFilter>? onSelectFilter;
+    readonly RevealableSecretField currentField;
+    readonly RevealableSecretField newField;
+    readonly RevealableSecretField repeatField;
     bool loading = true;
     bool changingPassword;
     bool exportingBackup;
     bool restoringBackup;
+    bool allowClose;
 
     bool IsBusy => changingPassword || exportingBackup || restoringBackup;
 
     public SettingsWindow(DataPaths paths, AppSettings settings, Vault vault, Action? onVaultChanged = null, Action<EntryFilter>? onSelectFilter = null)
     {
         InitializeComponent();
+        currentField = new(CurrentBox, CurrentPlainBox, CurrentRevealButton, CurrentRevealGlyph, secretLabel: "当前主密码");
+        newField = new(NewBox, NewPlainBox, NewRevealButton, NewRevealGlyph, _ => UpdatePasswordCues(), secretLabel: "新主密码");
+        repeatField = new(RepeatBox, RepeatPlainBox, RepeatRevealButton, RepeatRevealGlyph, _ => UpdatePasswordCues(), secretLabel: "确认新主密码");
         this.paths = paths;
         this.settings = settings;
         this.vault = vault;
@@ -42,10 +50,35 @@ public partial class SettingsWindow : Window
         AboutText.Text = $"密钥匣 KeyBox {version}\n"
             + $"加密：AES-256-GCM，密钥由主密码经 PBKDF2-HMAC-SHA256（{Vault.DefaultIterations:N0} 次迭代）派生。\n"
             + "密钥库保存在本机。点击测试时会向目标地址发送 Key。修改主密码后，本机自动备份也使用新密码。";
+        UpdatePasswordCues();
         loading = false;
         PreviewKeyDown += OnWindowPreviewKeyDown;
+        Deactivated += (_, _) => HideSensitiveInputs();
         Closed += (_, _) => ClearPasswordFields();
     }
+
+    public void ForceClose()
+    {
+        allowClose = true;
+        Close();
+    }
+
+    // Password rekey and backup operations can't be interrupted halfway. Auto-lock calls ForceClose().
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (IsBusy && !allowClose && vault.IsOpen) e.Cancel = true;
+        base.OnClosing(e);
+    }
+
+    void HideSensitiveInputs()
+    {
+        if (currentField.IsRevealed) currentField.SetRevealed(false);
+        if (newField.IsRevealed) newField.SetRevealed(false);
+        if (repeatField.IsRevealed) repeatField.SetRevealed(false);
+    }
+
+    void UpdatePasswordCues() =>
+        PasswordValidationCues.Update(NewLengthCueText, NewMatchCueText, newField.Value, repeatField.Value);
 
     void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -69,6 +102,9 @@ public partial class SettingsWindow : Window
     void UpdateActionStates()
     {
         bool enabled = !IsBusy && vault.IsOpen;
+        currentField.SetEnabled(enabled);
+        newField.SetEnabled(enabled);
+        repeatField.SetEnabled(enabled);
         ChangeButton.IsEnabled = enabled;
         QuickUnlockCheck.IsEnabled = enabled;
         ExportBackupButton.IsEnabled = enabled;
@@ -136,16 +172,16 @@ public partial class SettingsWindow : Window
         if (e.Key != Key.Enter) return;
         e.Handled = true;
         if (!vault.IsOpen || !ChangeButton.IsEnabled) return;
-        var active = sender == CurrentBox ? PasswordBoxTarget.Current
-            : sender == NewBox ? PasswordBoxTarget.New
+        var active = currentField.Owns(sender) ? PasswordBoxTarget.Current
+            : newField.Owns(sender) ? PasswordBoxTarget.New
             : PasswordBoxTarget.Repeat;
-        switch (PasswordChangePolicy.NextFocusOrSubmit(active, NewBox.Password.Length == 0, RepeatBox.Password.Length == 0))
+        switch (PasswordChangePolicy.NextFocusOrSubmit(active, newField.Value.Length == 0, repeatField.Value.Length == 0))
         {
             case PasswordBoxTarget.New:
-                NewBox.Focus();
+                newField.Focus();
                 break;
             case PasswordBoxTarget.Repeat:
-                RepeatBox.Focus();
+                repeatField.Focus();
                 break;
             default:
                 ChangePasswordClick(sender, e);
@@ -157,10 +193,10 @@ public partial class SettingsWindow : Window
     {
         if (IsBusy || !ChangeButton.IsEnabled) return;
         if (!vault.IsOpen) { ClearPasswordFields(); return; }
-        var current = CurrentBox.Password;
-        var next = NewBox.Password;
+        var current = currentField.Value;
+        var next = newField.Value;
         if (next.Length < 8) { Status("新主密码至少 8 位。", false); return; }
-        if (next != RepeatBox.Password) { Status("两次输入的新主密码不一样。", false); return; }
+        if (next != repeatField.Value) { Status("两次输入的新主密码不一样。", false); return; }
         if (next.Normalize() == current.Normalize()) { Status("新主密码和当前的一样。", false); return; }
 
         changingPassword = true;
@@ -203,17 +239,32 @@ public partial class SettingsWindow : Window
 
     void ApplyFieldAction(PasswordFieldAction action)
     {
-        if (action.ClearCurrent) CurrentBox.Clear();
-        if (action.ClearNew) NewBox.Clear();
-        if (action.ClearRepeat) RepeatBox.Clear();
-        if (action.FocusCurrent && IsVisible) CurrentBox.Focus();
+        if (action.ClearCurrent)
+        {
+            currentField.Clear();
+            currentField.SetRevealed(false);
+        }
+        if (action.ClearNew)
+        {
+            newField.Clear();
+            newField.SetRevealed(false);
+        }
+        if (action.ClearRepeat)
+        {
+            repeatField.Clear();
+            repeatField.SetRevealed(false);
+        }
+        UpdatePasswordCues();
+        if (action.FocusCurrent && IsVisible) currentField.Focus();
     }
 
     void ClearPasswordFields()
     {
-        CurrentBox.Clear();
-        NewBox.Clear();
-        RepeatBox.Clear();
+        currentField.Clear();
+        newField.Clear();
+        repeatField.Clear();
+        HideSensitiveInputs();
+        UpdatePasswordCues();
     }
 
     void Status(string text, bool? ok)

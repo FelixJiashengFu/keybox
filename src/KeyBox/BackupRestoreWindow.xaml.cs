@@ -27,7 +27,7 @@ public partial class BackupRestoreWindow : Window
     BackupRestoreWindow(string backupFilePath, string? targetVaultPath, Vault? liveVault, bool replacingExisting)
     {
         InitializeComponent();
-        passwordField = new(PasswordBox, PasswordPlainBox, RevealButton, RevealGlyph);
+        passwordField = new(PasswordBox, PasswordPlainBox, RevealButton, RevealGlyph, secretLabel: "备份主密码");
         this.backupFilePath = backupFilePath;
         this.targetVaultPath = targetVaultPath;
         this.liveVault = liveVault;
@@ -102,8 +102,8 @@ public partial class BackupRestoreWindow : Window
     void SetBusy(bool value, string? actionText = null)
     {
         busy = value;
-        ConfirmButton.IsEnabled = CancelButton.IsEnabled = RevealButton.IsEnabled = !value;
-        PasswordBox.IsEnabled = PasswordPlainBox.IsEnabled = !value;
+        ConfirmButton.IsEnabled = CancelButton.IsEnabled = !value;
+        passwordField.SetEnabled(!value);
         MergeRadio.IsEnabled = ReplaceRadio.IsEnabled = !value;
         BusyProgress.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
         if (actionText is not null)

@@ -175,74 +175,33 @@ struct LockView: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("主密码").font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 6) {
-                    Group {
-                        if model.lockPasswordRevealed {
-                            TextField("", text: $password)
-                        } else {
-                            SecureField("", text: $password)
-                        }
+                RevealablePasswordField(
+                    text: $password,
+                    revealed: $model.lockPasswordRevealed,
+                    accessibilityLabel: "主密码",
+                    controlSize: .large,
+                    focus: $focused,
+                    focusValue: .password
+                ) {
+                    if creating && confirm.isEmpty {
+                        focused = .confirm
+                    } else {
+                        submit()
                     }
-                    .textFieldStyle(.roundedBorder)
-                    .controlSize(.large)
-                    .privacySensitive()
-                    .focused($focused, equals: .password)
-                    .onSubmit {
-                        if creating && confirm.isEmpty {
-                            focused = .confirm
-                        } else {
-                            submit()
-                        }
-                    }
-                    Button { model.lockPasswordRevealed.toggle() } label: {
-                        Image(systemName: model.lockPasswordRevealed ? "eye.slash" : "eye")
-                    }
-                    .controlSize(.large)
-                    .modifier(VaultAction(prominent: false, round: true))
-                    .help(model.lockPasswordRevealed ? "隐藏" : "显示")
-                    .accessibilityLabel(model.lockPasswordRevealed ? "隐藏主密码" : "显示主密码")
                 }
                 if creating {
                     Text("再输入一次").font(.caption).foregroundStyle(.secondary).padding(.top, 8)
-                    HStack(spacing: 6) {
-                        Group {
-                            if model.lockConfirmRevealed {
-                                TextField("", text: $confirm)
-                            } else {
-                                SecureField("", text: $confirm)
-                            }
-                        }
-                        .textFieldStyle(.roundedBorder)
-                        .controlSize(.large)
-                        .privacySensitive()
-                        .focused($focused, equals: .confirm)
-                        .onSubmit(submit)
-                        Button { model.lockConfirmRevealed.toggle() } label: {
-                            Image(systemName: model.lockConfirmRevealed ? "eye.slash" : "eye")
-                        }
-                        .controlSize(.large)
-                        .modifier(VaultAction(prominent: false, round: true))
-                        .help(model.lockConfirmRevealed ? "隐藏" : "显示")
-                        .accessibilityLabel(model.lockConfirmRevealed ? "隐藏确认主密码" : "显示确认主密码")
-                    }
-                    VStack(alignment: .leading, spacing: 3) {
-                        Label(
-                            password.count >= 8
-                                ? "已满足至少 8 位（\(password.count) 位）"
-                                : (password.isEmpty ? "至少 8 位字符" : "至少 8 位字符（还差 \(8 - password.count) 位）"),
-                            systemImage: password.count >= 8 ? "checkmark.circle.fill" : "circle"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(password.count >= 8 ? .green : Color.secondary)
-
-                        Label(
-                            confirm.isEmpty ? "两次输入一致" : (password == confirm ? "两次输入一致" : "两次输入不一致"),
-                            systemImage: confirm.isEmpty ? "circle" : (password == confirm ? "checkmark.circle.fill" : "xmark.circle.fill")
-                        )
-                        .font(.caption)
-                        .foregroundStyle(confirm.isEmpty ? Color.secondary : (password == confirm ? .green : .red))
-                    }
-                    .padding(.top, 4)
+                    RevealablePasswordField(
+                        text: $confirm,
+                        revealed: $model.lockConfirmRevealed,
+                        accessibilityLabel: "确认主密码",
+                        controlSize: .large,
+                        focus: $focused,
+                        focusValue: .confirm,
+                        onSubmit: submit
+                    )
+                    PasswordValidationCues(password: password, confirm: confirm)
+                        .padding(.top, 4)
                 }
                 if !creating, let recovery = model.lockRecovery {
                     VStack(alignment: .leading, spacing: 10) {

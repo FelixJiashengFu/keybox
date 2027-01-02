@@ -100,9 +100,9 @@ public partial class MainWindow : Window
         MinHeight = Math.Min(MinHeight, area.Height);
         Width = Math.Min(Width, area.Width);
         Height = Math.Min(Height, area.Height);
-        masterField = new(MasterBox, MasterPlainBox, MasterRevealButton, MasterRevealGlyph, _ => UpdateCreatePasswordCues());
-        confirmField = new(ConfirmBox, ConfirmPlainBox, ConfirmRevealButton, ConfirmRevealGlyph, _ => UpdateCreatePasswordCues());
-        editKeyField = new(KeyInput, KeyPlainInput, EditKeyRevealButton, EditKeyRevealGlyph, OnEditKeyChanged);
+        masterField = new(MasterBox, MasterPlainBox, MasterRevealButton, MasterRevealGlyph, _ => UpdateCreatePasswordCues(), secretLabel: "主密码");
+        confirmField = new(ConfirmBox, ConfirmPlainBox, ConfirmRevealButton, ConfirmRevealGlyph, _ => UpdateCreatePasswordCues(), secretLabel: "确认主密码");
+        editKeyField = new(KeyInput, KeyPlainInput, EditKeyRevealButton, EditKeyRevealGlyph, OnEditKeyChanged, secretLabel: "API Key");
         this.paths = paths;
         settings = AppSettings.Load(paths.Settings);
 
@@ -163,38 +163,8 @@ public partial class MainWindow : Window
         UpdateCreatePasswordCues();
     }
 
-    void UpdateCreatePasswordCues()
-    {
-        var pw = masterField.Value;
-        var cf = confirmField.Value;
-
-        if (pw.Length >= 8)
-        {
-            LengthCueText.Text = $"✓ 已满足至少 8 位（{pw.Length} 位）";
-            LengthCueText.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
-        }
-        else
-        {
-            LengthCueText.Text = pw.Length == 0 ? "○ 至少 8 位字符" : $"○ 至少 8 位字符（还差 {8 - pw.Length} 位）";
-            LengthCueText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
-        }
-
-        if (cf.Length == 0)
-        {
-            MatchCueText.Text = "○ 两次输入一致";
-            MatchCueText.SetResourceReference(ForegroundProperty, "TextFillColorSecondaryBrush");
-        }
-        else if (pw == cf)
-        {
-            MatchCueText.Text = "✓ 两次输入一致";
-            MatchCueText.SetResourceReference(ForegroundProperty, "SystemFillColorSuccessBrush");
-        }
-        else
-        {
-            MatchCueText.Text = "✗ 两次输入不一致";
-            MatchCueText.SetResourceReference(ForegroundProperty, "SystemFillColorCriticalBrush");
-        }
-    }
+    void UpdateCreatePasswordCues() =>
+        PasswordValidationCues.Update(LengthCueText, MatchCueText, masterField.Value, confirmField.Value);
 
     void HideSensitiveInputs()
     {
@@ -485,6 +455,7 @@ public partial class MainWindow : Window
         foreach (var w in OwnedWindows.Cast<Window>().ToList())
         {
             if (w is ImportWindow importWindow) importWindow.ForceClose();
+            else if (w is SettingsWindow settingsWindow) settingsWindow.ForceClose();
             else w.Close();
         }
         _ = SecureClipboard.ClearIfOursAsync();

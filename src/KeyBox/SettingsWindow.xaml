@@ -13,6 +13,11 @@
             <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Margin" Value="0,0,0,10" />
         </Style>
+        <Style x:Key="Glyph" TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="{StaticResource IconFont}" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </Window.Resources>
 
     <ScrollViewer VerticalScrollBarVisibility="Auto">
@@ -64,11 +69,53 @@
                 <StackPanel>
                     <TextBlock Text="修改主密码" Style="{StaticResource Heading}" />
                     <TextBlock Text="当前主密码" Style="{StaticResource Note}" Margin="0,0,0,4" />
-                    <PasswordBox x:Name="CurrentBox" KeyDown="PasswordKeyDown" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <PasswordBox x:Name="CurrentBox" AutomationProperties.Name="当前主密码" KeyDown="PasswordKeyDown" />
+                        <TextBox x:Name="CurrentPlainBox" AutomationProperties.Name="当前主密码（明文）" IsUndoEnabled="False"
+                                 Visibility="Collapsed" KeyDown="PasswordKeyDown" />
+                        <Button x:Name="CurrentRevealButton" Grid.Column="1" Style="{StaticResource RoundButton}"
+                                ToolTip="显示" AutomationProperties.Name="显示当前主密码" Margin="8,0,0,0">
+                            <TextBlock x:Name="CurrentRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
+                        </Button>
+                    </Grid>
                     <TextBlock Text="新主密码（至少 8 位）" Style="{StaticResource Note}" Margin="0,10,0,4" />
-                    <PasswordBox x:Name="NewBox" KeyDown="PasswordKeyDown" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <PasswordBox x:Name="NewBox" AutomationProperties.Name="新主密码" KeyDown="PasswordKeyDown" />
+                        <TextBox x:Name="NewPlainBox" AutomationProperties.Name="新主密码（明文）" IsUndoEnabled="False"
+                                 Visibility="Collapsed" KeyDown="PasswordKeyDown" />
+                        <Button x:Name="NewRevealButton" Grid.Column="1" Style="{StaticResource RoundButton}"
+                                ToolTip="显示" AutomationProperties.Name="显示新主密码" Margin="8,0,0,0">
+                            <TextBlock x:Name="NewRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
+                        </Button>
+                    </Grid>
                     <TextBlock Text="再输入一次" Style="{StaticResource Note}" Margin="0,10,0,4" />
-                    <PasswordBox x:Name="RepeatBox" KeyDown="PasswordKeyDown" />
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <PasswordBox x:Name="RepeatBox" AutomationProperties.Name="确认新主密码" KeyDown="PasswordKeyDown" />
+                        <TextBox x:Name="RepeatPlainBox" AutomationProperties.Name="确认新主密码（明文）" IsUndoEnabled="False"
+                                 Visibility="Collapsed" KeyDown="PasswordKeyDown" />
+                        <Button x:Name="RepeatRevealButton" Grid.Column="1" Style="{StaticResource RoundButton}"
+                                ToolTip="显示" AutomationProperties.Name="显示确认新主密码" Margin="8,0,0,0">
+                            <TextBlock x:Name="RepeatRevealGlyph" Style="{StaticResource Glyph}" Text="&#xE890;" />
+                        </Button>
+                    </Grid>
+                    <StackPanel Margin="0,8,0,0">
+                        <TextBlock x:Name="NewLengthCueText" FontSize="12" Margin="0,0,0,2"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="○ 至少 8 位字符" />
+                        <TextBlock x:Name="NewMatchCueText" FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" Text="○ 两次输入一致" />
+                    </StackPanel>
                     <Grid Margin="0,14,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto" />
